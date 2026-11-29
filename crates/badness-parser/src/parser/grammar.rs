@@ -44,10 +44,40 @@ pub use facts::is_def_prefix_command;
 /// name the same predicate the walk does rather than drift into a copy of it.
 pub(crate) use facts::is_definition_body_command as reads_definition_body;
 
+pub(crate) const XYMATRIX_CMD: &str = r"\xymatrix";
+
 pub(crate) const BEGIN_CMD: &str = "\\begin";
 pub(crate) const END_CMD: &str = "\\end";
 const LEFT_CMD: &str = "\\left";
 const RIGHT_CMD: &str = "\\right";
+
+fn is_xymatrix_setup_switch(switch: &str) -> bool {
+    if matches!(switch, "1" | "!" | "!R" | "!C" | "!0" | "!R0" | "!C0") {
+        return true;
+    }
+    let spacing = switch
+        .strip_prefix(['R', 'C', 'M', 'L', 'H', 'W'])
+        .unwrap_or(switch);
+    let value = if let Some(value) = spacing.strip_prefix('=') {
+        value
+    } else if let Some(value) = spacing.strip_prefix(['+', '-']) {
+        value.strip_prefix('=').unwrap_or(value)
+    } else {
+        return false;
+    };
+    if matches!(value, "R" | "C") {
+        return true;
+    }
+    let unit = value
+        .strip_prefix(['+', '-'])
+        .unwrap_or(value)
+        .trim_start_matches(|c: char| c.is_ascii_digit() || c == '.');
+    let number = &value[..value.len() - unit.len()];
+    matches!(
+        unit,
+        "pt" | "pc" | "in" | "bp" | "cm" | "mm" | "dd" | "cc" | "sp" | "em" | "ex"
+    ) && number.parse::<f64>().is_ok()
+}
 
 /// Maximum number of cursor peeks without consuming a token. This catches
 /// non-advancing loops even on malformed input and resets after every advance.
@@ -1099,6 +1129,34 @@ impl<'t> Parser<'t> {
         }
     }
 
+    /// Locate the opening brace after a literal, single-word Xy-pic setup.
+    fn xymatrix_setup_end(&self) -> Option<usize> {
+        // A single newline and a space are equivalent here. Keep blank lines,
+        // comments, and physical .dtx framing outside the setup.
+        let skip_gap = |from| {
+            let gap = self.scan_trivia(from, CommentMode::Stop);
+            (!gap.saw_blank_line
+                && self.tokens[from..gap.next].iter().all(|token| {
+                    matches!(token.kind, SyntaxKind::WHITESPACE | SyntaxKind::NEWLINE)
+                }))
+            .then_some(gap.next)
+        };
+        let start = skip_gap(self.pos)?;
+        let token = self.tokens.get(start)?;
+        if token.kind != SyntaxKind::WORD {
+            return None;
+        }
+        let end = skip_gap(start + 1)?;
+        if self.tokens.get(end)?.kind != SyntaxKind::L_BRACE || self.plain_braces.contains(&end) {
+            return None;
+        }
+        let setup = token.text.strip_prefix('@')?;
+        setup
+            .split('@')
+            .all(is_xymatrix_setup_switch)
+            .then_some(end)
+    }
+
     /// `\foo` followed by its greedily-attached argument groups.
     ///
     /// Arity is unknown without the semantic layer, so we attach every trailing
@@ -1108,7 +1166,9 @@ impl<'t> Parser<'t> {
     /// `[…]` argument — its `[` is the delimiter it sizes (`\Big[ x \Big]`),
     /// mirroring the `\left`/`\right` special case.
     fn command(&mut self) {
-        let builtin_args = builtin_command_args(self.text());
+        let head = self.text();
+        let builtin_args = builtin_command_args(head);
+        let xymatrix = head == XYMATRIX_CMD;
         let bracket = if is_big_delimiter_command(self.text()) {
             BracketPolicy::Forbid
         } else {
@@ -1134,6 +1194,11 @@ impl<'t> Parser<'t> {
             .and_then(|slots| self.scan_expl3_unit(&slots));
         let command = self.open(SyntaxKind::COMMAND);
         self.bump(); // the control word
+        if xymatrix && let Some(end) = self.xymatrix_setup_end() {
+            while self.pos < end {
+                self.bump();
+            }
+        }
         // A command definer may take its name as the next unbraced control
         // sequence. Consume a control-symbol name here as a plain token so it
         // is never misparsed as live syntax (`\def\[{…}` and

@@ -3085,3 +3085,8 @@ fn expl3_arity_corpus_file_roundtrips_cleanly() {
     assert_eq!(parsed.syntax().to_string(), text, "losslessness violated");
     assert!(parsed.errors.is_empty(), "clean: {:?}", parsed.errors);
 }
+
+#[test]
+fn xymatrix_literal_setup_attaches_its_body() {
+    insta::assert_snapshot!(tree(include_str!("corpus/xymatrix.tex")));
+}

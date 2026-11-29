@@ -1,0 +1,101 @@
+---
+source: crates/badness-parser/tests/parser.rs
+expression: "tree(include_str!(\"corpus/xymatrix.tex\"))"
+---
+ROOT@0..151
+  PARAGRAPH@0..150
+    DISPLAY_MATH@0..150
+      CONTROL_SYMBOL@0..2 "\\["
+      MATH@2..148
+        NEWLINE@2..3 "\n"
+        COMMAND@3..35
+          CONTROL_WORD@3..12 "\\xymatrix"
+          GROUP@12..35
+            L_BRACE@12..13 "{"
+            WORD@13..14 "A"
+            WHITESPACE@14..15 " "
+            COMMAND@15..21
+              CONTROL_WORD@15..18 "\\ar"
+              OPTIONAL@18..21
+                L_BRACKET@18..19 "["
+                WORD@19..20 "r"
+                R_BRACKET@20..21 "]"
+            WHITESPACE@21..22 " "
+            AMPERSAND@22..23 "&"
+            WHITESPACE@23..24 " "
+            WORD@24..25 "B"
+            WHITESPACE@25..26 " "
+            LINE_BREAK@26..28
+              CONTROL_SYMBOL@26..28 "\\\\"
+            WHITESPACE@28..29 " "
+            WORD@29..30 "C"
+            WHITESPACE@30..31 " "
+            AMPERSAND@31..32 "&"
+            WHITESPACE@32..33 " "
+            WORD@33..34 "D"
+            R_BRACE@34..35 "}"
+        NEWLINE@35..36 "\n"
+        COMMAND@36..81
+          CONTROL_WORD@36..45 "\\xymatrix"
+          WORD@45..53 "@1@C=3pc"
+          GROUP@53..81
+            L_BRACE@53..54 "{"
+            WORD@54..55 "A"
+            WHITESPACE@55..56 " "
+            COMMAND@56..59
+              CONTROL_WORD@56..59 "\\ar"
+            WORD@59..60 "@"
+            GROUP@60..64
+              L_BRACE@60..61 "{"
+              WORD@61..63 "->"
+              R_BRACE@63..64 "}"
+            L_BRACKET@64..65 "["
+            WORD@65..66 "r"
+            R_BRACKET@66..67 "]"
+            WHITESPACE@67..68 " "
+            AMPERSAND@68..69 "&"
+            WHITESPACE@69..70 " "
+            WORD@70..71 "B"
+            WHITESPACE@71..72 " "
+            LINE_BREAK@72..74
+              CONTROL_SYMBOL@72..74 "\\\\"
+            WHITESPACE@74..75 " "
+            WORD@75..76 "C"
+            WHITESPACE@76..77 " "
+            AMPERSAND@77..78 "&"
+            WHITESPACE@78..79 " "
+            WORD@79..80 "D"
+            R_BRACE@80..81 "}"
+        NEWLINE@81..82 "\n"
+        COMMAND@82..106
+          CONTROL_WORD@82..91 "\\xymatrix"
+          NEWLINE@91..92 "\n"
+          WORD@92..98 "@C=3pc"
+          NEWLINE@98..99 "\n"
+          GROUP@99..106
+            L_BRACE@99..100 "{"
+            WORD@100..101 "A"
+            WHITESPACE@101..102 " "
+            AMPERSAND@102..103 "&"
+            WHITESPACE@103..104 " "
+            WORD@104..105 "B"
+            R_BRACE@105..106 "}"
+        NEWLINE@106..107 "\n"
+        COMMAND@107..116
+          CONTROL_WORD@107..116 "\\xymatrix"
+        WORD@116..124 "@unknown"
+        GROUP@124..131
+          L_BRACE@124..125 "{"
+          WORD@125..126 "A"
+          WHITESPACE@126..127 " "
+          AMPERSAND@127..128 "&"
+          WHITESPACE@128..129 " "
+          WORD@129..130 "B"
+          R_BRACE@130..131 "}"
+        NEWLINE@131..132 "\n"
+        COMMAND@132..141
+          CONTROL_WORD@132..141 "\\xymatrix"
+        WORD@141..147 "@C=3pc"
+        NEWLINE@147..148 "\n"
+      CONTROL_SYMBOL@148..150 "\\]"
+  NEWLINE@150..151 "\n"

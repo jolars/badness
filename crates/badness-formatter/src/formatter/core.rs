@@ -1332,6 +1332,9 @@ fn lower_node(node: &SyntaxNode, cx: LowerCtx<'_>) -> Ir {
         SyntaxKind::CONDITIONAL if !contains_doc_margin(node, cx) => {
             return lower_conditional(node, cx);
         }
+        SyntaxKind::COMMAND if let Some(diagram) = lower_diagram_command(node, cx) => {
+            return diagram;
+        }
         // Same margin rule as the environment/math/group/optional arms: a command
         // whose argument continues across `.dtx` doc-margined lines
         // (`% \title{^^A\n%   …}`) is never re-laid. Reflowing a managed argument
@@ -1391,7 +1394,14 @@ fn lower_node(node: &SyntaxNode, cx: LowerCtx<'_>) -> Ir {
             // when the author broke the line, the generic inline stream below
             // otherwise. Fixed-point argument on [`spans_multiple_lines`].
             if spans_multiple_lines(node) {
-                return lower_bracketed(node, SyntaxKind::L_BRACE, SyntaxKind::R_BRACE, cx, false);
+                return lower_bracketed(
+                    node,
+                    SyntaxKind::L_BRACE,
+                    SyntaxKind::R_BRACE,
+                    cx,
+                    false,
+                    None,
+                );
             }
         }
         // Same margin rule as the group above: a `[…]` continuing across
@@ -1843,8 +1853,12 @@ fn dtx_doc_paragraph_reflows_safely(node: &SyntaxNode, cx: LowerCtx<'_>) -> bool
         dtx_margin_probe: true,
         ..cx
     };
-    let (_, margin_escaped) =
-        reflow_elements_checked(node.children_with_tokens(), probe, ReflowKind::DtxProse);
+    let (_, margin_escaped) = reflow_elements_checked(
+        node.children_with_tokens(),
+        probe,
+        ReflowKind::DtxProse,
+        None,
+    );
     let answer = !margin_escaped;
     cx.dtx_reflow_cache
         .borrow_mut()
@@ -2366,7 +2380,7 @@ fn reflow_elements(
     cx: LowerCtx<'_>,
     kind: ReflowKind,
 ) -> Ir {
-    reflow_elements_checked(elements, cx, kind).0
+    reflow_elements_checked(elements, cx, kind, None).0
 }
 
 /// [`reflow_elements`], additionally reporting whether the result committed any
@@ -2377,6 +2391,7 @@ fn reflow_elements_checked(
     elements: impl Iterator<Item = SyntaxElement>,
     cx: LowerCtx<'_>,
     kind: ReflowKind,
+    mut probed_child: Option<(&SyntaxNode, Ir)>,
 ) -> (Ir, bool) {
     // Collected up front so the single-newline arm can look ahead at the next
     // physical line ([`line_is_command_only`]). Inline prose commands (`\footnote`,
@@ -2792,7 +2807,12 @@ fn reflow_elements_checked(
                     idx = last;
                     (ir, source)
                 } else {
-                    (lower_node(child, cx), child.text().to_string())
+                    let ir = if probed_child.as_ref().is_some_and(|(node, _)| *node == child) {
+                        probed_child.take().expect("matched probed child").1
+                    } else {
+                        lower_node(child, cx)
+                    };
+                    (ir, child.text().to_string())
                 };
                 // A block-level command — sectioning (`\part` … `\subparagraph`) or
                 // curated block (`\usepackage`, `\newcommand`, …) — is a block-level
@@ -3189,7 +3209,7 @@ fn dtx_run_reflows_safely(run: &[SyntaxElement], cx: LowerCtx<'_>) -> bool {
         dtx_margin_probe: true,
         ..cx
     };
-    !reflow_elements_checked(run.iter().cloned(), probe, ReflowKind::DtxProse).1
+    !reflow_elements_checked(run.iter().cloned(), probe, ReflowKind::DtxProse, None).1
 }
 
 /// Whether `node` is a margin-framed `macrocode`/`macrocode*` chunk — the one
@@ -6899,6 +6919,184 @@ fn lower_aligned_environment(node: &SyntaxNode, cx: LowerCtx<'_>) -> Ir {
     ])
 }
 
+/// Lay out only a complete braced body claimed by the curated diagram signature.
+fn lower_diagram_command(node: &SyntaxNode, cx: LowerCtx<'_>) -> Option<Ir> {
+    let sig = cx.signatures.command_at(node)?;
+    if !sig
+        .args
+        .first()
+        .is_some_and(|spec| spec.content == ContentKind::DiagramGrid)
+        || cx
+            .suppressed
+            .iter()
+            .any(|range| ranges_overlap(*range, node.text_range()))
+        || doc_margin_opens_line(node, cx)
+        || contains_doc_margin(node, cx)
+    {
+        return None;
+    }
+    let mut children = node.children_with_tokens();
+    let mut head = children.next()?.into_token()?.text().to_owned();
+    // The parser owns validation of any setup switches attached to the head.
+    let mut gap = false;
+    let group = loop {
+        match children.next()? {
+            SyntaxElement::Token(token) if token.kind() == SyntaxKind::WORD => {
+                if gap {
+                    head.push(' ');
+                    gap = false;
+                }
+                head.push_str(token.text());
+            }
+            SyntaxElement::Token(token) if is_collapsible_trivia(token.kind()) => gap = true,
+            SyntaxElement::Node(group) if group.kind() == SyntaxKind::GROUP => break group,
+            _ => return None,
+        }
+    };
+    if children.next().is_some() {
+        return None;
+    }
+    if gap {
+        head.push(' ');
+    }
+    head.push('{');
+    let mut body: Vec<_> = group.children_with_tokens().skip(1).collect();
+    if body.pop()?.kind() != SyntaxKind::R_BRACE {
+        return None;
+    }
+    // A leading comment consumes the newline. Keep it attached to the opening
+    // brace, and let the grid handle comments between rows.
+    if let Some(comment) = body.first().and_then(SyntaxElement::as_token)
+        && comment.kind() == SyntaxKind::COMMENT
+    {
+        head.push_str(comment.text().trim_end());
+        body.remove(0);
+    }
+    if !body.iter().any(|element| {
+        matches!(
+            element.kind(),
+            SyntaxKind::AMPERSAND | SyntaxKind::LINE_BREAK
+        )
+    }) {
+        return None;
+    }
+    let Some(items) = build_diagram_rows(&body) else {
+        return Some(Ir::verbatim(node.text().to_string()));
+    };
+    Some(Ir::concat([
+        Ir::text(head),
+        Ir::indent(Ir::concat([
+            Ir::hard_line(),
+            render_alignment_rows(&items, &[]),
+        ])),
+        Ir::hard_line(),
+        Ir::text("}"),
+    ]))
+}
+
+/// Xy-pic consumes the grid separators, while the cells can contain TeX
+/// arguments that observe their whitespace. Align the source cells whole.
+fn build_diagram_rows(body: &[SyntaxElement]) -> Option<Vec<GridItem>> {
+    fn source_cell(elements: &[SyntaxElement]) -> Option<Cell> {
+        let start = elements
+            .iter()
+            .position(|element| !is_collapsible_trivia_element(element))
+            .unwrap_or(elements.len());
+        let end = elements
+            .iter()
+            .rposition(|element| !is_collapsible_trivia_element(element))
+            .map_or(start, |last| last + 1);
+        let text: String = elements[start..end]
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        // An authored multiline cell keeps its layout with its whole diagram.
+        (!text.contains(['\r', '\n'])).then_some(Cell {
+            text,
+            span: 1,
+            caption: false,
+            align: None,
+            block: None,
+        })
+    }
+
+    let mut items = Vec::new();
+    let mut cells = Vec::new();
+    let mut start = 0;
+    for (index, element) in body.iter().enumerate() {
+        let cell = &body[start..index];
+        match element {
+            SyntaxElement::Token(token) if token.kind() == SyntaxKind::AMPERSAND => {
+                cells.push(source_cell(cell)?);
+            }
+            SyntaxElement::Node(node) if node.kind() == SyntaxKind::LINE_BREAK => {
+                // Xy-pic does not consume LaTeX row-break modifiers.
+                if node.children_with_tokens().count() != 1 {
+                    return None;
+                }
+                cells.push(source_cell(cell)?);
+                items.push(GridItem::Row(AlignRow {
+                    cells: std::mem::take(&mut cells),
+                    line_break: Some(node.text().to_string()),
+                    trailing_comment: None,
+                }));
+            }
+            SyntaxElement::Token(token) if token.kind() == SyntaxKind::COMMENT => {
+                let comment = token.text().trim_end().to_owned();
+                let own_line = cell
+                    .iter()
+                    .rev()
+                    .take_while(|element| is_collapsible_trivia_element(element))
+                    .any(|element| element.kind() == SyntaxKind::NEWLINE);
+                if cells.is_empty() && cell_is_blank(cell) {
+                    if !own_line && let Some(GridItem::Row(row)) = items.last_mut() {
+                        row.trailing_comment = Some(comment);
+                    } else {
+                        items.push(GridItem::Passthrough(comment));
+                    }
+                } else {
+                    // A comment inside a row prevents flattening it. A comment
+                    // after the final cell can stay on its own line or trail it.
+                    if !rest_is_trivia_and_comment_lines(body, index + 1) {
+                        return None;
+                    }
+                    cells.push(source_cell(cell)?);
+                    let mut row = AlignRow {
+                        cells: std::mem::take(&mut cells),
+                        line_break: None,
+                        trailing_comment: None,
+                    };
+                    if own_line {
+                        items.push(GridItem::Row(row));
+                        items.push(GridItem::Passthrough(comment));
+                    } else {
+                        row.trailing_comment = Some(comment);
+                        items.push(GridItem::Row(row));
+                    }
+                }
+            }
+            _ => continue,
+        }
+        if cell_has_blank_line(cell) {
+            return None;
+        }
+        start = index + 1;
+    }
+    let last = &body[start..];
+    if cell_has_blank_line(last) {
+        return None;
+    }
+    if !cells.is_empty() || !cell_is_blank(last) {
+        cells.push(source_cell(last)?);
+        items.push(GridItem::Row(AlignRow {
+            cells,
+            line_break: None,
+            trailing_comment: None,
+        }));
+    }
+    Some(items)
+}
+
 /// Lower a named **math** environment (`equation`, `align`, `gather`, matrix, …),
 /// whose body the parser wrapped in a `MATH` node. Two layouts, chosen by the body's
 /// shape:
@@ -8173,6 +8371,7 @@ fn lower_bracketed(
     close: SyntaxKind,
     cx: LowerCtx<'_>,
     keyval: bool,
+    probed_child: Option<(&SyntaxNode, Ir)>,
 ) -> Ir {
     let mut open_ir = Ir::Nil;
     let mut close_ir = Ir::Nil;
@@ -8263,7 +8462,13 @@ fn lower_bracketed(
     // Optional `[…]` bodies and the non-reflow modes keep the generic stream.
     let body =
         if matches!(cx.wrap, WrapMode::Reflow | WrapMode::Stable) && open == SyntaxKind::L_BRACE {
-            reflow_elements(body_elements.into_iter(), cx, ReflowKind::Statement)
+            reflow_elements_checked(
+                body_elements.into_iter(),
+                cx,
+                ReflowKind::Statement,
+                probed_child,
+            )
+            .0
         } else {
             Ir::concat(lower_element_stream(body_elements.into_iter(), cx))
         };
@@ -8405,9 +8610,18 @@ fn lower_opaque_group(node: &SyntaxNode, cx: LowerCtx<'_>) -> Ir {
             }
         }
     }
-    let block = || lower_bracketed(node, SyntaxKind::L_BRACE, SyntaxKind::R_BRACE, cx, false);
+    let block = |probed_child| {
+        lower_bracketed(
+            node,
+            SyntaxKind::L_BRACE,
+            SyntaxKind::R_BRACE,
+            cx,
+            false,
+            probed_child,
+        )
+    };
     if plain_opaque_block_has_authored_rows(node, cx) {
-        return block();
+        return block(None);
     }
     let mut open = Ir::Nil;
     let mut close = Ir::Nil;
@@ -8458,11 +8672,11 @@ fn lower_opaque_group(node: &SyntaxNode, cx: LowerCtx<'_>) -> Ir {
                     pending = Some((flat, blank));
                 }
             }
-            SyntaxElement::Token(t) if t.kind() == SyntaxKind::COMMENT => return block(),
-            SyntaxElement::Token(t) if t.text().contains('\n') => return block(),
+            SyntaxElement::Token(t) if t.kind() == SyntaxKind::COMMENT => return block(None),
+            SyntaxElement::Token(t) if t.text().contains('\n') => return block(None),
             SyntaxElement::Token(t) => {
                 if matches!(pending, Some((_, true))) {
-                    return block(); // an interior blank line: preserved predicate
+                    return block(None); // an interior blank line: preserved predicate
                 }
                 commit_gap(&mut atoms, &mut atom, &mut pending);
                 atom.push(lower_loose_token(&t, cx));
@@ -8470,10 +8684,13 @@ fn lower_opaque_group(node: &SyntaxNode, cx: LowerCtx<'_>) -> Ir {
             SyntaxElement::Node(child) => {
                 let ir = lower_node(&child, cx);
                 if ir.contains_forced_break() {
-                    return block(); // nested block content
+                    // The block path lowers children in the same context.
+                    // Reuse this IR so each enclosing group does not lower
+                    // the entire forced-break subtree twice.
+                    return block(Some((&child, ir)));
                 }
                 if matches!(pending, Some((_, true))) {
-                    return block(); // an interior blank line: preserved predicate
+                    return block(Some((&child, ir)));
                 }
                 commit_gap(&mut atoms, &mut atom, &mut pending);
                 atom.push(ir);
@@ -8813,7 +9030,7 @@ fn lower_segmented_group(
         // form when the author broke the line, generic inline path otherwise.
         // Fixed-point argument on [`spans_multiple_lines`].
         return spans_multiple_lines(node)
-            .then(|| lower_bracketed(node, open_kind, close_kind, cx, keyval));
+            .then(|| lower_bracketed(node, open_kind, close_kind, cx, keyval, None));
     }
     let Some(segments) = segment_delimited_body(node, open_kind, close_kind, cx, keyval) else {
         // Not safely segmentable: blank line, comment, or a child carrying a
@@ -8821,7 +9038,9 @@ fn lower_segmented_group(
         // the third occurs in single-line spellings too (`\baz[{c\n\nd}]`), so
         // the block form applies unconditionally — both spellings of the same
         // content take it, keyed on content and preserved predicates alone.
-        return Some(lower_bracketed(node, open_kind, close_kind, cx, keyval));
+        return Some(lower_bracketed(
+            node, open_kind, close_kind, cx, keyval, None,
+        ));
     };
     let GroupSegments {
         open,
@@ -11349,7 +11568,9 @@ fn lower_math_element(el: SyntaxElement, cx: LowerCtx<'_>, spacing: MathSpacing)
             SyntaxKind::COMMAND if command_has_math_arg(&n, cx) => {
                 lower_command_with_math_spacing(&n, cx, spacing)
             }
-            SyntaxKind::COMMAND => Ir::verbatim(n.text().to_string()),
+            SyntaxKind::COMMAND => {
+                lower_diagram_command(&n, cx).unwrap_or_else(|| Ir::verbatim(n.text().to_string()))
+            }
             // A block environment is an indivisible math atom whose continuation
             // lines hang from its rendered start column. Generic indentation alone
             // would instead return to the enclosing math body's base indentation.

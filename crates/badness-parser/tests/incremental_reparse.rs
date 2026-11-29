@@ -62,6 +62,9 @@ const HAZARD_SNIPPETS: &[&str] = &[
     // overrides inside it.
     "Before \\frac{x_i+1}{n} and \\sqrt[3^n]{y_j}.\n",
     "$\\text{text_i} + \\unknown{opaque_i} + \\mathrm{math_i}$\n",
+    // An edit can admit or reject the diagram setup and change attachment.
+    r"$\xymatrix @C=3pc {A&B\\C&D}$",
+    r"$\xymatrix @C=3xx {A&B\\C&D}$",
     // Environments, including one whose closer the gate can lose.
     "\\begin{itemize}\n  \\item one\n  \\item two\n\\end{itemize}\n",
     "{\\begin{itemize}\\item x}\n",
@@ -434,6 +437,30 @@ fn partition_changing_edits_reparse_the_delimited_math_fragment() {
             text,
             &edit,
         );
+    }
+}
+
+#[test]
+fn xymatrix_setup_edits_recheck_attachment_across_a_newline() {
+    for (unit, replacement) in [("pc", "xx"), ("xx", "pc")] {
+        let text = format!("$\\xymatrix\n@C=3{unit}\n{{A&B}}$");
+        let start = text.find(unit).unwrap();
+        let edit = Edit {
+            range: start..start + unit.len(),
+            insert: replacement.to_owned(),
+        };
+        if let Some(result) = reparse_once(&text, &edit) {
+            assert_ne!(result.tier, ReparseTier::Token);
+            assert_result_matches(
+                &result,
+                &edit.apply(&text),
+                &ResolvedDeclarations::default(),
+                config(),
+                0,
+                &text,
+                &edit,
+            );
+        }
     }
 }
 

@@ -120,6 +120,8 @@ pub enum ContentKind {
     /// Unlike [`TokenList`](ContentKind::TokenList), which flows inline with its
     /// surrounding paragraph, a keyval list expands as its own delimited group.
     Keyval,
+    /// A braced diagram body with top-level row and column separators.
+    DiagramGrid,
 }
 
 /// How a citation command participates in sentence grammar. This is a curated
@@ -1059,7 +1061,7 @@ impl RawArgKind {
 }
 
 /// An argument's content kind as written in the JSON: `"opaque"` (default),
-/// `"identifier"`, `"prose"`, `"algorithm2e"`, `"tokenList"`, or `"keyval"`.
+/// `"identifier"`, `"prose"`, `"algorithm2e"`, `"tokenList"`, `"keyval"`, or `"diagramGrid"`.
 /// Mirrors [`ContentKind`].
 #[derive(Deserialize, Clone, Copy, Default)]
 #[serde(rename_all = "camelCase")]
@@ -1071,6 +1073,7 @@ enum RawContentKind {
     Algorithm2e,
     TokenList,
     Keyval,
+    DiagramGrid,
 }
 
 #[derive(Deserialize, Clone, Copy)]
@@ -1119,6 +1122,7 @@ impl From<RawContentKind> for ContentKind {
             RawContentKind::Algorithm2e => ContentKind::Algorithm2e,
             RawContentKind::TokenList => ContentKind::TokenList,
             RawContentKind::Keyval => ContentKind::Keyval,
+            RawContentKind::DiagramGrid => ContentKind::DiagramGrid,
         }
     }
 }

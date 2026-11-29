@@ -21,7 +21,7 @@ use rowan::TextRange;
 
 use crate::parser::core::SyntaxError;
 use crate::parser::grammar::is_def_prefix_command;
-use crate::parser::grammar::{BEGIN_CMD, END_CMD, reads_definition_body};
+use crate::parser::grammar::{BEGIN_CMD, END_CMD, XYMATRIX_CMD, reads_definition_body};
 use crate::parser::lexer::reads_following_text;
 use crate::semantic::define::is_definition_command;
 use crate::syntax::{SyntaxKind, SyntaxNode, SyntaxToken};
@@ -53,8 +53,8 @@ pub(super) struct Context {
 ///   attachment declined outright — a shape gate demoting a `[`, a `\documentclass`
 ///   stranded at the end of a group. The lexer's forward scans read raw text and do
 ///   not care what the tree made of it.
-/// - **By immediate adjacency**, for the reads that only ever fire on the token
-///   right after another: a parameter digit after a `#`.
+/// - **By adjacency**, for a parameter digit immediately after a `#` or a
+///   Xy-pic setup separated from `\xymatrix` by at most one newline.
 ///
 /// The line scan runs back from `relex_from`, the first token of the span the tier
 /// actually relexes, rather than from the leaf. For the token tier the two are the
@@ -92,13 +92,25 @@ pub(super) fn context_admits(leaf: &SyntaxToken, relex_from: &SyntaxToken) -> Op
         prev = token.prev_token();
     }
 
-    // `#1`: the expl3 plan reads whether the token after a `#` is a parameter
-    // digit. That read fires nowhere else, so adjacency is the whole guard.
     if leaf
         .prev_token()
         .is_some_and(|t| t.kind() == SyntaxKind::HASH)
     {
         return None;
+    }
+    // A setup word may be outside the command if the shape gate declined it.
+    if leaf.kind() == SyntaxKind::WORD {
+        let mut prev = leaf.prev_token();
+        let mut saw_newline = false;
+        while let Some(token) = prev {
+            match token.kind() {
+                SyntaxKind::WHITESPACE => {}
+                SyntaxKind::NEWLINE if !saw_newline => saw_newline = true,
+                SyntaxKind::CONTROL_WORD if token.text() == XYMATRIX_CMD => return None,
+                _ => break,
+            }
+            prev = token.prev_token();
+        }
     }
 
     Some(Context { in_math })
@@ -372,9 +384,10 @@ mod tests {
             "let bracket = if is_big_delimiter_command(self.text()) {",
             ControlSequence,
         ),
+        ("let head = self.text();", ControlSequence),
         (
-            "let builtin_args = builtin_command_args(self.text());",
-            ControlSequence,
+            "let setup = token.text.strip_prefix('@')?;",
+            Context("a literal Xy-pic setup after a `\\xymatrix` head"),
         ),
         (
             "is_def_prefix_command(self.text()) || is_command_definition_command(self.text());",

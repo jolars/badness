@@ -374,6 +374,8 @@
     "path": { "verbatim": true },
     "code": { "verbatim": true },
 
+    "xymatrix": { "args": [{ "kind": "req", "content": "diagramGrid" }] },
+
     "hline": { "rule": true },
     "hdashline": { "rule": true },
     "toprule": { "args": ["opt"], "rule": true },

@@ -5209,3 +5209,83 @@ fn preserves_ambiguous_dollar_math_in_an_indented_environment() {
     assert_eq!(format_with_style(input, style).unwrap(), expected);
     assert_eq!(format_with_style(expected, style).unwrap(), expected);
 }
+
+#[test]
+fn xymatrix_aligns_rows_and_preserves_arrow_syntax() {
+    let input = r"\[
+\xymatrix@1@C=3pc{%
+A\ar@{->}[r]&B \\ % row one
+ & {C\&D}\ar[l] \\
+ E & F}
+\]
+";
+    let expected = r"\[
+  \xymatrix@1@C=3pc{%
+    A\ar@{->}[r] & B            \\ % row one
+                 & {C\&D}\ar[l] \\
+    E            & F
+  }
+\]
+";
+    assert_eq!(
+        format_with_style(input, FormatStyle::default()).unwrap(),
+        expected
+    );
+    assert_format_invariants(input);
+
+    let plain = r"$$\xymatrix{A&B\\C&D}$$";
+    let expected_plain = "$$\n  \\xymatrix{\n    A & B \\\\\n    C & D\n  }\n$$\n";
+    assert_eq!(
+        format_with_style(plain, FormatStyle::default()).unwrap(),
+        expected_plain
+    );
+    assert_format_invariants(plain);
+
+    let inline = r"$\xymatrix @C=3pc {A&B\\C&D}$";
+    let expected_inline = "$\\xymatrix @C=3pc {\n  A & B \\\\\n  C & D\n}$\n";
+    assert_eq!(
+        format_with_style(inline, FormatStyle::default()).unwrap(),
+        expected_inline
+    );
+    assert_format_invariants(inline);
+}
+
+#[test]
+fn xymatrix_preserves_cell_content() {
+    let input = "$\\xymatrix{\\textbf{Hello }\\textbf{world}&B\\\\C\u{a0}&D}$";
+    let output = format_with_style(input, FormatStyle::default()).unwrap();
+    assert!(output.contains(r"\textbf{Hello }\textbf{world} & B"));
+    assert!(output.contains("C\u{a0} "));
+    assert_format_invariants(input);
+
+    let multiline = r"$\xymatrix{\textbf{Hello
+ world}&B}$";
+    assert_eq!(
+        format_with_style(multiline, FormatStyle::default()).unwrap(),
+        format!("{multiline}\n")
+    );
+    assert_format_invariants(multiline);
+}
+
+#[test]
+fn xymatrix_setup_gaps_converge() {
+    let expected = "\\xymatrix @C=3pc {\n  A & B\n}\n";
+    for (before, after) in [(" ", " "), ("\n", " "), (" ", "\n"), ("\n", "\n")] {
+        let input = format!("\\xymatrix{before}@C=3pc{after}{{A&B}}");
+        assert_eq!(
+            format_with_style(&input, FormatStyle::default()).unwrap(),
+            expected
+        );
+        assert_format_invariants(&input);
+    }
+    assert_format_invariants("\\xymatrix@C=3pc\n{A&B}");
+    assert_format_invariants("\\xymatrix@C=3pc\n\n{A&B}");
+}
+
+#[test]
+fn xymatrix_layout_is_stable_inside_nested_opaque_groups() {
+    let input = format!("{}{}{}", "{".repeat(20), r"\xymatrix{A&B}", "}".repeat(20));
+    let output = format_with_style(&input, FormatStyle::default()).unwrap();
+    assert!(output.contains("A & B"));
+    assert_format_invariants(&input);
+}

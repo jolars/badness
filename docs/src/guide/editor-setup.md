@@ -195,13 +195,13 @@ Supply settings as `initializationOptions` at startup or through
 `workspace/didChangeConfiguration`, either as a bare object or under a `badness`
 key.
 
-`lineWidth` and `indentWidth` serve as fallbacks. A discovered project
-`badness.toml` takes precedence over both, using built-in defaults for widths it
-omits. Without a project config, a global or `BADNESS_CONFIG` file overrides
-only the widths it explicitly sets, including values inherited through `extend`.
-If that file omits `indent-width`, your editor's tab size, sent with each
-formatting request, overrides `indentWidth`. Omitted widths otherwise fall back
-to these editor settings, then built-in defaults.
+A discovered project `badness.toml` controls formatting widths and uses
+Badness's defaults for widths it omits. Without a project config, a global or
+`BADNESS_CONFIG` file takes precedence for any widths it sets, including values
+inherited through `extend`. For any remaining width, Badness uses the editor's
+`lineWidth` or `indentWidth` setting if set. When the indent width is still
+unset, Badness uses the tab size sent with the formatting request. Any width
+still unset uses the built-in default.
 
 The language server also reads the `[build]` section of `badness.toml` to locate
 the `.aux` files and PDF produced by compilation. See the [Configuration

@@ -1924,6 +1924,21 @@ fn incremental_did_change_patches_a_document_with_wide_chars() {
 }
 
 #[test]
+fn indent_width_from_initialization_options_overrides_tab_size() {
+    let (client, server_thread) = start_server(Some(serde_json::json!({ "indentWidth": 3 })));
+    let uri: Uri = "untitled:indent.tex".parse().unwrap();
+    let doc = "\\begin{quote}\nText.\n\\end{quote}\n";
+    did_open(&client, &uri, 1, doc);
+    assert!(recv_diagnostics(&client).diagnostics.is_empty());
+
+    // The request sends a tab size of 2.
+    let edit = one_formatting_edit(&client, &uri, 2);
+    assert_eq!(edit.new_text, "\\begin{quote}\n   Text.\n\\end{quote}\n");
+
+    shutdown(&client, server_thread);
+}
+
+#[test]
 fn line_width_from_initialization_options() {
     // A narrow line width must reflow a long paragraph the default-80 width would
     // leave on one line.

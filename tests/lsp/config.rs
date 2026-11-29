@@ -205,7 +205,7 @@ fn formatting_widths_respect_global_key_presence_and_project_precedence() {
                     } else {
                         FormatStyle {
                             line_width,
-                            indent_width: indent_width.unwrap_or(if tab_size > 0 { 4 } else { 6 }),
+                            indent_width: indent_width.unwrap_or(6),
                             wrap,
                             ..FormatStyle::default()
                         }

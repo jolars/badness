@@ -61,7 +61,7 @@
         },
         "badness.indentWidth": {
           "type": "number",
-          "markdownDescription": "Spaces per indent step. Used when neither a config nor your editor's tab size determines the width. Unset by default. See [width precedence](https://badness.dev/guide/editor-setup#supplying-settings)."
+          "markdownDescription": "Spaces per indent step. Used when no Badness config determines the width. When unset, VS Code supplies its tab size. See [width precedence](https://badness.dev/guide/editor-setup#supplying-settings)."
         },
         "badness.texmf": {
           "type": "object",

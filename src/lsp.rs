@@ -508,9 +508,8 @@ struct ResolvedSettings {
     style: FormatStyle,
     /// Configured paragraph wrap, if any. `None` ⇒ the file-kind default applies.
     wrap_override: Option<WrapMode>,
-    /// A project config or an explicit global indent width overrides the
-    /// request's `tab_size`.
-    indent_from_config: bool,
+    /// Use the request's tab size when no project config or explicit indent width applies.
+    use_request_tab_size: bool,
     /// The `[lint]` rule selection (the default-enabled rules when
     /// no file has resolved settings).
     lint: LintConfig,
@@ -701,7 +700,9 @@ impl ResolvedSettings {
             Self {
                 style,
                 wrap_override: config.format.wrap.map(Into::into),
-                indent_from_config: project || config.format.indent_width.is_some(),
+                use_request_tab_size: !project
+                    && config.format.indent_width.is_none()
+                    && editor.indent_width.is_none(),
                 lint: config.lint.clone(),
                 exclude: ExcludeFilter::none(),
                 sentence_lang,
@@ -720,7 +721,7 @@ impl ResolvedSettings {
         Self {
             style: editor.to_format_style(),
             wrap_override: None,
-            indent_from_config: false,
+            use_request_tab_size: editor.indent_width.is_none(),
             lint: LintConfig::default(),
             exclude: ExcludeFilter::none(),
             sentence_lang: SentenceLanguage::default(),
@@ -734,7 +735,7 @@ impl ResolvedSettings {
     /// honor the same precedence.
     fn format_style(&self, options: &FormattingOptions) -> FormatStyle {
         let mut style = self.style;
-        if !self.indent_from_config && options.tab_size > 0 {
+        if self.use_request_tab_size && options.tab_size > 0 {
             style.indent_width = options.tab_size as usize;
         }
         style.wrap = self.wrap_override.unwrap_or_default();
@@ -8665,7 +8666,7 @@ mod tests {
             ..Default::default()
         });
         let resolved = state.resolve_settings(&file_uri_in(dir.path()));
-        assert!(resolved.indent_from_config);
+        assert!(!resolved.use_request_tab_size);
         assert_eq!(resolved.style.line_width, 100);
         assert_eq!(resolved.style.indent_width, 8);
     }
@@ -8679,7 +8680,7 @@ mod tests {
             ..Default::default()
         });
         let resolved = state.resolve_settings(&file_uri_in(dir.path()));
-        assert!(!resolved.indent_from_config);
+        assert!(resolved.use_request_tab_size);
         assert_eq!(resolved.style.line_width, 40);
         // Unset editor knob keeps the built-in default.
         assert_eq!(
@@ -8796,7 +8797,7 @@ mod tests {
 
         let mut state = state_with_editor(EditorSettings::default());
         let resolved = state.resolve_settings(&file_uri_in(dir.path()));
-        assert!(!resolved.indent_from_config);
+        assert!(resolved.use_request_tab_size);
 
         let files =
             collect_lint_files(&[dir.path().to_path_buf()], &resolved.exclude).expect("collect");
@@ -9041,7 +9042,7 @@ mod tests {
             ..Default::default()
         });
         let resolved = state.resolve_settings(&uri("untitled:Untitled-1"));
-        assert!(!resolved.indent_from_config);
+        assert!(resolved.use_request_tab_size);
         assert_eq!(resolved.style.line_width, 55);
         // A non-file buffer never joins the anchor-dir cache.
         assert!(state.config_cache.is_empty());

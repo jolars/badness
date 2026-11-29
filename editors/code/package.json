@@ -223,7 +223,7 @@
   "dependencies": {
     "adm-zip": "^0.6.1",
     "tar": "^7.5.23",
-    "vscode-languageclient": "^11.0.0"
+    "vscode-languageclient": "^11.0.1"
   },
   "overrides": {
     "@azure/identity": {
@@ -232,11 +232,11 @@
   },
   "devDependencies": {
     "@types/adm-zip": "^0.6.0",
-    "@types/node": "^26.6.6",
+    "@types/node": "^26.6.11",
     "@types/vscode": "1.91.0",
     "@vscode/vsce": "^4.1.1",
     "esbuild": "^0.28.2",
-    "npm-run-all2": "^9.0.4",
+    "npm-run-all2": "^9.1.0",
     "typescript": "^7.0.2"
   }
 }

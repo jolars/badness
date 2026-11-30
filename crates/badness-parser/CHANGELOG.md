@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.14.0](https://github.com/jolars/badness/compare/badness-parser-v0.13.0...badness-parser-v0.14.0) (2026-11-30)
+
+### Features
+
+- **formatter:** align `\xymatrix` diagrams ([`4bdeb3f`](https://github.com/jolars/badness/commit/4bdeb3f5d65b38a8462c2cbd16f93614575cf19b)), fixes [#248](https://github.com/jolars/badness/issues/248)
+
+### Bug Fixes
+
+- **parser:** recognize indented `macrocode` closers ([`5348873`](https://github.com/jolars/badness/commit/5348873436f05f5c8900ac55b3aa94beb4ea4cbb)), fixes [#250](https://github.com/jolars/badness/issues/250)
+- **formatter:** honor `math-wrap` in `multlined` ([`c77f7d5`](https://github.com/jolars/badness/commit/c77f7d5e53b15e0e151285e5619dab4f144332e1)), fixes [#235](https://github.com/jolars/badness/issues/235)
+
+### Performance Improvements
+
+- **formatter:** reduce peak memory on large documents ([`7161048`](https://github.com/jolars/badness/commit/716104824bc1081104bae1f6e83200f0cc39c741)), refs [#240](https://github.com/jolars/badness/issues/240)
+
 ## [0.13.0](https://github.com/jolars/badness/compare/badness-parser-v0.12.1...badness-parser-v0.13.0) (2026-11-20)
 
 ### Features

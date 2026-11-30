@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.31.0](https://github.com/jolars/badness/compare/badness-code-v0.30.0...badness-code-v0.31.0) (2026-11-30)
+
+### Bug Fixes
+
+- restore Rust 1.89 and Markdown CI checks ([`43c374a`](https://github.com/jolars/badness/commit/43c374a8d49df82ad85a3ce11e69a3e344d0f42b))
+- **lsp:** honor explicit `indentWidth` over editor tab size ([`65dca8d`](https://github.com/jolars/badness/commit/65dca8d1dea10c4acfa1b147ea4e4e666af4df6d)), refs [#249](https://github.com/jolars/badness/issues/249)
+
+### Dependencies
+
+- updated badness to v0.31.0
+
 ## [0.30.0](https://github.com/jolars/badness/compare/badness-code-v0.29.1...badness-code-v0.30.0) (2026-11-20)
 
 ### Dependencies

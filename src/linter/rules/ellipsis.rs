@@ -21,19 +21,21 @@
 //!   `--unsafe-fixes` and the editor code action apply it.
 //!
 //! The rule reads only `WORD` tokens, so comments, `\verb`, and verbatim
-//! environments (which never lex as `WORD`) are untouched — protected regions
-//! stay protected. Whether a run sits in math is read straight off the CST (a
-//! `MATH` ancestor), never re-lexed. Two argument contexts are skipped via the
-//! shared gates in `super`: a doc/ltxdoc description command
+//! environments never lex as `WORD`. The shared mode index classifies each dot
+//! run as text, math, or unknown. Shared gates in `super` skip two argument
+//! contexts: a doc/ltxdoc description command
 //! (`\DescribeMacro{\foo[...]}` — a syntax placeholder) and a pgffor `\foreach`
-//! range (`\foreach \x in {0,20,...,350}` — `...` is the loop range operator, and
-//! `\dots` would break the loop).
+//! range (`\foreach \x in {0,20,...,350}`). The rule also skips the range
+//! operator in pgfplots' `samples at` list.
 
 use std::path::PathBuf;
 
+use rowan::Direction::{Next, Prev};
+
+use crate::ast::command_name;
 use crate::linter::diagnostic::{Diagnostic, Fix, Severity};
 use crate::semantic::{MathAtomInfo, MathClass, math_atoms, math_char_info};
-use crate::syntax::{SyntaxElement, SyntaxKind, SyntaxToken};
+use crate::syntax::{SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken, is_trivia};
 
 use super::{Example, Rule, RuleContext};
 
@@ -122,6 +124,9 @@ impl Rule for Ellipsis {
                 continue;
             }
             let run_end = i;
+            if run_end - run_start == 3 && in_pgfplots_range(tok, run_start, run_end) {
+                continue;
+            }
             // A single space keeps `\dots`/`\ldots` from gluing onto a directly
             // following ASCII letter; TeX absorbs it, so meaning is preserved.
             let needs_space = text[run_end..]
@@ -165,6 +170,95 @@ impl Rule for Ellipsis {
             });
         }
     }
+}
+
+/// Recognize a comma-delimited range operator in an `\addplot` sample list.
+/// Attached options already have unknown mode. After a suffix, the brackets
+/// and value groups are siblings and inherit the surrounding mode.
+fn in_pgfplots_range(tok: &SyntaxToken, start: usize, end: usize) -> bool {
+    let Some(value) = tok.parent().filter(|node| node.kind() == SyntaxKind::GROUP) else {
+        return false;
+    };
+    let neighbor = |direction| {
+        tok.siblings_with_tokens(direction)
+            .skip(1)
+            .find(|element| !is_trivia(element.kind()))
+            .and_then(SyntaxElement::into_token)
+    };
+    let text = tok.text();
+    let follows_comma = text[..start].ends_with(',')
+        || (start == 0 && neighbor(Prev).is_some_and(|token| token.text().ends_with(',')));
+    let precedes_comma = text[end..].starts_with(',')
+        || (end == text.len() && neighbor(Next).is_some_and(|token| token.text().starts_with(',')));
+    follows_comma && precedes_comma && is_pgfplots_samples_value(&value)
+}
+
+fn is_pgfplots_samples_value(value: &SyntaxNode) -> bool {
+    // Read the key back to its entry separator. Commas can share a WORD with
+    // the first part of the key (e.g. "mark=none,samples").
+    let mut previous = value.siblings_with_tokens(Prev).skip(1).peekable();
+    let mut key_tokens = Vec::new();
+    let mut key = String::new();
+    while let Some(element) = previous.next_if(|element| element.kind() != SyntaxKind::L_BRACKET) {
+        match element.kind() {
+            SyntaxKind::WORD | SyntaxKind::WHITESPACE | SyntaxKind::NEWLINE => {
+                let token = element.into_token().unwrap();
+                if let Some((_, tail)) = token.text().rsplit_once(',') {
+                    key.push_str(tail);
+                    break;
+                }
+                key_tokens.push(token);
+            }
+            SyntaxKind::COMMENT => {}
+            _ => return false,
+        }
+    }
+    for token in key_tokens.into_iter().rev() {
+        key.push_str(token.text());
+    }
+    if !key
+        .trim_end()
+        .strip_suffix('=')
+        .is_some_and(|name| name.split_whitespace().eq(["samples", "at"]))
+    {
+        return false;
+    }
+
+    let is_bracket = |element: &SyntaxElement| {
+        matches!(
+            element.kind(),
+            SyntaxKind::L_BRACKET | SyntaxKind::R_BRACKET
+        )
+    };
+    if !previous
+        .find(is_bracket)
+        .is_some_and(|open| open.kind() == SyntaxKind::L_BRACKET)
+        || !value
+            .siblings_with_tokens(Next)
+            .skip(1)
+            .find(is_bracket)
+            .is_some_and(|close| close.kind() == SyntaxKind::R_BRACKET)
+    {
+        return false;
+    }
+
+    let mut prefix = previous.filter(|element| !is_trivia(element.kind()));
+    let suffix = prefix.next().and_then(SyntaxElement::into_token);
+    if !suffix.is_some_and(|token| {
+        token.kind() == SyntaxKind::WORD && matches!(token.text(), "+" | "3" | "3+")
+    }) {
+        return false;
+    }
+    prefix
+        .next()
+        .and_then(SyntaxElement::into_node)
+        .is_some_and(|command| {
+            command.kind() == SyntaxKind::COMMAND
+                && !command
+                    .children()
+                    .any(|child| matches!(child.kind(), SyntaxKind::GROUP | SyntaxKind::OPTIONAL))
+                && command_name(&command).is_some_and(|name| name == "addplot")
+        })
 }
 
 /// Pick `\cdots` vs `\ldots` for a math dot run from its neighboring atoms: an
@@ -232,7 +326,6 @@ mod tests {
     use crate::linter::fix::apply_fixes;
     use crate::parser::parse;
     use crate::semantic::SemanticModel;
-    use crate::syntax::SyntaxNode;
 
     fn findings(src: &str) -> Vec<Diagnostic> {
         let root = SyntaxNode::new_root(parse(src).green);
@@ -374,6 +467,41 @@ mod tests {
     fn plain_range_group_without_foreach_still_flags() {
         // No `\foreach` header, so this is ordinary text, not a loop range.
         assert_eq!(findings("in {1,2,...,9}\n").len(), 1);
+    }
+
+    #[test]
+    fn pgfplots_samples_at_ranges_are_left_alone() {
+        for command in [
+            r"\addplot",
+            r"\addplot+",
+            r"\addplot+ ",
+            r"\addplot3",
+            r"\addplot3+",
+        ] {
+            let src = format!(
+                "\\begin{{axis}}\n\
+                 {command}[mark=none,samples at={{0,1,...,10}}] {{x^2}};\n\
+                 {command}[mark={{none}}, samples at = {{0,1, ... , 10}}] {{x^2}};\n\
+                 \\end{{axis}}\n"
+            );
+            assert!(findings(&src).is_empty(), "{command}");
+        }
+    }
+
+    #[test]
+    fn pgfplots_prose_ellipses_are_still_flagged() {
+        let src = "\\begin{axis}\n\
+                   \\addplot+[samples at={0,1,...,10}, title={One, two, ..., ten}] {x^2};\n\
+                   \\end{axis}\n\
+                   Elsewhere, samples at={one, two, ..., ten}.\n";
+        let out = findings(src);
+        assert_eq!(
+            out.iter().map(|d| d.start).collect::<Vec<_>>(),
+            src.match_indices("...")
+                .skip(1)
+                .map(|(i, _)| i)
+                .collect::<Vec<_>>()
+        );
     }
 
     #[test]

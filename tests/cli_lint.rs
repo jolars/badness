@@ -471,6 +471,31 @@ fn default_output_keeps_findings_on_stderr() {
     assert!(stderr.contains("ellipsis"), "got: {stderr}");
 }
 
+#[test]
+fn fix_preserves_pgfplots_ranges() {
+    let dir = repo_dir();
+    let path = dir.path().join("doc.tex");
+    let plot = r"\documentclass{article}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\begin{document}
+\begin{tikzpicture}
+  \begin{axis}[xtick={0,2,...,10}]
+    \addplot+ [samples at={0,1,...,10}] {x^2};
+  \end{axis}
+\end{tikzpicture}
+";
+    std::fs::write(&path, format!("{plot}And so...\n\\end{{document}}\n")).unwrap();
+
+    let output = lint(dir.path(), &["--no-config", "--fix", "doc.tex"], None);
+
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        std::fs::read_to_string(path).unwrap(),
+        format!("{plot}And so\\dots\n\\end{{document}}\n")
+    );
+}
+
 /// `-` is the explicit stdin spelling here too, and `--fix` has nowhere to write
 /// it back (issue #111 added the spelling; the no-paths-at-a-terminal gate it
 /// pairs with is unit-tested in `main.rs`).

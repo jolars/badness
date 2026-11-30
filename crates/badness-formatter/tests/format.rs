@@ -2902,6 +2902,51 @@ fn math_comments_in_groups_do_not_create_environment_boundaries() {
 }
 
 #[test]
+fn display_math_leading_labels_preserve_comments() {
+    let input = r"\begin{equation}
+  % a comment
+  \label{eq:a}
+  \begin{cases}
+    a = b \\
+    c = d
+  \end{cases}
+\end{equation}
+";
+    let display = r"\[
+  % first label
+  \label{first} % trailing comment
+  % second label
+  \label{second} a=b\label{tail}
+\]
+";
+    let expected_display = r"\[
+  % first label
+  \label{first} % trailing comment
+  % second label
+  \label{second}
+  a = b\label{tail}
+\]
+";
+
+    for math_wrap in [
+        MathWrap::Auto,
+        MathWrap::Preserve,
+        MathWrap::SingleLine,
+        MathWrap::Break,
+    ] {
+        let style = FormatStyle {
+            math_wrap,
+            indent_width: 2,
+            ..FormatStyle::default()
+        };
+        assert_eq!(format_with_style(input, style).unwrap(), input);
+        assert_format_invariants_with_style(input, style);
+        assert_eq!(format_with_style(display, style).unwrap(), expected_display);
+        assert_format_invariants_with_style(display, style);
+    }
+}
+
+#[test]
 fn math_grid_leading_label_has_its_own_line() {
     let authored = include_str!("fixtures/formatter/issue_201_align_leading_label/input.tex");
     let expected = include_str!("fixtures/formatter/issue_201_align_leading_label/expected.tex")

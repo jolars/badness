@@ -7846,23 +7846,12 @@ fn leading_grid_label(
         .unwrap_or_default();
     text.push_str(printer.print_flat(&ir).trim());
 
-    let mut next = inline.len() - rest.len();
-    let mut comment_idx = next;
-    while inline.get(comment_idx).is_some_and(|element| {
-        element
-            .as_token()
-            .is_some_and(|token| token.kind() == SyntaxKind::WHITESPACE)
-    }) {
-        comment_idx += 1;
-    }
-    if let Some(token) = inline.get(comment_idx).and_then(SyntaxElement::as_token)
-        && token.kind() == SyntaxKind::COMMENT
-    {
+    let (comment, rest) = split_trailing_math_comment(rest);
+    if let Some(token) = comment {
         text.push(' ');
         text.push_str(token.text().trim_end());
-        next = comment_idx + 1;
     }
-    Some((text, next))
+    Some((text, inline.len() - rest.len()))
 }
 
 /// A non-row line recognized at a grid boundary: its rendered text and the index
@@ -10496,27 +10485,42 @@ fn lower_math_body(node: &SyntaxNode, cx: LowerCtx<'_>) -> Ir {
 /// elements rather than the node itself so a caller can drop the lifted
 /// opener-line comment ([`split_environment`]) before the lowering.
 fn lower_display_formula_elements(elements: &[SyntaxElement], cx: LowerCtx<'_>) -> Ir {
-    // A leading `\label{…}` is equation bookkeeping, not part of the formula: give
-    // it its own line so the math starts fresh below it, under every wrap policy.
-    // Grids handle leading labels in `build_alignment_grid`. The split recurses
-    // so the remaining formula lowers under its normal `MathWrap` policy (and a
-    // `\label\label` run peels one label per level).
-    if let Some((label, rest)) = split_leading_label(elements) {
-        return Ir::concat([
-            lower_math_element(label, cx, MathSpacing::Normal),
-            Ir::hard_line(),
-            lower_display_formula_elements(rest, cx),
-        ]);
+    let mut parts = Vec::new();
+    let mut remaining = elements;
+    // Keep leading comments with the label prefix and use the math sequencer
+    // to retain each comment's line placement. The formula below the labels
+    // starts with its own spacing and wrapping state.
+    while let Some(label_start) = remaining.iter().position(|element| {
+        !is_collapsible_trivia_element(element) && element.kind() != SyntaxKind::COMMENT
+    }) {
+        let Some((_, rest)) = split_leading_label(&remaining[label_start..]) else {
+            break;
+        };
+        let (_, rest) = split_trailing_math_comment(rest);
+        let end = remaining.len() - rest.len();
+        let prefix = lower_math_seq(
+            remaining[..end].iter().cloned(),
+            cx,
+            MathSpacing::Normal,
+            false,
+        );
+        parts.extend([trim_trailing_break(prefix), Ir::hard_line()]);
+        remaining = rest;
     }
-    match cx.math_wrap {
-        MathWrap::Auto | MathWrap::Break => lower_display_math_body(elements, cx),
+    let formula = match cx.math_wrap {
+        MathWrap::Auto | MathWrap::Break => lower_display_math_body(remaining, cx),
         MathWrap::SingleLine => {
-            lower_math_seq(elements.iter().cloned(), cx, MathSpacing::Normal, false)
+            lower_math_seq(remaining.iter().cloned(), cx, MathSpacing::Normal, false)
         }
         MathWrap::Preserve => {
-            lower_math_seq(elements.iter().cloned(), cx, MathSpacing::Normal, true)
+            lower_math_seq(remaining.iter().cloned(), cx, MathSpacing::Normal, true)
         }
+    };
+    if parts.is_empty() {
+        return formula;
     }
+    parts.push(formula);
+    Ir::concat(parts)
 }
 
 /// Split a display-math body whose first non-trivia atom is a `\label{…}` into
@@ -10540,6 +10544,24 @@ fn split_leading_label(elements: &[SyntaxElement]) -> Option<(SyntaxElement, &[S
         return None;
     }
     Some((elements[idx].clone(), rest))
+}
+
+/// Consume a same-line comment and the horizontal whitespace before it.
+fn split_trailing_math_comment(
+    elements: &[SyntaxElement],
+) -> (Option<&SyntaxToken>, &[SyntaxElement]) {
+    let idx = elements
+        .iter()
+        .take_while(|element| element.kind() == SyntaxKind::WHITESPACE)
+        .count();
+    let comment = elements
+        .get(idx)
+        .and_then(SyntaxElement::as_token)
+        .filter(|token| token.kind() == SyntaxKind::COMMENT);
+    match comment {
+        Some(token) => (Some(token), &elements[idx + 1..]),
+        None => (None, elements),
+    }
 }
 
 /// The line-breaking role of a top-level math atom (see [`lower_display_math_body`]).

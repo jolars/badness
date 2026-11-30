@@ -1332,23 +1332,24 @@ fn lower_node(node: &SyntaxNode, cx: LowerCtx<'_>) -> Ir {
         SyntaxKind::CONDITIONAL if !contains_doc_margin(node, cx) => {
             return lower_conditional(node, cx);
         }
-        SyntaxKind::COMMAND if let Some(diagram) = lower_diagram_command(node, cx) => {
-            return diagram;
-        }
-        // Same margin rule as the environment/math/group/optional arms: a command
-        // whose argument continues across `.dtx` doc-margined lines
-        // (`% \title{^^A\n%   …}`) is never re-laid. Reflowing a managed argument
-        // breaks its body onto fresh lines, which drops the `%` margin — and on an
-        // unmargined line a `^^A` doc comment re-lexes as content, so the layout
-        // stops being whitespace-only and pass 2 no longer parses. The generic
-        // stream keeps the authored margins verbatim.
-        SyntaxKind::COMMAND
+        SyntaxKind::COMMAND => {
+            if let Some(diagram) = lower_diagram_command(node, cx) {
+                return diagram;
+            }
+            // Same margin rule as the environment/math/group/optional arms: a command
+            // whose argument continues across `.dtx` doc-margined lines
+            // (`% \title{^^A\n%   …}`) is never re-laid. Reflowing a managed argument
+            // breaks its body onto fresh lines, which drops the `%` margin — and on an
+            // unmargined line a `^^A` doc comment re-lexes as content, so the layout
+            // stops being whitespace-only and pass 2 no longer parses. The generic
+            // stream keeps the authored margins verbatim.
             if (command_has_math_arg(node, cx)
                 || (cx.wraps_prose() || in_algorithm2e_env(node, cx))
                     && command_has_managed_arg(node, cx))
-                && !contains_doc_margin(node, cx) =>
-        {
-            return lower_command(node, cx);
+                && !contains_doc_margin(node, cx)
+            {
+                return lower_command(node, cx);
+            }
         }
         // Like the multi-line group below, math continuing across ordinary `.dtx`
         // doc-margined lines is never re-laid: math relayout would move a `%`

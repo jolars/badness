@@ -153,8 +153,8 @@ Badness registers itself as the default formatter for `[latex]` files.
 - `badness.trace.server`: LSP trace level (`off`, `messages`, `verbose`)
 - `badness.lineWidth`, `badness.indentWidth`: formatter width fallbacks. A
   project `badness.toml` controls both widths. Without one, any widths set in
-  your global Badness config take precedence. VS Code supplies its tab size
-  when the indent width is still unset.
+  your global Badness config take precedence. VS Code supplies its tab size when
+  the indent width is still unset.
 - `badness.texmf`: how the server finds your installed TeX tree (`enabled`,
   `roots`, `useKpsewhich`), for document links, package hover, go-to-definition,
   and installed-set completion. Never affects formatting or linting.

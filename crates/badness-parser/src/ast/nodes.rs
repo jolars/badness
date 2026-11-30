@@ -171,11 +171,7 @@ impl Group {
     /// be sliced off the range by byte offset (used by the semantic builder to give
     /// each key in a `\cref{a,b}` its own precise span).
     pub fn inner(&self) -> Option<(TextRange, SmolStr)> {
-        let inner = flat_inner(&self.syntax)?;
-        let range = inner
-            .range
-            .unwrap_or_else(|| TextRange::empty(inner.empty_anchor));
-        Some((range, inner.text))
+        Some(flat_inner(&self.syntax)?.into_span())
     }
 
     /// The raw inner source of this group with its outer braces dropped, but *all*
@@ -198,6 +194,17 @@ impl Group {
     /// group's only relevant child is exactly one control word.
     pub fn command_name(&self) -> Option<SmolStr> {
         self.command()?.name()
+    }
+}
+
+impl Optional {
+    /// The byte range and literal text inside a closed `[…]` argument.
+    /// Like [`Group::inner`], rejects nested nodes and parameter tokens.
+    pub fn inner(&self) -> Option<(TextRange, SmolStr)> {
+        if self.syntax.last_child_or_token()?.kind() != SyntaxKind::R_BRACKET {
+            return None;
+        }
+        Some(flat_inner(&self.syntax)?.into_span())
     }
 }
 
@@ -240,7 +247,17 @@ struct FlatInner {
     empty_anchor: TextSize,
 }
 
-/// Reads brace-delimited content only when it is a literal token sequence.
+impl FlatInner {
+    fn into_span(self) -> (TextRange, SmolStr) {
+        (
+            self.range
+                .unwrap_or_else(|| TextRange::empty(self.empty_anchor)),
+            self.text,
+        )
+    }
+}
+
+/// Reads delimited content only when it is a literal token sequence.
 /// Keeping rejection here ensures that text-only and range-aware accessors cannot
 /// disagree about which source shapes are resolvable.
 fn flat_inner(node: &SyntaxNode) -> Option<FlatInner> {
@@ -248,12 +265,17 @@ fn flat_inner(node: &SyntaxNode) -> Option<FlatInner> {
     let mut start = None;
     let mut end = None;
     let mut empty_anchor = node.text_range().start();
+    let optional = node.kind() == SyntaxKind::OPTIONAL;
 
-    for element in node.children_with_tokens() {
+    for (index, element) in node.children_with_tokens().enumerate() {
         match element {
             NodeOrToken::Token(token) => match token.kind() {
-                SyntaxKind::L_BRACE => empty_anchor = token.text_range().end(),
-                SyntaxKind::R_BRACE => {}
+                SyntaxKind::L_BRACE if !optional => empty_anchor = token.text_range().end(),
+                SyntaxKind::R_BRACE if !optional => {}
+                SyntaxKind::L_BRACKET if optional && index == 0 => {
+                    empty_anchor = token.text_range().end();
+                }
+                SyntaxKind::R_BRACKET if optional => {}
                 SyntaxKind::HASH => return None,
                 _ => {
                     let token_range = token.text_range();

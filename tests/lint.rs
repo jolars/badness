@@ -992,6 +992,21 @@ fn unreferenced_label_fires_in_a_closed_rooted_document() {
 }
 
 #[test]
+fn hyperref_participates_in_project_label_lints() {
+    let findings = lint_project(&[
+        (
+            "main.tex",
+            "\\documentclass{article}\n\\usepackage{hyperref}\n\\begin{document}\n\
+             \\input{intro}\nSee \\hyperref[sec:intro]{the introduction}.\n\
+             See also \\hyperref[sec:missing]{the appendix}.\n\\end{document}\n",
+        ),
+        ("intro.tex", "\\section{Intro}\\label{sec:intro}\n"),
+    ]);
+    assert_eq!(rules_only(&findings), vec!["undefined-ref"]);
+    assert!(findings[0].2.contains("`sec:missing`"));
+}
+
+#[test]
 fn unreferenced_label_sees_a_cross_file_reference() {
     // The label is defined in the chapter and referenced only from the rooted
     // main document: the closed namespace unions both, so it is *not* flagged.

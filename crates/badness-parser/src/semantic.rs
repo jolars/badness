@@ -227,6 +227,21 @@ mod tests {
     }
 
     #[test]
+    fn hyperref_collects_only_a_leading_bracketed_label() {
+        let src = "\\hyperref [ sec:intro,part ]{the introduction}\n\
+                   \\hyperref{url}{category}{name}{external link}[trailing]\n\
+                   \\hyperref*[star]{text}\n\
+                   \\hyperref[\\dynamic]{text}\n\
+                   \\hyperref[#1]{text}\n";
+        let model = model_of(src);
+        assert_eq!(model.refs().len(), 1);
+        let reference = &model.refs()[0];
+        assert_eq!(reference.command, RefCommand::Hyperref);
+        assert_eq!(reference.name, "sec:intro,part");
+        assert_eq!(&src[reference.key_range], "sec:intro,part");
+    }
+
+    #[test]
     fn ref_family_recognized() {
         let model = model_of(
             "\\pageref{x}\\eqref{x}\\autoref{x}\\nameref{x}\\Cref{x}\\vref{x}\\Vref{x}\\cpageref{x}\n",

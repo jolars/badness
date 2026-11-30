@@ -23,7 +23,7 @@ use crate::semantic::label::{
 };
 use crate::semantic::pkgmeta;
 use crate::semantic::{SemanticModel, Signatures};
-use crate::syntax::{SyntaxKind, SyntaxNode};
+use crate::syntax::{SyntaxKind, SyntaxNode, is_trivia};
 
 pub fn build(root: &SyntaxNode) -> SemanticModel {
     build_with_declarations(root, &ResolvedDeclarations::default())
@@ -108,6 +108,8 @@ fn key_command(name: &str, semantic_name: &str) -> Option<KeyCommand> {
         Some(KeyCommand::Label)
     } else if let Some(kind) = ref_command(semantic_name) {
         Some(KeyCommand::Reference(kind))
+    } else if name == "hyperref" {
+        Some(KeyCommand::Reference(RefCommand::Hyperref))
     } else if let Some(kind) = glossary_definer(name) {
         Some(KeyCommand::Glossary(kind))
     } else if let Some(kind) = color_definer(name) {
@@ -129,7 +131,19 @@ fn collect_key_command(
     let Some(kind) = key_command(name, semantic_name) else {
         return false;
     };
-    let Some((inner_range, inner)) = nth_group_inner(command, 0) else {
+    let inner = match kind {
+        // Only the leading bracket selects hyperref's label form. The braced
+        // form takes an external target and can have greedily attached brackets.
+        KeyCommand::Reference(RefCommand::Hyperref) => command
+            .children_with_tokens()
+            .skip(1)
+            .find(|element| !is_trivia(element.kind()))
+            .and_then(NodeOrToken::into_node)
+            .and_then(Optional::cast)
+            .and_then(|optional| optional.inner()),
+        _ => nth_group_inner(command, 0),
+    };
+    let Some((inner_range, inner)) = inner else {
         return true;
     };
     if matches!(kind, KeyCommand::Citation(CiteCommand::Nocite)) && inner.trim() == "*" {
@@ -380,10 +394,8 @@ pub fn cite_command(name: &str) -> Option<CiteCommand> {
     })
 }
 
-/// The recognized reference command for a control-word name, or `None`. A small
-/// explicit table — the analog of `project::include::include_kind`. Shared with
-/// the completion classifier (`crate::completion`) so the ref-family name set has
-/// a single source of truth.
+/// The recognized braced-key reference command for a control-word name, or
+/// `None`. Shared with the completion classifier (`crate::completion`).
 pub fn ref_command(name: &str) -> Option<RefCommand> {
     Some(match name {
         "ref" => RefCommand::Ref,

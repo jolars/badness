@@ -57,6 +57,7 @@ pub enum RefCommand {
     EqRef,
     AutoRef,
     NameRef,
+    Hyperref,
     // Comma-separated key list (cleveref / varioref).
     Cref,
     CrefUpper,
@@ -90,7 +91,7 @@ pub struct LabelRef {
     /// `\cref{a,b,c}` — used for go-to-def / find-references navigation, which
     /// jumps to the whole command.
     pub range: TextRange,
-    /// Range of just this key inside the braces (`b` in `\cref{a,b}`), trimmed of
+    /// Range of just this key inside its argument (`b` in `\cref{a,b}`), trimmed of
     /// surrounding whitespace. Unlike [`range`](Self::range), this *is* per-key, so
     /// a rename rewrites exactly one key of a list command.
     pub key_range: TextRange,

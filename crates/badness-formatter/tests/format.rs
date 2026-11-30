@@ -1804,6 +1804,8 @@ const DTX_FIXTURES: &[&str] = &[
     // `\MakePercentIgnore`, so a `%` there is catcode 9 at any column and the
     // frame opens a chunk exactly like the column-0 spelling. The formatter owns
     // the margin, so it re-pins the frame at column 0 — a trivia-only change.
+    // An indented closer (issue #250) keeps the spaces before its delimiter,
+    // which doc.sty captures as part of the code listing.
     "dtx_indented_macrocode_frame",
     // A fallback line's hugging fill and the *early line commits* that take its
     // atoms away from `commit_line` must build the same fill: the trailing

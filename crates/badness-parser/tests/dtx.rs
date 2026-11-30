@@ -772,19 +772,16 @@ fn an_indented_macrocode_begin_frame_opens_a_chunk() {
 }
 
 #[test]
-fn an_indented_macrocode_end_frame_stays_column_zero() {
-    // The *end* frame is not symmetric: inside the body `%` is a comment again,
-    // and doc.sty terminates the chunk on a delimited match against the literal
-    // `%    \end{macrocode}` line. An indented one is body text, so the chunk
-    // runs on — and the `\end{macro}` after it is code, not doc structure.
-    let (_root, errors) = parse_dtx_with_errors(
-        "% \\begin{macro}{\\a}\n\
-         %    \\begin{macrocode}\n\
-         \\def\\a{1}\n\
-         \x20 %    \\end{macrocode}\n\
-         % \\end{macro}\n",
-    );
-    assert!(errors > 0, "an indented end frame must not close the chunk");
+fn an_indented_macrocode_end_frame_closes_the_chunk() {
+    let input = include_str!("corpus/dtx_indented_macrocode_end.dtx");
+    let (root, errors) = parse_dtx_with_errors(input);
+    assert_eq!(errors, 0);
+    let closers: Vec<_> = root
+        .descendants()
+        .filter(|node| node.kind() == SyntaxKind::END)
+        .map(|node| node.to_string())
+        .collect();
+    assert_eq!(closers, ["\\end{macrocode}", "\\end{macro}"]);
 }
 
 #[test]

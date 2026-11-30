@@ -2,7 +2,7 @@
 //! spacing does not match the literal delimiter required by the `doc` package.
 //!
 //! The parser deliberately treats the margin as trivia and pairs a near match as
-//! an ordinary [`SyntaxKind::ENVIRONMENT`], but `doc` scans for the physical line
+//! an ordinary [`SyntaxKind::ENVIRONMENT`], but `doc` scans for the delimiter
 //! `%    \end{macrocode}` (or the starred form). This rule therefore reads the
 //! already-parsed environment and its immediately preceding `DOC_MARGIN` and
 //! horizontal-space tokens; it never rescans source text. The replacement is
@@ -35,8 +35,8 @@ impl Rule for InvalidMacrocodeFrame {
 
     fn description(&self) -> &'static str {
         "Flag a `.dtx` `macrocode` or `macrocode*` closing frame unless exactly \
-         four spaces separate its column-one `%` from `\\end{…}`. The `doc` \
-         package scans for that literal physical delimiter, so a near match does \
+         four spaces separate its `%` from `\\end{…}`. The `doc` \
+         package scans for that literal delimiter, so a near match does \
          not close the code chunk even though it looks like an ordinary \
          environment to Badness. The safe autofix replaces only the malformed \
          horizontal space with the required four spaces."
@@ -99,8 +99,8 @@ impl Rule for InvalidMacrocodeFrame {
 
 /// Return the malformed horizontal-space span before a `macrocode` closer.
 ///
-/// `DOC_MARGIN` is the lexer's structural proof that `%` occupies column one in
-/// a `.dtx` documentation line. Requiring it immediately before the optional
+/// `DOC_MARGIN` identifies the `%` that starts the delimiter in a `.dtx`
+/// closing frame. Requiring it immediately before the optional
 /// `WHITESPACE` and `END` nodes restricts the fix to the one malformed component
 /// of an otherwise exact closing frame. A missing span is represented by the
 /// zero-width insertion point after `%`.

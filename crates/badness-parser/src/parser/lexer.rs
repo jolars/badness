@@ -951,7 +951,9 @@ fn braced_verb_content_len(content: &str) -> Option<usize> {
 }
 
 fn lex_macrocode_frame(rest: &str, want_begin: bool, out: &mut Vec<Token>) -> Option<usize> {
-    let indent = if want_begin { inline_ws_len(rest) } else { 0 };
+    // doc.sty's closing delimiter starts at `%`. Leading whitespace belongs
+    // to the captured code and does not prevent the delimiter from matching.
+    let indent = inline_ws_len(rest);
     let after_pct = rest[indent..].strip_prefix('%')?;
     let ws_len = inline_ws_len(after_pct);
     let body = &after_pct[ws_len..];

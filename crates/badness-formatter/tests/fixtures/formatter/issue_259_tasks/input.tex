@@ -1,0 +1,29 @@
+\begin{tasks}(2)
+  \task First choice
+  \task Second choice
+  \task Third choice
+  \task Fourth choice
+\end{tasks}
+
+\begin{tasks}[label=\Alph*)](3)
+  \task One
+  \task Two
+  \task Three
+\end{tasks}
+
+\begin{tasks} (2 + 0)% columns
+\task One\task *[A] Two
+% The span belongs to the marker.
+\task*(2)[B] Three
+\task![C] Four
+\task! [Body text] Five
+\end{tasks}
+
+\begin{tasks}
+\task First \task Last
+\end{tasks}
+
+\begin{tasks}% Comment before the argument.
+(2)% Comment after the argument.
+\task First \task Last
+\end{tasks}

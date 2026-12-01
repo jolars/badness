@@ -380,9 +380,12 @@ pub struct EnvironmentSig {
     /// the surrounding indentation level rather than nested one step in.
     pub no_indent: bool,
     /// `true` for list environments (`itemize`, `enumerate`, `description`, …)
-    /// whose `\item`s the formatter lays out one per line, reflowing each item's
+    /// whose items the formatter lays out one per line, reflowing each item's
     /// body with continuation lines hanging-indented under the item text.
     pub list: bool,
+    /// A `tasks` list, with a parenthesized column count and `\task` separators.
+    /// Curated formatter metadata, inherited through environment declarations.
+    pub tasks: bool,
     /// `true` for environments that participate in running text, such as enumitem's
     /// starred lists. List layout does not license a break after their closers.
     /// Curated only; neither arity data nor scanned definitions prove this fact.
@@ -492,6 +495,7 @@ pub(crate) const fn environment(generated: GeneratedEnvironment) -> EnvironmentS
         align: generated.align,
         no_indent: generated.no_indent,
         list: generated.list,
+        tasks: false,
         inline: false,
         block_explicit: generated.block_explicit,
         outline: generated.outline,
@@ -1271,6 +1275,8 @@ struct RawEnvironment {
     #[serde(default)]
     list: bool,
     #[serde(default)]
+    tasks: bool,
+    #[serde(default)]
     inline: bool,
     #[serde(default)]
     block: bool,
@@ -1294,6 +1300,7 @@ impl From<RawEnvironment> for EnvironmentSig {
             align: raw.align,
             no_indent: raw.no_indent,
             list: raw.list,
+            tasks: raw.tasks,
             inline: raw.inline,
             block_explicit: raw.block,
             outline: raw.outline.map(OutlineKind::from),

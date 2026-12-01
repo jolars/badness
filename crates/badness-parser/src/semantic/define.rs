@@ -1000,6 +1000,7 @@ fn environment_sig(args: Vec<ArgSpec>) -> EnvironmentSig {
         // A user `\newenvironment` is not assumed to be a list; the built-in DB
         // is the source of truth for `\item`-bearing list layout.
         list: false,
+        tasks: false,
         inline: false,
         // Block-ness of a user-defined environment is unknown without
         // package-specific knowledge; default to non-block (the parser keeps the

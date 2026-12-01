@@ -478,6 +478,7 @@
     "enumerate*": { "list": true, "inline": true },
     "description": { "list": true },
     "description*": { "list": true, "inline": true },
+    "tasks": { "args": ["opt"], "list": true, "tasks": true },
 
     "figure": { "block": true, "outline": "float" },
     "figure*": { "block": true, "outline": "float" },

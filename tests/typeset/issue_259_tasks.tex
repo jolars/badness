@@ -1,0 +1,23 @@
+\documentclass{article}
+\usepackage{tasks}
+\begin{document}
+
+\begin{tasks}[label=\Alph*)] (\numexpr (1+2)\relax)% Three columns.
+\task One \task Two \task Three
+\end{tasks}
+
+\begin{tasks} (2 + 0)
+\task{}First\task *[A] Second
+\task*(2)[B] Third
+\task![C] Fourth
+\task! [Body text] Fifth
+\task!% The next line is still the label.
+[D] Sixth
+\end{tasks}
+
+\begin{tasks}% Keep the comment ahead of the column argument.
+(2)
+\task First\task Last
+\end{tasks}
+
+\end{document}

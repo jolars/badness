@@ -42,6 +42,7 @@ use super::style::{
 };
 
 mod algorithmic;
+mod tasks;
 
 /// Why a document could not be formatted. The formatter only operates on a clean
 /// parse: anything the parser flagged, or any `ERROR` token, is refused rather
@@ -6316,23 +6317,18 @@ fn lower_commented_begin(begin: &SyntaxNode, cx: LowerCtx<'_>, args: &[ArgSpec])
     }
 }
 
-/// True if `node` (an `ENVIRONMENT`) names a list environment the signature DB
-/// marks `list` — `itemize`/`enumerate`/`description`, whose `\item`s the
-/// formatter lays out one per line with a hanging indent (see
-/// [`lower_list_environment`]).
+/// List layout needs a signature with a known item marker. The tasks scanner
+/// copies literal argument and marker text, so it leaves docstrip margins to
+/// the surrounding documentation layout.
 fn is_list_env(node: &SyntaxNode, cx: LowerCtx<'_>) -> bool {
-    cx.signatures
-        .environment_at(node)
-        .is_some_and(|sig| sig.list)
+    cx.signatures.environment_at(node).is_some_and(|sig| {
+        sig.list && (!sig.tasks || !(cx.in_dtx_doc_region || contains_doc_margin(node, cx)))
+    })
 }
 
-/// One `\item` of a list environment: the rendered marker (`\item`, an optional
-/// `[label]`, and a bounded Beamer `<overlay>` suffix), the width to hang
-/// continuation lines at (the rendered width of the control word plus a space —
-/// `\item `, *not* the label or overlay, so a wide marker does not push the body's
-/// left edge around), and the item's body split into paragraph *chunks* (a blank
-/// line in the source starts a new chunk). `blank_before` records whether a blank
-/// line separated this item from the previous one, so it is reproduced.
+/// A list item with a rendered marker and a body split into paragraphs.
+/// Continuations hang at the width of the control word plus a space, so labels
+/// and other marker suffixes cannot widen the indent.
 struct ListItem {
     /// The comment lines of a `DOC_COMMENT` bound leading into the `\item`
     /// (`% note` on its own line directly above), rendered one per line above
@@ -6342,6 +6338,7 @@ struct ListItem {
     hang: usize,
     glue_body: bool,
     chunks: Vec<Vec<SyntaxElement>>,
+    /// A blank line separated this item from the previous one.
     blank_before: bool,
 }
 
@@ -6354,22 +6351,19 @@ enum FlatItem {
     Blank,
 }
 
-/// Lower a list environment (`itemize`/`enumerate`/`description`): each `\item`
-/// starts its own line at the body indent and its body is reflowed with the
-/// configured [`ItemIndent`]. Under the default [`ItemIndent::Hang`], a
+/// Each list marker starts its own line at the body indent. Its body reflows with
+/// the configured [`ItemIndent`]. Under the default [`ItemIndent::Hang`], a
 /// `description` item's wide `[label]` trails on the first line but does not deepen
 /// the body indent. The framing (`\begin`/`\end`, the indented body with
 /// leading/trailing `hard_line`) matches [`lower_environment`].
 ///
 /// Under [`WrapMode::Preserve`] the body is *not* reflowed: the author's line breaks
 /// and inner spacing are kept byte-faithful (see [`lower_item_chunks`]) and only the
-/// continuation-line indentation is re-hung under the marker. Falls back to the plain
-/// [`lower_environment`] when the body has no `\item` to anchor on, so an unusual
-/// shape degrades to today's indented body rather than misformatting.
+/// continuation-line indentation is re-hung under the marker.
 fn lower_list_environment(node: &SyntaxNode, cx: LowerCtx<'_>) -> Ir {
     let EnvParts {
         leading,
-        begin,
+        mut begin,
         body,
         end,
         lifted,
@@ -6380,31 +6374,49 @@ fn lower_list_environment(node: &SyntaxNode, cx: LowerCtx<'_>) -> Ir {
     } = split_environment(node, cx);
 
     let body_cx = cx.absorbing_trailing_control_newline(&body);
-    let Some(body) = lower_list_body(&body, body_cx, lifted.as_ref()) else {
-        return lower_environment(node, cx);
+    let task_list = cx
+        .signatures
+        .environment_at(node)
+        .is_some_and(|sig| sig.tasks);
+    let flat = flatten_list_body(&body, lifted.as_ref(), task_list);
+    let mut body_start = 0;
+    if task_list {
+        let Some((consumed, columns)) = tasks::header(&flat, lifted.is_some()) else {
+            return Ir::verbatim(node.text().to_string());
+        };
+        begin = Ir::concat([begin, columns]);
+        body_start = consumed;
+    }
+    let flat_body = &flat[body_start..];
+    let Some(body) = lower_list_body(flat_body, body_cx, task_list) else {
+        return if task_list {
+            Ir::verbatim(node.text().to_string())
+        } else {
+            lower_environment(node, cx)
+        };
+    };
+    if matches!(body, Ir::Nil) {
+        return Ir::concat([leading, begin, Ir::hard_line(), end]);
+    }
+    let body_break = if task_list && matches!(flat_body.first(), Some(FlatItem::Blank)) {
+        Ir::empty_line()
+    } else {
+        Ir::hard_line()
     };
     Ir::concat([
         leading,
         begin,
-        Ir::indent(Ir::concat([Ir::hard_line(), body])),
+        Ir::indent(Ir::concat([body_break, body])),
         Ir::hard_line(),
         end,
     ])
 }
 
-/// Build the body IR of a list environment: split into items at each top-level
-/// `\item`, collect a bounded Beamer overlay suffix into the marker, and render a
-/// hanging-indented reflow of the content. Returns `None` (caller falls back) when
-/// the body carries no `\item`.
-fn lower_list_body(
-    body_elements: &[SyntaxElement],
-    cx: LowerCtx<'_>,
-    lifted: Option<&SyntaxToken>,
-) -> Option<Ir> {
-    let flat = flatten_list_body(body_elements, lifted);
-
-    // Content before the first `\item` (usually just trivia); kept as its own
-    // leading segment so nothing is dropped.
+/// Split a list body at its top-level item markers and lay out each item's
+/// continuation. An unproved tasks marker leaves the environment byte-faithful.
+fn lower_list_body(flat: &[FlatItem], cx: LowerCtx<'_>, task_list: bool) -> Option<Ir> {
+    let separator = if task_list { "task" } else { "item" };
+    // Keep content before the first marker as its own leading segment.
     let mut preamble: Vec<Vec<SyntaxElement>> = vec![Vec::new()];
     let mut items: Vec<ListItem> = Vec::new();
     let mut blank_pending = false;
@@ -6421,10 +6433,19 @@ fn lower_list_body(
                 }
                 index += 1;
             }
-            FlatItem::El(el) if is_item_command(el) => {
-                let mut item = split_item_marker(el, cx);
+            FlatItem::El(el) if is_item_command(el, separator) => {
                 index += 1;
-                if let Some((suffix, end)) = item_overlay_marker_suffix(&flat, index) {
+                let mut item = if task_list {
+                    if cx.suppressed(el.text_range()) {
+                        return None;
+                    }
+                    let (item, consumed) = tasks::item(el, &flat[index..])?;
+                    index += consumed;
+                    item
+                } else {
+                    split_item_marker(el, cx)
+                };
+                if !task_list && let Some((suffix, end)) = item_overlay_marker_suffix(flat, index) {
                     item.marker.push_str(&suffix);
                     item.glue_body = flat.get(end).is_some_and(
                         |next| matches!(next, FlatItem::El(el) if el.kind() == SyntaxKind::COMMENT),
@@ -6446,7 +6467,7 @@ fn lower_list_body(
         }
     }
 
-    if items.is_empty() {
+    if items.is_empty() && !task_list {
         return None;
     }
 
@@ -6563,10 +6584,13 @@ fn reflow_chunks(chunks: &[Vec<SyntaxElement>], cx: LowerCtx<'_>) -> Ir {
 /// kept in the stream so [`reflow_elements`] still sees the line break — dropping
 /// it would glue a body-level own-line `%` onto the preceding content or a nested
 /// `\end{…}` (issue #48). Leading and trailing runs (against `\begin`/`\end`) are
-/// dropped either way; the list framing re-supplies those breaks.
+/// dropped either way; the list framing re-supplies those breaks. A tasks
+/// header needs to see its leading gap, where a comment or paragraph break can
+/// affect argument scanning.
 fn flatten_list_body(
     body_elements: &[SyntaxElement],
     lifted: Option<&SyntaxToken>,
+    keep_leading_gap: bool,
 ) -> Vec<FlatItem> {
     let mut out: Vec<FlatItem> = Vec::new();
     let mut started = false;
@@ -6585,7 +6609,7 @@ fn flatten_list_body(
             other if is_lifted_comment(other, lifted) => continue,
             _ => {}
         }
-        if started {
+        if started || keep_leading_gap {
             if run_newlines >= 2 {
                 out.push(FlatItem::Blank);
             } else {
@@ -6609,11 +6633,10 @@ fn flatten_list_body(
     out
 }
 
-/// Whether `el` is a `\item` command node — the marker that starts a new list
-/// item.
-fn is_item_command(el: &SyntaxElement) -> bool {
+/// Whether the command node starts an item in this environment.
+fn is_item_command(el: &SyntaxElement, separator: &str) -> bool {
     el.as_node().is_some_and(|node| {
-        node.kind() == SyntaxKind::COMMAND && command_name(node).as_deref() == Some("item")
+        node.kind() == SyntaxKind::COMMAND && command_name(node).as_deref() == Some(separator)
     })
 }
 

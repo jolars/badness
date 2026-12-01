@@ -150,6 +150,23 @@ fn item_indent_flag_overrides_config() {
 }
 
 #[test]
+fn declared_tasks_environment_inherits_header_and_items() {
+    let dir = repo_dir();
+    std::fs::write(
+        dir.path().join("badness.toml"),
+        "[environments.bubbles]\nlike = \"tasks\"\n",
+    )
+    .unwrap();
+    let input = "\\begin{bubbles}[label=\\Alph*)](2)\\task One\\task![B] Two\\end{bubbles}\n";
+    let output = format_stdin(dir.path(), &[], Some(input));
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "\\begin{bubbles}[label=\\Alph*)](2)\n  \\task One\n  \\task![B] Two\n\\end{bubbles}\n"
+    );
+}
+
+#[test]
 fn check_prints_a_diff_on_stdout() {
     let dir = repo_dir();
     std::fs::write(dir.path().join("doc.tex"), UNFORMATTED).unwrap();

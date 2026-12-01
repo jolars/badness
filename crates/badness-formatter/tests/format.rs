@@ -537,6 +537,7 @@ const FIXTURES: &[(&str, WrapMode, usize)] = &[
     ),
     ("float_nested_minipage", WrapMode::Preserve, 80),
     ("list_item_continuation_hang", WrapMode::Preserve, 80),
+    ("issue_259_tasks", WrapMode::Reflow, 80),
     ("environment_reindents", WrapMode::Preserve, 80),
     ("environment_blank_lines_in_body", WrapMode::Preserve, 80),
     ("environment_empty_body", WrapMode::Preserve, 80),
@@ -3920,6 +3921,44 @@ fn item_indent_selects_continuation_layout() {
             formatted,
             "item indent must be idempotent: {item_indent:?}",
         );
+    }
+}
+
+#[test]
+fn tasks_layout_also_works_with_preserved_wrapping() {
+    let style = FormatStyle {
+        wrap: WrapMode::Preserve,
+        ..FormatStyle::default()
+    };
+    assert_fixture("issue_259_tasks", style);
+}
+
+#[test]
+fn tasks_obey_item_indent() {
+    let input = "\\begin{tasks}(2)\\task*[Label] First line.\nSecond line.\n\\end{tasks}\n";
+    for (item_indent, padding) in [
+        (ItemIndent::Hang, "        "),
+        (ItemIndent::Indent, "    "),
+        (ItemIndent::None, "  "),
+    ] {
+        let style = FormatStyle {
+            item_indent,
+            wrap: WrapMode::Preserve,
+            ..FormatStyle::default()
+        };
+        let expected = format!(
+            "\\begin{{tasks}}(2)\n  \\task*[Label] First line.\n{padding}Second line.\n\\end{{tasks}}\n"
+        );
+        assert_eq!(format_with_style(input, style).unwrap(), expected);
+        assert_format_invariants_with_style(input, style);
+    }
+}
+
+#[test]
+fn tasks_preserve_unproved_column_arguments() {
+    for body in ["(2", "(2)text", "\n(2)"] {
+        let input = format!("\\begin{{tasks}}\n{body}\n\\task One\\task Two\n\\end{{tasks}}\n");
+        assert_eq!(format(&input).unwrap(), input);
     }
 }
 

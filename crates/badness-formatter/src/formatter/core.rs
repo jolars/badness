@@ -8346,10 +8346,8 @@ fn render_alignment_rows(items: &[GridItem], aligns: &[ColAlign]) -> Ir {
 /// comment, nested block content — where the node may also be single-line
 /// (`\baz[{c% x\nd}]`).
 ///
-/// A blank line at an optional body's edge remains a blank line. Unlike opaque
-/// brace groups, long optionals can now reach this path structurally, and
-/// erasing the edge break would both discard their `\par` and make the next pass
-/// select the inline layout.
+/// Preserve blank lines at the edges of optional and keyval bodies. Removing
+/// one would discard its `\par` and let the next pass segment the body.
 ///
 /// Inside a group the parser emits body tokens directly (no `PARAGRAPH`
 /// wrapping), so the only `open` token is the first child and the only `close`
@@ -8377,7 +8375,7 @@ fn lower_bracketed(
             _ => body_elements.push(element),
         }
     }
-    let preserve_blank_edges = open == SyntaxKind::L_BRACKET;
+    let preserve_blank_edges = keyval || open == SyntaxKind::L_BRACKET;
     let leading_blank = preserve_blank_edges
         && body_elements
             .iter()
@@ -8466,8 +8464,8 @@ fn lower_bracketed(
 
     if matches!(body, Ir::Nil) {
         if leading_blank || trailing_blank {
-            // One normalized blank line preserves an otherwise empty long
-            // optional's `\par` and keeps this path stable on reparse.
+            // One normalized blank line preserves the empty body's `\par` and
+            // keeps this path stable on reparse.
             Ir::concat([open_ir, Ir::empty_line(), close_ir])
         } else if has_leading_comment {
             // `{%\n}`: the comment already rode the open delimiter, so the close
@@ -8974,12 +8972,11 @@ fn lower_column_spec_group(node: &SyntaxNode, cx: LowerCtx<'_>) -> Option<Ir> {
 /// curated signature DB, and there segmenting at commas is the whole point — the
 /// alternative is reflowing a key list as prose, which wraps mid-key.
 ///
-/// A body that is not safely segmentable — a blank line, a `%` comment, nested
-/// block content — takes the indented block form ([`lower_bracketed`])
-/// unconditionally, so both spellings of the same content land on it (the
-/// choice reads content and preserved predicates, never a lone newline). With
-/// no split point at all the group collapses to one atom rather than
-/// uselessly detonating into `[\n!htb\n]`. Inert under [`WrapMode::Preserve`]
+/// A direct comment or blank line takes the indented block form
+/// ([`lower_bracketed`]). A forced break inside a child does the same for a
+/// textual optional, but in a keyval body it opens the comma-separated layout
+/// even for a single entry. A body with neither split points nor forced breaks
+/// collapses to one atom. Inert under [`WrapMode::Preserve`]
 /// and the other non-prose-wrapping modes, which keep the pre-existing block
 /// layout.
 fn lower_segmented_group(
@@ -9022,12 +9019,12 @@ fn lower_segmented_group(
         return spans_multiple_lines(node)
             .then(|| lower_bracketed(node, open_kind, close_kind, cx, keyval, None));
     }
-    let Some(segments) = segment_delimited_body(node, open_kind, close_kind, cx, keyval) else {
-        // Not safely segmentable: blank line, comment, or a child carrying a
-        // forced break. The first two put a NEWLINE directly in the node, but
-        // the third occurs in single-line spellings too (`\baz[{c\n\nd}]`), so
-        // the block form applies unconditionally — both spellings of the same
-        // content take it, keyed on content and preserved predicates alone.
+    let layout = if keyval {
+        CommaListLayout::Keyval
+    } else {
+        CommaListLayout::Textual
+    };
+    let Some(segments) = segment_delimited_body(node, open_kind, close_kind, cx, layout) else {
         return Some(lower_bracketed(
             node, open_kind, close_kind, cx, keyval, None,
         ));
@@ -9037,13 +9034,14 @@ fn lower_segmented_group(
         mut parts,
         close,
         splits,
+        control_newline,
         ..
     } = segments;
     // Keyval processors discard entry padding. Textual optionals must retain it
     // even when there is no comma at which the body can break.
     let lead = peel_padding(&mut parts, Edge::Leading);
     let trail = peel_padding(&mut parts, Edge::Trailing);
-    if splits == 0 {
+    if splits == 0 && !control_newline && !parts.iter().any(Ir::contains_forced_break) {
         // Nothing to break at: emit the collapsed atom and let it overflow. A
         // breakable group here would push `[!htb]` onto three lines to no gain.
         return Some(if keyval {
@@ -9073,7 +9071,11 @@ fn lower_segmented_group(
     Some(Ir::group(Ir::concat([
         open,
         Ir::indent(Ir::concat([Ir::soft_line(), body])),
-        Ir::soft_line(),
+        if control_newline {
+            Ir::hard_line()
+        } else {
+            Ir::soft_line()
+        },
         close,
     ])))
 }
@@ -9114,12 +9116,20 @@ struct GroupSegments {
     close: Ir,
     splits: usize,
     authored_breaks: Vec<usize>,
+    control_newline: bool,
 }
 
-/// Segment an `OPTIONAL` or `GROUP` body at its top-level commas, or `None` when the
-/// body is not safely segmentable — the same three bail conditions as
-/// [`collapse_arg_group`]: a blank-line `\par`, a `%` comment (which must end its
-/// line), or nested content carrying a forced break.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CommaListLayout {
+    Textual,
+    TokenList,
+    Keyval,
+}
+
+/// Segment a delimited body at its top-level commas. A blank line or a direct
+/// comment requires the block fallback. Keyval layout can carry a forced break
+/// inside an entry and still use only top-level commas as split points. Textual
+/// and token-list layouts require children without forced breaks.
 ///
 /// A comma is a split point only at bracket depth 0. The parser closes an
 /// `OPTIONAL` at its first `]`, so a stray `[` inside the body (TeX does not nest
@@ -9133,8 +9143,9 @@ fn segment_delimited_body(
     open_kind: SyntaxKind,
     close_kind: SyntaxKind,
     cx: LowerCtx<'_>,
-    normalize_commas: bool,
+    layout: CommaListLayout,
 ) -> Option<GroupSegments> {
+    let normalize_commas = layout != CommaListLayout::Textual;
     let mut open = Ir::Nil;
     let mut close = Ir::Nil;
     let mut parts: Vec<Ir> = Vec::new();
@@ -9148,9 +9159,18 @@ fn segment_delimited_body(
     // tells [`push_entry_word`] a leading comma closes a real entry rather than an
     // empty one.
     let mut entry_open = false;
-    let mut iter = strip_virtual_dtx_framing(node.children_with_tokens(), cx)
-        .into_iter()
-        .peekable();
+    let elements = strip_virtual_dtx_framing(node.children_with_tokens(), cx);
+    // Let the closing frame supply the line ending of a final control symbol.
+    // A separate line break after the symbol would add a blank line.
+    let body_cx = match elements.split_last() {
+        Some((last, body)) if layout == CommaListLayout::Keyval && last.kind() == close_kind => {
+            cx.absorbing_trailing_control_newline(body)
+        }
+        _ => cx,
+    };
+    let control_newline = body_cx.absorbed_control_newline != cx.absorbed_control_newline;
+    let cx = body_cx;
+    let mut iter = elements.into_iter().peekable();
     while let Some(element) = iter.next() {
         match element {
             SyntaxElement::Token(t) if t.kind() == open_kind && matches!(open, Ir::Nil) => {
@@ -9211,7 +9231,7 @@ fn segment_delimited_body(
             }
             SyntaxElement::Node(child) => {
                 let ir = lower_node(&child, cx);
-                if ir.contains_forced_break() {
+                if layout != CommaListLayout::Keyval && ir.contains_forced_break() {
                     return None; // nested block content: keep the block form
                 }
                 parts.push(ir);
@@ -9240,6 +9260,7 @@ fn segment_delimited_body(
         close,
         splits,
         authored_breaks,
+        control_newline,
     })
 }
 
@@ -9807,7 +9828,14 @@ fn inline_token_list_atoms(node: &SyntaxNode, cx: LowerCtx<'_>) -> Option<Vec<(I
                         close,
                         splits,
                         authored_breaks,
-                    } = segment_delimited_body(&group, open_kind, close_kind, cx, true)?;
+                        ..
+                    } = segment_delimited_body(
+                        &group,
+                        open_kind,
+                        close_kind,
+                        cx,
+                        CommaListLayout::TokenList,
+                    )?;
                     if splits == 0 {
                         return None;
                     }
@@ -10140,7 +10168,7 @@ fn lower_token_list_group(
         mut parts,
         close,
         ..
-    } = segment_delimited_body(node, open_kind, close_kind, cx, true)?;
+    } = segment_delimited_body(node, open_kind, close_kind, cx, CommaListLayout::TokenList)?;
     let _ = peel_padding(&mut parts, Edge::Leading);
     let _ = peel_padding(&mut parts, Edge::Trailing);
     Some(Ir::concat([

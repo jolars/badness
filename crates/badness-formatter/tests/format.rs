@@ -980,6 +980,7 @@ const FIXTURES: &[(&str, WrapMode, usize)] = &[
     // content only. A nested `.style={…}` value keeps its own commas sealed inside
     // the child `GROUP`, and a list that fits stays exactly as authored.
     ("keyval_group_splits_entries", WrapMode::Reflow, 80),
+    ("issue_255", WrapMode::Reflow, 80),
     // The environment mirror: a mandatory `ContentKind::Keyval` argument on a
     // `\begin` header segments at its top-level commas too. The standard tabularray
     // environments share `O{} m +b`; their optional outer and mandatory inner
@@ -4774,6 +4775,29 @@ fn env_alias_survives_formatting() {
         respaced.contains("a & = & b"),
         "trivia in the body must not matter"
     );
+}
+
+#[test]
+fn keyval_closer_reuses_trailing_control_newline() {
+    let input = "\\hypersetup{pdftitle=\\texorpdfstring{Title% comment\n}{Title}\\\n }\n";
+    let once = format(input).expect("formats");
+    assert!(once.ends_with("\\\n}\n"), "{once:?}");
+    assert_eq!(format(&once).expect("reformats"), once);
+}
+
+#[test]
+fn keyval_fallback_preserves_blank_lines_at_either_edge() {
+    let entry = "my key/.style={draw% comment\n},other key/.style={fill}";
+    for (leading, trailing) in [("\n\n", "\n"), ("\n", "\n\n")] {
+        let input = format!("\\pgfkeys{{{leading}{entry}{trailing}}}\n");
+        let once = format(&input).expect("formats");
+        assert!(
+            once.starts_with(&format!("\\pgfkeys{{{leading}")),
+            "{once:?}"
+        );
+        assert!(once.ends_with(&format!("{trailing}}}\n")), "{once:?}");
+        assert_eq!(format(&once).expect("reformats"), once);
+    }
 }
 
 #[test]

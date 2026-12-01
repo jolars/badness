@@ -1300,48 +1300,25 @@ fn lower_node(node: &SyntaxNode, cx: LowerCtx<'_>) -> Ir {
         {
             return lower_list_environment(node, cx);
         }
-        SyntaxKind::ENVIRONMENT
-            if cx
-                .signatures
-                .environment_at(node)
-                .is_some_and(|sig| sig.algorithmic)
-                && !has_verbatim_body(node)
-                && !cx.in_dtx_doc_region
-                && !contains_doc_margin(node, cx)
-                && let Some(ir) = algorithmic::lower(node, cx) =>
-        {
-            return ir;
-        }
-        // A user-defined or otherwise unclassified environment whose body carries a
-        // top-level `&` reads as an alignment (`myaligned`, issue #84): `&` at
-        // catcode 4 is a column tab, a static CST-shape fact. Known align/math/list
-        // environments were routed by the arms above; this generalizes `&`-column
-        // layout to the environments the signature DB cannot name, exactly as the
-        // environment group-boundary gate generalizes the curated definition-body set
-        // Whitespace-only (the grid renderer reflows only trivia) and
-        // self-correcting: any shape the grid cannot lay out falls back to
-        // [`lower_environment`]. Doc-margined bodies are excluded (same margin rule as
-        // the arms above and below), except inside a fully owned virtual region,
-        // where `contains_doc_margin` is false and framing is stripped before grid
-        // layout.
-        SyntaxKind::ENVIRONMENT
-            if !has_verbatim_body(node)
-                && !contains_doc_margin(node, cx)
-                && body_has_top_level_ampersand(node, cx) =>
-        {
-            return lower_aligned_environment(node, cx);
-        }
-        // Same margin rule as the math/group/optional arms below: an environment
-        // continuing across `.dtx` doc-margined lines is never re-laid. A
-        // *margin-framed* environment (its `\begin`/`\end` on `%` frame lines) took
-        // the `is_margin_framed` arm above; what reaches here is an environment
-        // merely *nested* in doc-margined prose — an `array` inside a `% \[…\]`
-        // display-math block (l3color.dtx). Re-breaking its `\begin`/body/`\end`
-        // onto fresh lines would push `\end{array}` off its `%` margin, a meaning
-        // change (a column-0 line stops being a comment at package-load time) that
-        // leaves the orphaned `\]` unparseable on pass 2. The generic stream keeps
-        // the authored margins verbatim.
+        // Environments nested in doc-margined prose keep their authored margins
+        // in the generic stream. Moving a closer such as `\end{array}` off its
+        // margin would turn it into package code and leave the doc math unclosed.
         SyntaxKind::ENVIRONMENT if !has_verbatim_body(node) && !contains_doc_margin(node, cx) => {
+            if !cx.in_dtx_doc_region
+                && cx
+                    .signatures
+                    .environment_at(node)
+                    .is_some_and(|sig| sig.algorithmic)
+                && let Some(ir) = algorithmic::lower(node, cx)
+            {
+                return ir;
+            }
+            // A top-level `&` is a column tab, so even an environment without a
+            // known signature can use alignment layout (e.g. `myaligned`, #84).
+            // The grid lowerer falls back to ordinary layout if the shape fails.
+            if body_has_top_level_ampersand(node, cx) {
+                return lower_aligned_environment(node, cx);
+            }
             return lower_environment(node, cx);
         }
         // Same margin rule as the environment arm: a conditional spanning `.dtx`

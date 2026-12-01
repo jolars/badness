@@ -428,9 +428,9 @@ like = "lstlisting"
 ```
 
 For an environment created with `\NewTasksEnvironment` or
-`\RenewTasksEnvironment` and the default `\task` separator, use
-`like = "tasks"` to keep the column count on the opening line and format each
-task as a list item.
+`\RenewTasksEnvironment` and the default `\task` separator, use `like = "tasks"`
+to keep the column count on the opening line and format each task as a list
+item.
 
 ### `begin`
 

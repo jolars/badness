@@ -22,7 +22,7 @@ use crate::parser::lexer::{ExplToggle, expl_toggle};
 use crate::parser::{LatexFlavor, parse_with_declarations, parse_with_flavor};
 use crate::semantic::expl3::{StatementMap, segment_expl_statements};
 use crate::semantic::signature::document_class_signatures;
-use crate::semantic::tikz::statement_glue;
+use crate::semantic::tikz::{standalone_prefix_end, statement_glue};
 use crate::semantic::{
     ArgKind, ArgSpec, ArgumentDomain, CitationPlacement, ContentKind, DelimiterRole, MathClass,
     SignatureDb, Signatures, expl3, match_arg_slot, match_verbatim_arg_slot, math_atoms,
@@ -9522,7 +9522,15 @@ fn command_is_block(command: &SyntaxNode, cx: LowerCtx<'_>) -> bool {
 /// So `fmt(fmt(x)) == fmt(x)` holds by structure, where the
 /// flush-continuation contract this replaces had to *forbid* the hang.
 fn lower_statement(node: &SyntaxNode, cx: LowerCtx<'_>) -> Ir {
-    let comment = statement_leading_comment(node, cx);
+    let elements: Vec<SyntaxElement> = node.children_with_tokens().collect();
+    lower_statement_parts(&elements, cx)
+}
+
+fn lower_statement_part(elements: &[SyntaxElement], cx: LowerCtx<'_>) -> Ir {
+    let comment = elements
+        .first()
+        .and_then(SyntaxElement::as_node)
+        .and_then(|construct| statement_leading_comment(construct, cx));
     let body_cx = LowerCtx {
         omitted_leading_comment: comment
             .as_ref()
@@ -9530,12 +9538,11 @@ fn lower_statement(node: &SyntaxNode, cx: LowerCtx<'_>) -> Ir {
             .or(cx.omitted_leading_comment),
         ..cx
     };
-    let elements: Vec<SyntaxElement> = node.children_with_tokens().collect();
-    let prefix_end = statement_leading_command_comment_prefix(&elements, body_cx);
+    let prefix_end = statement_leading_command_comment_prefix(elements, body_cx);
 
     if comment.is_none() && prefix_end == 0 {
         return Ir::indent(reflow_elements(
-            elements.into_iter(),
+            elements.iter().cloned(),
             cx,
             ReflowKind::StatementInterior,
         ));
@@ -9562,12 +9569,61 @@ fn lower_statement(node: &SyntaxNode, cx: LowerCtx<'_>) -> Ir {
             ReflowKind::StatementInterior,
         ));
     }
-    let body = reflow_elements(
-        elements[prefix_end..].iter().cloned(),
-        body_cx,
-        ReflowKind::StatementInterior,
-    );
-    Ir::concat([Ir::concat(leading), Ir::hard_line(), Ir::indent(body)])
+    Ir::concat([
+        Ir::concat(leading),
+        Ir::hard_line(),
+        Ir::indent(reflow_elements(
+            elements[prefix_end..].iter().cloned(),
+            body_cx,
+            ReflowKind::StatementInterior,
+        )),
+    ])
+}
+
+/// Each proven standalone construct resets the continuation indent. Require
+/// an existing gap so splitting cannot insert a TeX space at a glued seam.
+/// A split emits the same whitespace or trailing-comment boundary that made
+/// it eligible, so the next pass recognizes the same parts.
+fn lower_statement_parts(mut elements: &[SyntaxElement], cx: LowerCtx<'_>) -> Ir {
+    let mut parts = Vec::new();
+    if !run_carries_doc_margin(elements, cx) {
+        loop {
+            let start = statement_leading_command_comment_prefix(elements, cx);
+            let Some(end) = standalone_prefix_end(&elements[start..]) else {
+                break;
+            };
+            let end = start + end;
+            let tail = &elements[end + 1..];
+            let inline_gap = tail
+                .iter()
+                .take_while(|element| element.kind() == SyntaxKind::WHITESPACE)
+                .count();
+            let trailing_comment = tail
+                .get(inline_gap)
+                .is_some_and(|element| element.kind() == SyntaxKind::COMMENT);
+            let prefix_len = end + 1 + if trailing_comment { inline_gap + 1 } else { 0 };
+            let rest = &elements[prefix_len..];
+            let gap = rest
+                .iter()
+                .take_while(|element| is_collapsible_trivia(element.kind()))
+                .count();
+            if gap == 0
+                || !rest
+                    .get(gap)
+                    .is_some_and(|element| element.kind() == SyntaxKind::COMMAND)
+                || cx.suppressed(rest[gap].text_range())
+            {
+                break;
+            }
+            parts.push(lower_statement_part(&elements[..prefix_len], cx));
+            elements = &rest[gap..];
+        }
+    }
+    if parts.is_empty() {
+        return lower_statement_part(elements, cx);
+    }
+    parts.push(lower_statement_part(elements, cx));
+    Ir::join(Ir::hard_line(), parts)
 }
 
 /// The maximal statement prefix made of comment-terminated command-only lines.
@@ -9616,17 +9672,16 @@ fn statement_leading_command_comment_prefix(elements: &[SyntaxElement], cx: Lowe
 /// leading annotation from a genuine mid-statement comment. Its own-line status
 /// is a preserved predicate: [`lower_statement`] re-emits the separating hard
 /// line that makes it bind forward again.
-fn statement_leading_comment(node: &SyntaxNode, cx: LowerCtx<'_>) -> Option<SyntaxNode> {
-    let construct = node.first_child()?;
+fn statement_leading_comment(construct: &SyntaxNode, cx: LowerCtx<'_>) -> Option<SyntaxNode> {
     if cx.suppressed(construct.text_range())
-        || cx.is_dtx && contains_indented_dtx_comment(&construct)
+        || cx.is_dtx && contains_indented_dtx_comment(construct)
     {
         return None;
     }
     let comment = construct
         .first_child()
         .filter(|child| child.kind() == SyntaxKind::DOC_COMMENT)
-        .filter(|comment| comment.text_range().start() == node.text_range().start())?;
+        .filter(|comment| comment.text_range().start() == construct.text_range().start())?;
     (!cx.suppressed(comment.text_range())).then_some(comment)
 }
 

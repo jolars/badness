@@ -11,7 +11,7 @@
 //! they belong in the semantic layer rather than the grammar. A missed or
 //! incorrect relationship can affect line breaking, but never the syntax tree.
 //!
-//! The model is deliberately a **glue map, not a grammar**: for each authored
+//! The glue map gives each authored
 //! gap between a statement's top-level elements, one verdict — unit-internal
 //! (render as a single space, never break) or neutral (an ordinary break
 //! opportunity). Everything unrecognized is neutral. All
@@ -19,7 +19,67 @@
 //! construction: no trivia predicate is consulted, and a width wrap re-derives
 //! the same units on every pass.
 
-use crate::syntax::{SyntaxElement, SyntaxKind};
+use crate::ast::{AstNode, Command};
+use crate::syntax::{SyntaxElement, SyntaxKind, SyntaxNode, is_collapsible_trivia};
+
+/// Return the last element of a complete, semicolon-free construct at the
+/// head of a picture statement. The CST still groups through the next `;`.
+/// Recognize a two-group PGF assignment and the literal single-variable
+/// loop with a braced list and body. An unbraced loop owns the following
+/// semicolon-terminated command and must stay together.
+pub fn standalone_prefix_end(elements: &[SyntaxElement]) -> Option<usize> {
+    let mut parts = elements
+        .iter()
+        .enumerate()
+        .filter(|(_, element)| !is_collapsible_trivia(element.kind()));
+    let (start, head) = parts.next()?;
+    let head = Command::cast(head.as_node()?.clone())?;
+    let name = head.name()?;
+    match name.as_str() {
+        "pgfmathsetmacro" => {
+            let mut args = head
+                .syntax()
+                .children()
+                .filter(|child| child.kind() != SyntaxKind::DOC_COMMENT);
+            if closed_group(&args.next()?) && closed_group(&args.next()?) && args.next().is_none() {
+                Some(start)
+            } else {
+                None
+            }
+        }
+        "foreach" if bare_control_word(head.syntax()) => {
+            let variable = parts.next()?.1.as_node()?;
+            let keyword = parts.next()?.1.as_token()?;
+            let list = parts.next()?.1.as_node()?;
+            let (end, body) = parts.next()?;
+            if bare_control_word(variable)
+                && keyword.kind() == SyntaxKind::WORD
+                && keyword.text() == "in"
+                && closed_group(list)
+                && closed_group(body.as_node()?)
+            {
+                Some(end)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+fn bare_control_word(node: &SyntaxNode) -> bool {
+    node.kind() == SyntaxKind::COMMAND
+        && node
+            .last_child_or_token()
+            .is_some_and(|element| element.kind() == SyntaxKind::CONTROL_WORD)
+}
+
+fn closed_group(node: &SyntaxNode) -> bool {
+    node.kind() == SyntaxKind::GROUP
+        && node
+            .last_child_or_token()
+            .is_some_and(|element| element.kind() == SyntaxKind::R_BRACE)
+}
 
 /// Path operators: a break lands *before* one (the idiomatic continuation
 /// lead), and the operator binds **forward** to whatever it connects.

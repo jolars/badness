@@ -135,6 +135,11 @@ ordinary fallback. Top-level `\;` statements require a recognized control-flow
 call in the environment's direct body, since the separate `algorithm` package
 uses the same float name and can use `\;` for ordinary spacing.
 
+Inside `algorithmic`, Badness puts built-in `algpseudocode` statements and block
+commands on separate source lines. It indents block bodies and aligns branch
+commands such as `\ElsIf` and `\Else` with their opener. The same layout
+applies to the legacy uppercase commands, such as `\FOR` and `\ENDFOR`.
+
 ## BibTeX format suppression
 
 Use `@comment{badness-format skip: reason}` to preserve the next entry,

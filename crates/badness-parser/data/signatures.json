@@ -469,6 +469,7 @@
     "algorithm*": { "algorithm2e": true, "block": true },
     "algorithm2e": { "algorithm2e": true, "block": true },
     "algorithm2e*": { "algorithm2e": true, "block": true },
+    "algorithmic": { "args": ["opt"], "algorithmic": true, "block": true },
     "appendix": { "noIndent": true },
 
     "itemize": { "list": true },

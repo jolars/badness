@@ -1,0 +1,19 @@
+\begin{algorithmic}[1]
+  \Procedure{Find}{$a, n$}
+    \For{$i = 1$ \textbf{to} $n$}
+      \If{$a_i = 0$}
+        \State \Return $i$
+      \ElsIf{$a_i < 0$}
+        \State $a_i \gets -a_i$
+      \Else
+        \State \textbf{continue}
+      \EndIf
+    \EndFor
+    \While{$n > 0$}
+      \State $n \gets n - 1$
+    \EndWhile
+    \Repeat
+      \State $n \gets n + 1$
+    \Until{$n = 3$}
+  \EndProcedure
+\end{algorithmic}

@@ -350,6 +350,9 @@ pub struct EnvironmentSig {
     /// control-flow shape before assigning statement meaning to text-mode `\;`,
     /// since the algorithm package shares the float name. Never directs parsing.
     pub algorithm2e: bool,
+    /// An `algorithmic` body whose built-in pseudocode commands delimit rows.
+    /// Only the formatter consults this flag.
+    pub algorithmic: bool,
     /// `true` when a top-level `label` entry in the environment's first optional
     /// argument creates a LaTeX label definition. This is narrower than
     /// [`ContentKind::Keyval`]: many key-value processors have a `label` key whose
@@ -480,6 +483,7 @@ pub(crate) const fn environment(generated: GeneratedEnvironment) -> EnvironmentS
         // package grammar the mechanical tier cannot see.
         statement_body: false,
         algorithm2e: false,
+        algorithmic: false,
         // A key named `label` is not enough to prove `\label` semantics, so the
         // mechanical CWL tier can never grant this fact.
         label_key: false,
@@ -806,6 +810,12 @@ impl<'a> Signatures<'a> {
             .command_at(command)
             .or_else(|| builtin().command_at(command))
             .or_else(|| crate::ast::command_name(command).and_then(|name| cwl().command(&name)))
+    }
+
+    /// Whether an explicit definition or declaration supplies this command's
+    /// signature ahead of the built-in and CWL tiers.
+    pub fn overrides_command(&self, command: &SyntaxNode) -> bool {
+        self.user.command_at(command).is_some()
     }
 
     /// The signature of environment `name`: scanned, then built-in, then CWL. See
@@ -1248,6 +1258,8 @@ struct RawEnvironment {
     statement_body: bool,
     #[serde(default)]
     algorithm2e: bool,
+    #[serde(default)]
+    algorithmic: bool,
     #[serde(default, rename = "labelKey")]
     label_key: bool,
     #[serde(default, rename = "captionContainer")]
@@ -1276,6 +1288,7 @@ impl From<RawEnvironment> for EnvironmentSig {
             code: raw.code,
             statement_body: raw.statement_body,
             algorithm2e: raw.algorithm2e,
+            algorithmic: raw.algorithmic,
             label_key: raw.label_key,
             caption_container: raw.caption_container,
             align: raw.align,

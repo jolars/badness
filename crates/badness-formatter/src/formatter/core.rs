@@ -7,8 +7,8 @@
 //! [`lower_node`] contains the LaTeX-specific lowering. The surrounding format
 //! entry points and the Wadler-style [`Ir`] printer are language-independent.
 
-use std::cell::RefCell;
-use std::collections::HashMap;
+use std::cell::{OnceCell, RefCell};
+use std::collections::{HashMap, HashSet};
 use std::iter::Peekable;
 
 use rowan::{TextRange, TextSize};
@@ -40,6 +40,8 @@ use super::sentence::{ResolvedProfile, SentenceOptions, is_sentence_boundary_tex
 use super::style::{
     FormatStyle, ItemIndent, LineEnding, MathWrap, WrapMode, apply_line_ending, detect_line_ending,
 };
+
+mod algorithmic;
 
 /// Why a document could not be formatted. The formatter only operates on a clean
 /// parse: anything the parser flagged, or any `ERROR` token, is refused rather
@@ -355,6 +357,7 @@ fn format_root(
     // owned here for the whole lowering like `user` and `regions`.
     let dtx_reflow_cache = DtxReflowCache::default();
     let algorithm2e_cache = RefCell::new(HashMap::new());
+    let algorithmic_overrides = OnceCell::new();
     let alignment_tab_cache = RefCell::new(HashMap::new());
     let cx = LowerCtx {
         wrap: ctx.style().wrap,
@@ -371,6 +374,7 @@ fn format_root(
         range,
         dtx_reflow_cache: &dtx_reflow_cache,
         algorithm2e_cache: &algorithm2e_cache,
+        algorithmic_overrides: &algorithmic_overrides,
         alignment_tab_cache: &alignment_tab_cache,
         dtx_margin_probe: false,
         preserve_dtx_nested_layout: false,
@@ -788,6 +792,8 @@ struct LowerCtx<'a> {
     /// Cache the control-flow proof for each candidate algorithm environment;
     /// every paragraph and managed command can ask for the same body policy.
     algorithm2e_cache: &'a RefCell<HashMap<SyntaxNode, bool>>,
+    /// Language-local algorithmicx definitions can withdraw the row layout.
+    algorithmic_overrides: &'a OnceCell<HashSet<String>>,
     /// Reuse the alignment-tab scan when paragraphs ask about the same environment.
     alignment_tab_cache: &'a RefCell<HashMap<SyntaxNode, bool>>,
     /// Set while *probing* whether a `.dtx` doc paragraph reflows safely. The probe
@@ -1293,6 +1299,18 @@ fn lower_node(node: &SyntaxNode, cx: LowerCtx<'_>) -> Ir {
                 && (cx.wraps_prose() || !contains_doc_margin(node, cx)) =>
         {
             return lower_list_environment(node, cx);
+        }
+        SyntaxKind::ENVIRONMENT
+            if cx
+                .signatures
+                .environment_at(node)
+                .is_some_and(|sig| sig.algorithmic)
+                && !has_verbatim_body(node)
+                && !cx.in_dtx_doc_region
+                && !contains_doc_margin(node, cx)
+                && let Some(ir) = algorithmic::lower(node, cx) =>
+        {
+            return ir;
         }
         // A user-defined or otherwise unclassified environment whose body carries a
         // top-level `&` reads as an alignment (`myaligned`, issue #84): `&` at
@@ -5268,6 +5286,17 @@ fn lower_environment(node: &SyntaxNode, cx: LowerCtx<'_>) -> Ir {
         body_header_token.as_ref(),
         body_cx,
     );
+    frame_environment(node, leading, begin, body, end, cx)
+}
+
+fn frame_environment(
+    node: &SyntaxNode,
+    leading: Ir,
+    begin: Ir,
+    body: Ir,
+    end: Ir,
+    cx: LowerCtx<'_>,
+) -> Ir {
     // Trim the body's own edge breaks (the indenter re-supplies them), but if the
     // author left a blank line touching `\begin`/`\end`, preserve it as a single
     // blank line — LaTeX blank lines are deliberate visual spacing, so we keep one

@@ -990,6 +990,7 @@ fn environment_sig(args: Vec<ArgSpec>) -> EnvironmentSig {
         // grammar (a TikZ `;`), invisible in a `\newenvironment` body.
         statement_body: false,
         algorithm2e: false,
+        algorithmic: false,
         // A source definition exposes no package-specific `label` key semantics.
         label_key: false,
         // A source definition does not prove that labels belong to a `\captionof`.

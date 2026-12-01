@@ -522,6 +522,9 @@ const FIXTURES: &[(&str, WrapMode, usize)] = &[
     ("protected_verbatim", WrapMode::Preserve, 80),
     ("preserve_prose_spacing", WrapMode::Preserve, 80),
     ("issue_193_algorithm_spacing", WrapMode::Sentence, 80),
+    ("algorithmic_nested", WrapMode::Reflow, 80),
+    ("algorithmic_compact", WrapMode::Reflow, 80),
+    ("algorithmic_uppercase", WrapMode::Reflow, 80),
     ("issue_222_label_keys", WrapMode::Reflow, 80),
     ("final_newline_added", WrapMode::Preserve, 80),
     // Environment indentation.
@@ -2129,6 +2132,202 @@ fn algorithm_float_does_not_grant_semicolon_statement_meaning() {
             "\\begin{algorithm}\n  A\\;B\n\\end{algorithm}\n"
         );
     }
+}
+
+#[test]
+fn algorithmic_rows_in_every_wrap_mode() {
+    for name in [
+        "algorithmic_nested",
+        "algorithmic_compact",
+        "algorithmic_uppercase",
+    ] {
+        let input = fs::read_to_string(fixture_path(name, "input.tex")).unwrap();
+        let expected = fs::read_to_string(fixture_path(name, "expected.tex")).unwrap();
+        let expected = expected
+            .lines()
+            .map(|line| {
+                let columns = line.len() - line.trim_start_matches(' ').len();
+                format!("{}{line}\n", " ".repeat(columns))
+            })
+            .collect::<String>();
+        for wrap in [
+            WrapMode::Reflow,
+            WrapMode::Stable,
+            WrapMode::Sentence,
+            WrapMode::Semantic,
+            WrapMode::Preserve,
+        ] {
+            let style = FormatStyle {
+                wrap,
+                indent_width: 4,
+                ..FormatStyle::default()
+            };
+            assert_eq!(
+                format_with_style(&input, style).unwrap(),
+                expected,
+                "{name} {wrap:?}"
+            );
+            assert_format_invariants_with_style(&input, style);
+            assert_format_invariants_with_style(
+                &input,
+                FormatStyle {
+                    line_width: 36,
+                    ..style
+                },
+            );
+        }
+    }
+}
+
+#[test]
+fn algorithmic_requires_a_complete_block_sequence() {
+    for body in [
+        "\\For{condition}\n\\State visit",
+        "\\For{condition}\\State visit\\EndWhile",
+        "\\For{condition}\\State visit\\ENDFOR",
+        "\\For\\State visit\\EndFor",
+        "\\For{condition}{extra}\\State visit\\EndFor",
+        "\\IF{condition}\\ELSE\\ELSIF{other}\\ENDIF",
+        "\\Else\\State visit",
+    ] {
+        let input = format!("\\begin{{algorithmic}}\n{body}\n\\end{{algorithmic}}\n");
+        let generic = input.replace("algorithmic", "otherenvironment");
+        assert_eq!(
+            format(&input).unwrap(),
+            format(&generic)
+                .unwrap()
+                .replace("otherenvironment", "algorithmic")
+        );
+        assert_format_invariants(&input);
+    }
+}
+
+#[test]
+fn algorithmic_keeps_blank_lines_and_comment_binding() {
+    let input = r"\begin{algorithmic}
+
+% Preamble.
+
+\For{condition} \Comment{header}% trailing
+\State text\
+
+\EndFor% closer
+
+\end{algorithmic}
+";
+    let expected = r"\begin{algorithmic}
+
+  % Preamble.
+
+  \For{condition} \Comment{header}% trailing
+    \State text\
+
+  \EndFor% closer
+
+\end{algorithmic}
+";
+    assert_eq!(format(input).unwrap(), expected);
+    assert_format_invariants(input);
+}
+
+#[test]
+fn algorithmic_respects_local_overrides() {
+    let input = "\\begin{algorithmic}\n\\For{condition}\\State visit\\EndFor\n\\end{algorithmic}\n";
+    let verbatim = declarations(r#"{"environments":{"algorithmic":{"like":"lstlisting"}}}"#);
+    assert_eq!(format_declared(input, &verbatim).unwrap(), input);
+
+    let input = format!("\\renewcommand{{\\For}}[1]{{#1}}\n{input}");
+    let generic = input.replace("algorithmic", "otherenvironment");
+    assert_eq!(
+        format(&input).unwrap(),
+        format(&generic)
+            .unwrap()
+            .replace("otherenvironment", "algorithmic")
+    );
+
+    let input = r"\begin{algorithmic}
+\For{condition}
+
+% badness-format off
+   \State     preserve
+% badness-format on
+
+\EndFor
+\end{algorithmic}
+";
+    assert!(
+        format(input)
+            .unwrap()
+            .contains("\n   \\State     preserve\n")
+    );
+    assert_format_invariants(input);
+}
+
+#[test]
+fn algorithmic_respects_language_local_overrides() {
+    for target in [r"{\Require}", r"\Require"] {
+        let input = format!(
+            "\\algrenewcommand{target}{{+}}\n\\begin{{algorithmic}}\n\\State left\\Require{{}}right\n\\end{{algorithmic}}\n"
+        );
+        let output = format(&input).unwrap();
+        assert!(output.contains(r"\State left\Require{}right"), "{output}");
+        assert_format_invariants(&input);
+    }
+}
+
+#[test]
+fn algorithmic_keeps_paragraph_breaks_inside_rows() {
+    let input = r"\begin{algorithmic}
+\State before\
+
+% comment
+\Call{Do}{x} \
+\State after
+\end{algorithmic}
+";
+    let output = format(input).unwrap();
+    assert!(output.contains("before\\\n\n  % comment"), "{output}");
+    assert_format_invariants(input);
+}
+
+#[test]
+fn algorithmic_keeps_string_operands_inside_rows() {
+    let input = r"\begin{algorithmic}
+\For{condition}\State Print \string\State. \State Print \string\EndFor.\EndFor
+\end{algorithmic}
+";
+    let expected = r"\begin{algorithmic}
+  \For{condition}
+    \State Print \string\State.
+    \State Print \string\EndFor.
+  \EndFor
+\end{algorithmic}
+";
+    assert_eq!(format(input).unwrap(), expected);
+    assert_format_invariants(input);
+}
+
+#[test]
+fn algorithmic_indents_legacy_input_output_and_body_blocks() {
+    let input = r"\begin{algorithmic}
+\INPUTS[parameters]\STATE input\ENDINPUTS\OUTPUTS\STATE output\ENDOUTPUTS
+\BODY\STATE See\GLOBALS first\ENDBODY
+\end{algorithmic}
+";
+    let expected = r"\begin{algorithmic}
+  \INPUTS[parameters]
+    \STATE input
+  \ENDINPUTS
+  \OUTPUTS
+    \STATE output
+  \ENDOUTPUTS
+  \BODY
+    \STATE See\GLOBALS first
+  \ENDBODY
+\end{algorithmic}
+";
+    assert_eq!(format(input).unwrap(), expected);
+    assert_format_invariants(input);
 }
 
 #[test]

@@ -116,6 +116,64 @@ fn classify(element: &SyntaxElement) -> UnitPart {
     }
 }
 
+/// Mark boundaries inside balanced parenthesized spans in a path. Parentheses
+/// can share a WORD with other path syntax, as in `--++(a` or `center);`.
+/// Child nodes, loose option lists, and flattened brace arguments have their
+/// own contents, so their parentheses cannot open or close a coordinate in
+/// the surrounding stream.
+fn coordinate_interiors(elements: &[SyntaxElement]) -> Vec<bool> {
+    let mut interiors = vec![false; elements.len()];
+    let mut start = 0;
+    let mut depth = 0;
+    let mut brace_depth = 0usize;
+    let mut bracket_depth = 0usize;
+    let mut at_coordinate_start = false;
+    for (idx, element) in elements.iter().enumerate() {
+        match element.kind() {
+            SyntaxKind::L_BRACE => {
+                brace_depth += 1;
+                at_coordinate_start = false;
+            }
+            SyntaxKind::R_BRACE => brace_depth = brace_depth.saturating_sub(1),
+            // Inside a coordinate, only a leading bracket opens options.
+            // A bracket later in the coordinate can be part of a node name.
+            SyntaxKind::L_BRACKET
+                if brace_depth == 0 && (depth == 0 || bracket_depth > 0 || at_coordinate_start) =>
+            {
+                bracket_depth += 1;
+                at_coordinate_start = false;
+            }
+            SyntaxKind::R_BRACKET if brace_depth == 0 => {
+                bracket_depth = bracket_depth.saturating_sub(1);
+                at_coordinate_start = false;
+            }
+            SyntaxKind::WORD if brace_depth == 0 && bracket_depth == 0 => {
+                for byte in element.as_token().unwrap().text().bytes() {
+                    at_coordinate_start = depth == 0 && byte == b'(';
+                    match byte {
+                        b'(' => {
+                            if depth == 0 {
+                                start = idx;
+                            }
+                            depth += 1;
+                        }
+                        b')' if depth > 0 => {
+                            depth -= 1;
+                            if depth == 0 {
+                                interiors[start + 1..idx + 1].fill(true);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            SyntaxKind::WHITESPACE | SyntaxKind::NEWLINE | SyntaxKind::COMMENT => {}
+            _ => at_coordinate_start = false,
+        }
+    }
+    interiors
+}
+
 /// Per-element glue verdicts for a `STATEMENT`'s top-level element stream.
 ///
 /// `glue_before[i]` is `true` when the authored gap immediately before
@@ -134,19 +192,22 @@ fn classify(element: &SyntaxElement) -> UnitPart {
 ///   (`circle (1)`, `node {A}`, `controls (a)`);
 /// - a **coordinate binds to a following operation keyword**
 ///   (`(6,6) circle (3)` — the split the model exists to forbid);
+/// - inside a **balanced coordinate**, gaps stay unbroken (`(n center)`);
 /// - inside a **loose bracket run** (a statement-level `[`…`]`, an options
 ///   list) a gap glues unless it follows a comma: `edge [loop above]` never
 ///   splits an option mid-phrase, while a long keyval run still breaks at its
 ///   entry boundaries — the comma convention every keyval layout here uses.
 ///
-/// A comment on either side of a gap suppresses every rule.
+/// A comment on either side of a gap suppresses every rule, including a
+/// documentation comment bound to the next element.
 pub fn statement_glue(elements: &[SyntaxElement]) -> Vec<bool> {
-    let mut glue = vec![false; elements.len()];
+    let mut glue = coordinate_interiors(elements);
     let mut prev: Option<UnitPart> = None;
     let mut prev_ends_comma = false;
     let mut saw_gap = false;
     let mut bracket_depth = 0usize;
     for (idx, element) in elements.iter().enumerate() {
+        let inside_coordinate = std::mem::take(&mut glue[idx]);
         if matches!(element.kind(), SyntaxKind::WHITESPACE | SyntaxKind::NEWLINE) {
             saw_gap = true;
             continue;
@@ -156,8 +217,15 @@ pub fn statement_glue(elements: &[SyntaxElement]) -> Vec<bool> {
             && saw_gap
             && prev != UnitPart::Comment
             && part != UnitPart::Comment
+            && !element.as_node().is_some_and(|node| {
+                node.kind() == SyntaxKind::DOC_COMMENT
+                    || node
+                        .first_child()
+                        .is_some_and(|child| child.kind() == SyntaxKind::DOC_COMMENT)
+            })
         {
-            glue[idx] = (bracket_depth > 0 && !prev_ends_comma)
+            glue[idx] = inside_coordinate
+                || (bracket_depth > 0 && !prev_ends_comma)
                 || matches!(
                     prev,
                     UnitPart::Operator | UnitPart::At | UnitPart::Operation
@@ -166,8 +234,10 @@ pub fn statement_glue(elements: &[SyntaxElement]) -> Vec<bool> {
                 || (prev == UnitPart::Coordinate && part == UnitPart::Operation);
         }
         match element.kind() {
-            SyntaxKind::L_BRACKET => bracket_depth += 1,
-            SyntaxKind::R_BRACKET => bracket_depth = bracket_depth.saturating_sub(1),
+            SyntaxKind::L_BRACKET if !inside_coordinate => bracket_depth += 1,
+            SyntaxKind::R_BRACKET if !inside_coordinate => {
+                bracket_depth = bracket_depth.saturating_sub(1);
+            }
             _ => {}
         }
         prev_ends_comma = element
@@ -289,6 +359,62 @@ mod tests {
         assert_eq!(
             units(r"\fill (\point) circle [radius=2pt];"),
             r"\fill|(\point)·circle·[radius=2pt];"
+        );
+    }
+
+    #[test]
+    fn coordinate_interiors_glue_without_joining_adjacent_coordinates() {
+        assert_eq!(
+            units(r"\draw (first node)--++(second node) (third node);"),
+            r"\draw|(first·node)--++(second·node)|(third·node);"
+        );
+    }
+
+    #[test]
+    fn nested_and_opaque_parentheses_do_not_end_the_coordinate_early() {
+        assert_eq!(
+            units(r"\draw ({)}, max(3, 4) + 1);"),
+            r"\draw|({)},·max(3,·4)·+·1);"
+        );
+    }
+
+    #[test]
+    fn loose_options_do_not_open_coordinates() {
+        assert_eq!(
+            units(r"\path (A) edge [label=(, red] (second node) (B);"),
+            r"\path|(A)·edge·[label=(,|red]|(second·node)|(B);"
+        );
+    }
+
+    #[test]
+    fn node_name_brackets_do_not_change_option_boundaries() {
+        assert_eq!(
+            units(r"\draw (a [b) edge [thick, blue, densely dashed] (c] d);"),
+            r"\draw|(a·[b)·edge·[thick,|blue,|densely·dashed]|(c]·d);"
+        );
+    }
+
+    #[test]
+    fn leading_coordinate_options_can_contain_parentheses() {
+        assert_eq!(
+            units(r"\draw ([label=(] n center);"),
+            r"\draw|([label=(]·n·center);"
+        );
+    }
+
+    #[test]
+    fn an_unclosed_coordinate_does_not_glue_the_rest_of_the_statement() {
+        assert_eq!(
+            units(r"\draw (missing close words;"),
+            r"\draw|(missing|close|words;"
+        );
+    }
+
+    #[test]
+    fn a_comment_inside_a_coordinate_keeps_its_line_boundary() {
+        assert_eq!(
+            units("\\draw (first % note with )\nsecond third);"),
+            r"\draw|(first|% note with )|second·third);"
         );
     }
 

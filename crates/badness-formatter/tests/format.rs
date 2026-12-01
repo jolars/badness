@@ -626,6 +626,7 @@ const FIXTURES: &[(&str, WrapMode, usize)] = &[
     // safety claim, proven by `tests/typeset/statement_seams.tex`), and a run
     // with no `;` (`\tikzset`) keeps the authored-line fallback.
     ("statement_hang", WrapMode::Reflow, 40),
+    ("issue_256", WrapMode::Reflow, 80),
     // A bound own-line comment is leading documentation, not the statement
     // head. Likewise, comment-terminated command-only lines before the eventual
     // TikZ statement are prefixes, not continuations. They and the head stay at

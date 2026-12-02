@@ -9,14 +9,19 @@ updates:
         patterns:
           - "*"
   - package-ecosystem: "cargo"
-    directories:
-      - "/"
-      - "/crates/*"
-      - "/docs/doc-utils"
+    directory: "/"
     schedule:
       interval: "weekly"
     groups:
       cargo:
+        patterns:
+          - "*"
+  - package-ecosystem: "cargo"
+    directory: "/docs/doc-utils"
+    schedule:
+      interval: "weekly"
+    groups:
+      cargo-doc-utils:
         patterns:
           - "*"
   - package-ecosystem: "npm"

@@ -6,25 +6,29 @@ A formatter, linter, and language server for LaTeX
 
 ## Options
 
-`--config <PATH>`
-:   Path to a `badness.toml` to use instead of discovering one. Applies to `format` and `lint`; ignored by `parse`, `lsp`, and `init`
+- **`--config <PATH>`**
 
-`--no-config`
-:   Ignore any `badness.toml` (project, `$BADNESS_CONFIG`, or global) and use built-in defaults
+  Path to a `badness.toml` to use instead of discovering one. Applies to `format` and `lint`; ignored by `parse`, `lsp`, and `init`
 
-`--color <WHEN>`
-:   When to use color in output
+- **`--no-config`**
 
-    Default value: `auto`
+  Ignore any `badness.toml` (project, `$BADNESS_CONFIG`, or global) and use built-in defaults
 
-    Possible values:
+- **`--color <WHEN>`**
 
-    - `auto`: Colorize when writing to a terminal and `NO_COLOR` is unset (default)
-    - `always`: Always colorize
-    - `never`: Never colorize
+  When to use color in output
 
-`-q`, `--quiet`
-:   Suppress non-essential output (errors are still shown). Under `format --check` this drops the per-file diff, leaving the list of files that would be reformatted and the summary
+  Default value: `auto`
+
+  Possible values:
+
+  - `auto`: Colorize when writing to a terminal and `NO_COLOR` is unset (default)
+  - `always`: Always colorize
+  - `never`: Never colorize
+
+- **`-q`, `--quiet`**
+
+  Suppress non-essential output (errors are still shown). Under `format --check` this drops the per-file diff, leaving the list of files that would be reformatted and the summary
 
 ## `badness format`
 
@@ -38,68 +42,79 @@ Supported extensions are `.tex`, `.sty`, `.cls`, `.dtx`, `.ins`, `.tikz`, `.pgf`
 
 ### Arguments
 
-`<PATHS>...`
-:   Files or directories to format. Pass `-` for stdin, which is also read when paths are omitted and stdin is not a terminal
+- **`<PATHS>...`**
+
+  Files or directories to format. Pass `-` for stdin, which is also read when paths are omitted and stdin is not a terminal
 
 ### Options
 
-`--check`
-:   Report which files would change without writing them. Exits non-zero if any file is not already formatted. Requires path arguments: there is no file on disk to report on when reading stdin
+- **`--check`**
 
-`--stdin-filepath <PATH>`
-:   Name the stdin buffer so its language is dispatched by extension (`.bib` → BibTeX, anything else → LaTeX). No file is read or written; only the extension is used. Ignored when paths are given
+  Report which files would change without writing them. Exits non-zero if any file is not already formatted. Requires path arguments: there is no file on disk to report on when reading stdin
 
-`--line-width <LINE_WIDTH>`
-:   Maximum line width before the formatter breaks a line; 0 disables width-based wrapping
+- **`--stdin-filepath <PATH>`**
 
-`--indent-width <INDENT_WIDTH>`
-:   Number of spaces per indent step
+  Name the stdin buffer so its language is dispatched by extension (`.bib` → BibTeX, anything else → LaTeX). No file is read or written; only the extension is used. Ignored when paths are given
 
-`--item-indent <ITEM_INDENT>`
-:   How to indent continuation lines in list items
+- **`--line-width <LINE_WIDTH>`**
 
-    Possible values:
+  Maximum line width before the formatter breaks a line; 0 disables width-based wrapping
 
-    - `hang`: Align continuations under the body following a bare `\item ` (default)
-    - `indent`: Indent continuations by one indent-width step
-    - `none`: Align continuations with the `\item` command
+- **`--indent-width <INDENT_WIDTH>`**
 
-`--wrap <WRAP>`
-:   How to lay out line breaks inside a paragraph
+  Number of spaces per indent step
 
-    Possible values:
+- **`--item-indent <ITEM_INDENT>`**
 
-    - `reflow`: Greedy fill: wrap words to the line width (default)
-    - `stable`: Preserve acceptable authored breaks and rebalance only nearby text (revision-stable wrapping)
-    - `sentence`: One sentence per line (line width ignored)
-    - `semantic`: Semantic line breaks (sembr.org): keep authored breaks, add sentence breaks, and wrap overlong lines to the line width
-    - `preserve`: Leave authored line breaks untouched
+  How to indent continuation lines in list items
 
-`--math-wrap <MATH_WRAP>`
-:   How to lay out line breaks inside display math
+  Possible values:
 
-    Possible values:
+  - `hang`: Align continuations under the body following a bare `\item ` (default)
+  - `indent`: Indent continuations by one indent-width step
+  - `none`: Align continuations with the `\item` command
 
-    - `auto`: Derive from the effective wrap mode: preserve → preserve, else break (default)
-    - `preserve`: Keep authored line breaks inside display-math bodies
-    - `single-line`: Never insert breaks; a long body overflows the line width
-    - `break`: Break a too-long body before its top-level operators (amsmath style)
+- **`--wrap <WRAP>`**
 
-`--line-ending <LINE_ENDING>`
-:   How to spell the line breaks in the formatted output
+  How to lay out line breaks inside a paragraph
 
-    Possible values:
+  Possible values:
 
-    - `auto`: Keep the endings the file was written with (default)
-    - `lf`: Always LF (`\n`)
-    - `crlf`: Always CRLF (`\r\n`)
-    - `native`: The platform's convention: CRLF on Windows, LF elsewhere
+  - `reflow`: Greedy fill: wrap words to the line width (default)
+  - `stable`: Preserve acceptable authored breaks and rebalance only nearby text (revision-stable wrapping)
+  - `sentence`: One sentence per line (line width ignored)
+  - `semantic`: Semantic line breaks (sembr.org): keep authored breaks, add sentence breaks, and wrap overlong lines to the line width
+  - `preserve`: Leave authored line breaks untouched
 
-`--exclude <PATTERN>`
-:   Gitignore-style pattern to skip during directory discovery (repeatable). Added on top of any `exclude`/`extend-exclude` from `badness.toml`
+- **`--math-wrap <MATH_WRAP>`**
 
-`--force-exclude`
-:   Apply exclude patterns to files named explicitly on the command line too (they are normally always processed). For runners like pre-commit that pass staged files as arguments
+  How to lay out line breaks inside display math
+
+  Possible values:
+
+  - `auto`: Derive from the effective wrap mode: preserve → preserve, else break (default)
+  - `preserve`: Keep authored line breaks inside display-math bodies
+  - `single-line`: Never insert breaks; a long body overflows the line width
+  - `break`: Break a too-long body before its top-level operators (amsmath style)
+
+- **`--line-ending <LINE_ENDING>`**
+
+  How to spell the line breaks in the formatted output
+
+  Possible values:
+
+  - `auto`: Keep the endings the file was written with (default)
+  - `lf`: Always LF (`\n`)
+  - `crlf`: Always CRLF (`\r\n`)
+  - `native`: The platform's convention: CRLF on Windows, LF elsewhere
+
+- **`--exclude <PATTERN>`**
+
+  Gitignore-style pattern to skip during directory discovery (repeatable). Added on top of any `exclude`/`extend-exclude` from `badness.toml`
+
+- **`--force-exclude`**
+
+  Apply exclude patterns to files named explicitly on the command line too (they are normally always processed). For runners like pre-commit that pass staged files as arguments
 
 ## `badness lint`
 
@@ -113,48 +128,59 @@ Supported extensions are `.tex`, `.sty`, `.cls`, `.dtx`, `.ins`, `.tikz`, `.pgf`
 
 ### Arguments
 
-`<PATHS>...`
-:   Files or directories to lint. Pass `-` for stdin, which is also read when paths are omitted and stdin is not a terminal
+- **`<PATHS>...`**
+
+  Files or directories to lint. Pass `-` for stdin, which is also read when paths are omitted and stdin is not a terminal
 
 ### Options
 
-`--fix`
-:   Apply safe autofixes in place, then report what remains. Requires path arguments; has no effect on stdin (there is nothing to write)
+- **`--fix`**
 
-`--unsafe-fixes`
-:   Also apply fixes that may change typeset output (requires `--fix`)
+  Apply safe autofixes in place, then report what remains. Requires path arguments; has no effect on stdin (there is nothing to write)
 
-`--stdin-filepath <PATH>`
-:   Name the stdin buffer so its language is dispatched by extension (`.bib` → BibTeX, anything else → LaTeX). No file is read or written; only the extension is used. Ignored when paths are given
+- **`--unsafe-fixes`**
 
-`--exclude <PATTERN>`
-:   Gitignore-style pattern to skip during directory discovery (repeatable). Added on top of any `exclude`/`extend-exclude` from `badness.toml`
+  Also apply fixes that may change typeset output (requires `--fix`)
 
-`--force-exclude`
-:   Apply exclude patterns to files named explicitly on the command line too (they are normally always processed). For runners like pre-commit that pass staged files as arguments
+- **`--stdin-filepath <PATH>`**
 
-`--select <RULE>`
-:   Set the base rule selection (repeatable). Overrides `[lint] select` from `badness.toml` when given
+  Name the stdin buffer so its language is dispatched by extension (`.bib` → BibTeX, anything else → LaTeX). No file is read or written; only the extension is used. Ignored when paths are given
 
-`--extend-select <RULE>`
-:   Enable additional rules alongside `--select` or the defaults (repeatable). Added to `[lint] extend-select` from `badness.toml`
+- **`--exclude <PATTERN>`**
 
-`--ignore <RULE>`
-:   Disable these rules (repeatable). Overrides `[lint] ignore` from `badness.toml` when given
+  Gitignore-style pattern to skip during directory discovery (repeatable). Added on top of any `exclude`/`extend-exclude` from `badness.toml`
 
-`--explain <RULE>`
-:   Print the description and examples for a rule id, then exit. Ignores paths, config, and fixes
+- **`--force-exclude`**
 
-`--output <OUTPUT>`
-:   Output format for findings. The human modes write to stderr; `json` writes to stdout
+  Apply exclude patterns to files named explicitly on the command line too (they are normally always processed). For runners like pre-commit that pass staged files as arguments
 
-    Default value: `pretty`
+- **`--select <RULE>`**
 
-    Possible values:
+  Set the base rule selection (repeatable). Overrides `[lint] select` from `badness.toml` when given
 
-    - `pretty`: Source-snippet output with caret spans, on stderr (default)
-    - `concise`: One `path:line:col: severity [rule] message` line per finding, on stderr
-    - `json`: A machine-readable JSON array of findings on stdout (`[]` when clean), with byte-offset ranges and fix data
+- **`--extend-select <RULE>`**
+
+  Enable additional rules alongside `--select` or the defaults (repeatable). Added to `[lint] extend-select` from `badness.toml`
+
+- **`--ignore <RULE>`**
+
+  Disable these rules (repeatable). Overrides `[lint] ignore` from `badness.toml` when given
+
+- **`--explain <RULE>`**
+
+  Print the description and examples for a rule id, then exit. Ignores paths, config, and fixes
+
+- **`--output <OUTPUT>`**
+
+  Output format for findings. The human modes write to stderr; `json` writes to stdout
+
+  Default value: `pretty`
+
+  Possible values:
+
+  - `pretty`: Source-snippet output with caret spans, on stderr (default)
+  - `concise`: One `path:line:col: severity [rule] message` line per finding, on stderr
+  - `json`: A machine-readable JSON array of findings on stdout (`[]` when clean), with byte-offset ranges and fix data
 
 ## `badness parse`
 
@@ -166,8 +192,9 @@ A debugging aid: prints the lossless parse tree as an indented `KIND@range` list
 
 ### Arguments
 
-`<PATH>`
-:   File to parse. Pass `-` for stdin, which is also read when the path is omitted and stdin is not a terminal
+- **`<PATH>`**
+
+  File to parse. Pass `-` for stdin, which is also read when the path is omitted and stdin is not a terminal
 
 ## `badness lsp`
 
@@ -185,24 +212,29 @@ Point your viewer's inverse-search command here — for zathura, `--synctex-edit
 
 ### Options
 
-`-i`, `--input <PATH>`
-:   The `.tex` file the viewer resolved
+- **`-i`, `--input <PATH>`**
 
-`-l`, `--line <LINE>`
-:   Line number, counting from 1 — what SyncTeX-aware viewers emit.
+  The `.tex` file the viewer resolved
 
-    Required unless `--line0` is given. Deliberately not enforced by clap, whose message for that would name only `--line` and so send a `--line0` user the wrong way.
+- **`-l`, `--line <LINE>`**
 
-`--line0 <LINE>`
-:   Line number counting from 0, for a viewer that reports it that way
+  Line number, counting from 1 — what SyncTeX-aware viewers emit.
 
-`--character <COLUMN>`
-:   Column, counting from 0, when the viewer supplies one
+  Required unless `--line0` is given. Deliberately not enforced by clap, whose message for that would name only `--line` and so send a `--line0` user the wrong way.
 
-    Default value: `0`
+- **`--line0 <LINE>`**
 
-`--ipc-dir <DIR>`
-:   Directory holding the servers' IPC advertisements. Defaults to `$BADNESS_IPC_DIR`, then a per-user directory under the runtime (or temporary) directory
+  Line number counting from 0, for a viewer that reports it that way
+
+- **`--character <COLUMN>`**
+
+  Column, counting from 0, when the viewer supplies one
+
+  Default value: `0`
+
+- **`--ipc-dir <DIR>`**
+
+  Directory holding the servers' IPC advertisements. Defaults to `$BADNESS_IPC_DIR`, then a per-user directory under the runtime (or temporary) directory
 
 ## `badness init`
 
@@ -212,5 +244,6 @@ Write a commented starter `badness.toml` to the current directory
 
 ### Options
 
-`--force`
-:   Overwrite an existing `badness.toml`
+- **`--force`**
+
+  Overwrite an existing `badness.toml`

@@ -144,6 +144,7 @@ fn generate_cli_markdown() -> std::io::Result<()> {
 
     let cmd = Cli::command();
     let opts = clapdown::Options::new()
+        .flavor(clapdown::Flavor::CommonMark)
         .title("Command-line reference")
         .footer(false)
         .table_of_contents(false);

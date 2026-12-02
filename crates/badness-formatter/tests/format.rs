@@ -546,6 +546,7 @@ const FIXTURES: &[(&str, WrapMode, usize)] = &[
     // A structurally paired environment nested inside a command argument keeps
     // its frame at the argument-body indent and indents its own body once more.
     ("environment_in_command_argument", WrapMode::Preserve, 80),
+    ("makebox_with_tabular_body", WrapMode::Reflow, 80),
     // An opaque brace group containing an environment glued to sibling content
     // stays byte-for-byte intact. Without a signature proving the body's
     // whitespace semantics, partially expanding the environment would insert

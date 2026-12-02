@@ -54,7 +54,7 @@ badness-parser = { path = "crates/badness-parser", version = "0.14.0", features 
 ] }
 clap = { version = "4.5.51", features = ["derive"] }
 crossbeam-channel = "0.5.16"
-dirs = "6.0.0"
+dirs = "7.0.0"
 ignore = "0.4.26"
 log = { version = "0.4.32", features = ["release_max_level_info"] }
 lsp-server = "0.10.0"
@@ -163,6 +163,6 @@ strip = "symbols"
 
 [dev-dependencies]
 insta = "1.47.2"
-jsonschema = { version = "0.49.2", default-features = false }
+jsonschema = { version = "0.61.2", default-features = false }
 similar-asserts = "2.0.0"
 tempfile = "3.27.0"

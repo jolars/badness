@@ -1,37 +1,9 @@
-//! `textDocument/documentLink` computation: a single-file CST walk turning
-//! file-referencing commands into clickable links.
+//! Link literal file arguments to existing files. The links include source
+//! loads, packages and classes, bibliographies, and graphics. A `subfiles`
+//! declaration also links the parent document named in its option.
 //!
-//! We surface the same include edges the cross-file graph tracks, plus the
-//! package/class loads, bibliography resources, and graphics inclusions the graph
-//! deliberately leaves out — every command whose literal argument names a file on
-//! disk:
-//!
-//! - **Includes** — `\input`/`\include`/`\subfile`/`\subfileinclude`/`\loadglsentries` (`{file}`,
-//!   default `.tex`) and `\import`/`\subimport` (`{dir}{file}`, joined; the
-//!   `{file}` argument is the link).
-//! - **Packages/classes** — `\usepackage`/`\RequirePackage` (`.sty`,
-//!   comma-list) and `\documentclass`/`\LoadClass`/`\LoadClassWithOptions`
-//!   (`.cls`), each with a `.dtx` literate-source fallback. A `subfiles` class
-//!   declaration links *twice*: the class name, plus the parent document named
-//!   in its `[…]` option (`\documentclass[../main.tex]{subfiles}`), which is the
-//!   same argument [`crate::project::include`] turns into a graph edge.
-//! - **Bibliography** — `\bibliography` (`.bib`, comma-list) and
-//!   `\addbibresource` (`.bib`).
-//! - **Graphics** — `\includegraphics`, whose extension is guessed against the
-//!   image types [`crate::completion::FileArgKind::Graphics`] completes.
-//!
-//! Unlike [`crate::project::include`], resolution here is **disk-aware**: a link
-//! is emitted only when the resolved target actually exists (the first existing
-//! candidate wins for a multi-extension guess). The local-only package resolver
-//! has no kpsewhich/TEXMF search, so a system `\usepackage{amsmath}` resolves to a
-//! nonexistent `./amsmath.sty` and correctly yields no link, while a
-//! project-local `mypkg.sty` does. Comma-separated names each get their own
-//! precise span (the [`crate::ast::nth_group_inner`] byte-slice technique the semantic builder
-//! uses for `\cref{a,b}`), so each underlines independently.
-//!
-//! Known limitations: `\graphicspath` is unsupported (graphics resolve against
-//! `base_dir` only), and a braceless `\input foo` is never attached as an argument
-//! by the grammar, so it produces no link — both shared with `project::include`.
+//! Project files take precedence over installed TEXMF files. Comma-separated
+//! arguments get one link per name so each name underlines independently.
 
 use std::path::{Path, PathBuf};
 
@@ -42,26 +14,15 @@ use crate::project::package::dtx_source_of;
 use crate::project::texmf::TexmfIndex;
 use crate::syntax::SyntaxNode;
 
-/// A resolved, on-disk-existing link target paired with the source span that
-/// should underline. Kept free of LSP/URI types so the walk stays unit-testable;
-/// the caller ([`super::compute_document_link`]) maps it to an
-/// [`lsp_types::DocumentLink`] via the shared `lsp_range` + `path_to_uri`.
+/// A link before its byte range and path are converted to LSP types.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LinkTarget {
-    /// Byte range of the path argument (per comma-separated name) in the source.
     pub range: TextRange,
-    /// The resolved path that exists on disk.
     pub target: PathBuf,
 }
 
-/// Collect the document links in `root`. `base_dir` is the directory of the file
-/// being scanned; relative targets resolve against it, and existence is checked
-/// there. Walks all descendants (a `\input` is valid anywhere in the tree).
-///
-/// `texmf` is the installed-tree index: a package/class name that resolves nowhere
-/// under `base_dir` (a system `\usepackage{amsmath}`) falls back to its installed
-/// source, so such loads become clickable too. Pass an empty [`TexmfIndex`] to keep
-/// resolution local-only (the pre-index behavior).
+/// Collect links relative to the source file's directory. An empty
+/// `TexmfIndex` restricts resolution to local files.
 pub(crate) fn document_links(
     root: &SyntaxNode,
     base_dir: Option<&Path>,
@@ -79,16 +40,9 @@ pub(crate) fn document_links(
         .collect()
 }
 
-/// Resolve the first candidate path that exists on disk, or `None`.
-///
-/// The caller supplies candidates in loader order. `dtx` adds a trailing `.dtx`
-/// literate-source candidate for `.sty`/`.cls` targets. Each candidate is joined
-/// onto `base_dir` when relative before the existence check.
-///
-/// When nothing exists under `base_dir`, a bare name (no directory) is looked up in
-/// the installed-tree `texmf` index — this is what makes a system `\usepackage{amsmath}`
-/// resolve to its installed source. An empty index skips this fallback, leaving the
-/// pre-index local-only behavior intact.
+/// Try candidates in loader order. For `.sty` and `.cls`, also try the
+/// `.dtx` source from which the file may be generated. Only a bare name
+/// can fall back to the installed TEXMF tree.
 pub(super) fn resolve_existing(
     mut candidates: Vec<PathBuf>,
     dtx: bool,
@@ -114,9 +68,6 @@ pub(super) fn resolve_existing(
     })
 }
 
-/// Resolve a bare package/class/include *name* against the installed TEXMF index.
-/// Only a name with no directory component qualifies (a system package is referenced
-/// by name, never a relative path). Candidates already carry their loader's suffix.
 fn resolve_in_texmf(raw: &Path, texmf: &TexmfIndex) -> Option<PathBuf> {
     if texmf.is_empty() {
         return None;
@@ -130,13 +81,8 @@ fn resolve_in_texmf(raw: &Path, texmf: &TexmfIndex) -> Option<PathBuf> {
     texmf.resolve(stem, &[extension]).map(Path::to_path_buf)
 }
 
-/// Split a group's inner text into comma-separated names paired with their precise
-/// source ranges, dropping empties. The document-link analog of the semantic
-/// builder's `key_spans`: each name's range is sliced off `inner_range` by byte
-/// offset (exact because trimming removes only single-byte ASCII whitespace).
-///
-/// Shared with [`super::hover`]'s package-name hover (`pub(super)`), which picks the
-/// single segment covering the cursor.
+/// Split a group into nonempty comma-separated names and their byte ranges.
+/// Hover uses the same ranges to pick the name under the cursor.
 pub(super) fn comma_spans(inner: &str, inner_range: TextRange) -> Vec<(&str, TextRange)> {
     let base = inner_range.start();
     let mut out = Vec::new();
@@ -159,18 +105,15 @@ mod tests {
     use super::*;
     use crate::parser::parse;
 
-    /// Parse `src` and collect links resolved against `base_dir` (no TEXMF tier).
     fn links(src: &str, base_dir: &Path) -> Vec<LinkTarget> {
         links_with_texmf(src, base_dir, &TexmfIndex::default())
     }
 
-    /// [`links`] with an explicit installed-tree index for the system-package tier.
     fn links_with_texmf(src: &str, base_dir: &Path, texmf: &TexmfIndex) -> Vec<LinkTarget> {
         let root = SyntaxNode::new_root(parse(src).green);
         document_links(&root, Some(base_dir), texmf)
     }
 
-    /// The source substring a link underlines.
     fn underlined<'a>(src: &'a str, link: &LinkTarget) -> &'a str {
         &src[link.range]
     }
@@ -375,9 +318,7 @@ mod tests {
         let texmf = TexmfIndex::build_from_roots(&[tree.path().to_path_buf()]);
 
         let src = "\\usepackage{amsmath}\n";
-        // Local-only (empty index): no link, as before.
         assert!(links(src, base.path()).is_empty());
-        // With the index: the system package resolves to its installed source.
         let got = links_with_texmf(src, base.path(), &texmf);
         assert_eq!(got.len(), 1);
         assert_eq!(underlined(src, &got[0]), "amsmath");

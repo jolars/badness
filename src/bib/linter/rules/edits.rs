@@ -1,12 +1,5 @@
-//! Shared CST edits for bib lint autofixes.
-//!
-//! [`field_deletion_fix`] builds a single contiguous deletion that removes one
-//! `FIELD` from its entry. Both `empty-field` (the field carries no data) and
-//! `duplicate-field` (an identical repeat) delete a whole field, and the
-//! byte-range arithmetic is the same, so it lives here once rather than in each
-//! rule. The edit is judged on correctness (parses + lossless), not layout: it
-//! never withholds to preserve `=` alignment and never runs the formatter,
-//! leaving any re-padding to the formatter (tenet 1, fix-then-format).
+//! Share field deletion between empty and duplicate field fixes so both
+//! use the same delimiter and suppression checks.
 
 use rowan::{TextRange, TextSize};
 
@@ -15,27 +8,9 @@ use crate::bib::linter::suppression::BibSuppressionMap;
 use crate::bib::syntax::{SyntaxKind, SyntaxNode};
 use crate::linter::Fix;
 
-/// Build a deletion [`Fix`] that removes `field` from its entry, labeled
-/// `description`, or `None` when the field's parent is not an `ENTRY` (e.g. a
-/// `@string`'s `name = value` lives in `STRING_ENTRY`), or the field is not among
-/// its siblings. Also withhold the deletion if it would remove a directive or
-/// the field it applies to.
-///
-/// Deleting the strict-unique-longest field shifts the entry's `=` alignment, but
-/// the fix does **not** withhold for that: layout is the formatter's job (tenet 1,
-/// fix-then-format), and the linter never runs the formatter. The deletion is a
-/// pure byte-range edit — correct (parses + lossless) by construction, even when
-/// it leaves `=` columns the formatter will re-pad.
-///
-/// The deletion is computed from real CST byte ranges, so it works on messy input;
-/// on already-formatted input that has no alignment to re-pad it also leaves
-/// formatted output:
-/// - **only field:** delete from the key's end to the closing delimiter, collapsing
-///   to the fieldless form `@type{key}`;
-/// - **last field:** delete from the previous field's end through this field
-///   (dropping the previous field's now-trailing comma);
-/// - **otherwise:** delete from this field's start to the next field's start
-///   (dropping this field's comma and the line break before the next field).
+/// Delete a field and its separator using CST ranges. Return no fix when
+/// the field has no regular entry or the deletion would remove a
+/// suppression directive or its target. The formatter handles alignment.
 pub fn field_deletion_fix(
     field: &SyntaxNode,
     description: String,
@@ -43,15 +18,13 @@ pub fn field_deletion_fix(
 ) -> Option<Fix> {
     let entry = field.parent()?;
     if entry.kind() != SyntaxKind::ENTRY {
-        // `@string`'s `name = value` lives in STRING_ENTRY; not an entry field.
         return None;
     }
     let siblings: Vec<SyntaxNode> = fields(&entry).collect();
     let index = siblings.iter().position(|f| f == field)?;
 
     let (start, end) = if siblings.len() == 1 {
-        // Only field: collapse to the fieldless single-line form `@type{key}`. Delete
-        // from the key's end (dropping the post-key comma) to the closing delimiter.
+        // Remove the comma after the key when no fields will remain.
         let (_, key_range) = cite_key(&entry)?;
         let close = entry
             .children_with_tokens()
@@ -60,15 +33,12 @@ pub fn field_deletion_fix(
             .last()?;
         (key_range.end(), close.text_range().start())
     } else if index + 1 == siblings.len() {
-        // Last field: delete from the previous field's end through this field, which
-        // drops the previous field's now-trailing comma. Stop at the field's last
-        // non-trivia token: a last field's value absorbs the trailing newline before
-        // the closer, which must survive so the `}` stays on its own line.
+        // Remove the previous field's trailing comma. Stop at this field's last
+        // non-trivia token because its value may absorb the newline before the
+        // closing delimiter.
         let prev = &siblings[index - 1];
         (prev.text_range().end(), content_end(field))
     } else {
-        // Otherwise: delete from this field's start to the next field's start, which
-        // drops this field's comma and the line break before the next field.
         let next = &siblings[index + 1];
         (field.text_range().start(), next.text_range().start())
     };

@@ -1,8 +1,8 @@
-//! `SyntaxKind` — the kinds of CST tokens and nodes — and the rowan `Language`
+//! `SyntaxKind` -- the kinds of CST tokens and nodes -- and the rowan `Language`
 //! binding for badness's BibTeX/BibLaTeX surface CST.
 //!
 //! BibTeX is a distinct grammar from LaTeX, so it carries its own kind set and
-//! [`Language`] marker rather than reusing [`crate::syntax`]. The structure
+//! [`rowan::Language`] marker rather than reusing [`crate::syntax`]. The structure
 //! deliberately mirrors that module (`#[repr(u16)]`, tokens first, nodes after,
 //! `ROOT` last + `COUNT`) so the two stay easy to compare.
 
@@ -34,19 +34,19 @@ pub enum SyntaxKind {
     ERROR,      // lexer fallback; the lexer is total, so this is unused today
 
     // --- Nodes (composites, produced by the parser) ---
-    COMMENT,        // `%` … end of line, where a comment is legal (see grammar)
+    COMMENT,        // `%` ... end of line, where a comment is legal (see grammar)
     JUNK,           // free text between entries (BibTeX ignores it)
     ENTRY,          // a regular bibliographic entry: @type{ key, fields }
     STRING_ENTRY,   // @string{ name = value }
     PREAMBLE_ENTRY, // @preamble{ value }
-    COMMENT_ENTRY,  // @comment{ … }
+    COMMENT_ENTRY,  // @comment{ ... }
     ENTRY_TYPE,     // the type word following `@`
     KEY,            // the cite key
     FIELD,          // name = value
     FIELD_NAME,     // the field / macro name on the left of `=`
     VALUE,          // the right-hand side; value pieces separated by `#`
-    BRACE_GROUP,    // { … }  (recursive: may nest BRACE_GROUP)
-    QUOTED,         // " … "  (may contain nested BRACE_GROUP)
+    BRACE_GROUP,    // { ... }  (recursive: may nest BRACE_GROUP)
+    QUOTED,         // " ... "  (may contain nested BRACE_GROUP)
     LITERAL,        // a bare word / number value piece (macro ref or number)
     ROOT,           // the file root  (keep LAST)
     #[doc(hidden)]

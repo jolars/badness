@@ -2,7 +2,7 @@
 //! to hand a source position back to the editor.
 //!
 //! These run the real binary (`CARGO_BIN_EXE_badness`) so they cover the clap
-//! wiring — the two line spellings and their mutual exclusion — as well as the
+//! wiring - the two line spellings and their mutual exclusion - as well as the
 //! failure messages, which are what a user actually sees when inverse search does
 //! not work. The delivery path itself is covered in-process by `src/ipc.rs`'s
 //! unit tests and `tests/lsp.rs`.
@@ -130,7 +130,7 @@ fn accepts_the_texlab_line1_spelling() {
         &dir.path().join("ipc"),
         &["--input", &file.display().to_string(), "--line1", "3"],
     );
-    // No server is listening, but the *parse* must have succeeded — a rejected
+    // No server is listening, but the *parse* must have succeeded - a rejected
     // flag would fail with clap's usage message instead.
     assert_eq!(out.status.code(), Some(2));
     assert!(

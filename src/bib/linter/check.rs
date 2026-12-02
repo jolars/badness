@@ -1,10 +1,5 @@
-//! The bib lint driver: run every bib rule over one `.bib` file, stamp paths, and
-//! sort. The bib analog of [`crate::linter::check`], and the entry point the CLI
-//! calls for `.bib` inputs.
-//!
-//! BibTeX suppression directives live in `@comment` entries or `%` comments.
-//! The shared driver shape is the same as LaTeX: build the map once, expose it
-//! to whole-file rules, and filter ordinary findings after dispatch.
+//! Dispatch BibTeX rules for one file. Build the suppression map once so
+//! whole-file rules and ordinary diagnostic filtering see the same directives.
 
 use std::path::Path;
 
@@ -17,10 +12,7 @@ use crate::linter::rules::is_unsuppressible_suppression_meta_rule;
 use super::rules::{BibRuleContext, all_rules};
 use super::suppression::BibSuppressionMap;
 
-/// Parse and lint a single `.bib` file's `text` from scratch, returning its parse
-/// diagnostics plus rule findings. The self-contained analog of
-/// [`crate::linter::check::check_document`] for `.bib`: callers that hold only text
-/// (notably the CLI) get everything in one call.
+/// Return parse diagnostics and lint findings for one bibliography.
 pub fn check_document(path: &Path, text: &str) -> Vec<Diagnostic> {
     let parsed = parse(text);
     let mut diagnostics: Vec<Diagnostic> = parsed
@@ -34,12 +26,8 @@ pub fn check_document(path: &Path, text: &str) -> Vec<Diagnostic> {
     diagnostics
 }
 
-/// Run all built-in bib rules against `root`/`model`, returning the diagnostics
-/// (`path` stamped, sorted by position).
-///
-/// `root` and `model` must describe the same file as `path`. Mirrors
-/// [`crate::linter::check::lint_document`], minus the cross-file `resolution`
-/// argument (no bib rule is cross-file-sensitive yet).
+/// Run the built-in rules and return findings sorted by source position.
+/// The tree and semantic model must describe the same file.
 pub fn lint_document(path: &Path, root: &SyntaxNode, model: &Model) -> Vec<Diagnostic> {
     let suppress = BibSuppressionMap::build(root);
     let ctx = BibRuleContext {
@@ -52,10 +40,7 @@ pub fn lint_document(path: &Path, root: &SyntaxNode, model: &Model) -> Vec<Diagn
     let rules = all_rules();
     let mut diagnostics: Vec<Diagnostic> = Vec::new();
 
-    // Build the node-dispatch table: kind discriminant -> indices of subscribed
-    // rules. Bib `SyntaxKind` is a contiguous `#[repr(u16)]` with `ROOT` last, so a
-    // flat Vec indexed by `kind as usize` beats a hash map. Same shape as the LaTeX
-    // driver.
+    // Syntax kinds are contiguous, so a table lookup avoids hashing on each visit.
     let mut by_kind: Vec<Vec<usize>> = vec![Vec::new(); SyntaxKind::COUNT];
     let mut any_node_rules = false;
     for (i, rule) in rules.iter().enumerate() {
@@ -65,8 +50,6 @@ pub fn lint_document(path: &Path, root: &SyntaxNode, model: &Model) -> Vec<Diagn
         }
     }
 
-    // Single shared traversal feeding every node-shape rule. Visits tokens too so a
-    // future token-level rule (e.g. an encoding-hint scan) can subscribe.
     if any_node_rules {
         for el in root.descendants_with_tokens() {
             for &i in &by_kind[el.kind() as usize] {
@@ -75,7 +58,6 @@ pub fn lint_document(path: &Path, root: &SyntaxNode, model: &Model) -> Vec<Diagn
         }
     }
 
-    // Whole-file pass for model-driven rules.
     for rule in &rules {
         rule.check_file(&ctx, &mut diagnostics);
     }
@@ -112,7 +94,6 @@ mod tests {
 
     #[test]
     fn collects_multiple_rule_families_sorted() {
-        // A duplicate key and an unused @string, sorted by position.
         let src = "@string{unused = {U}}\n@misc{k, title = {A}}\n@misc{k, title = {B}}\n";
         let rules = rules_of(src);
         assert!(rules.contains(&"unused-string"));

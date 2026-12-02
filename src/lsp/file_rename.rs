@@ -1,4 +1,5 @@
-//! Plan file moves against one project snapshot; the client owns filesystem writes.
+//! Use one project snapshot to plan file moves and the corresponding edits.
+//! The client applies the edits and performs the moves.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};

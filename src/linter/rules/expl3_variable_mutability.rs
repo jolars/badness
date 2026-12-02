@@ -1,4 +1,5 @@
-//! Report constant declarations using a variable name and assignments to a constant name..
+//! Check that a recognized kernel operation respects the mutability
+//! indicated by the operand's name.
 
 use crate::linter::diagnostic::Diagnostic;
 use crate::linter::expl3::VariableFinding;

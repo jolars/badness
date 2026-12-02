@@ -1,4 +1,4 @@
-//! `SyntaxKind` — the kinds of CST tokens and nodes — and the rowan `Language`
+//! `SyntaxKind` -- the kinds of CST tokens and nodes -- and the rowan `Language`
 //! binding for badness's LaTeX surface CST.
 
 /// Kinds of tokens (terminals, from the lexer) and nodes (composites, from the
@@ -13,7 +13,7 @@
 pub enum SyntaxKind {
     // --- Tokens (terminals, produced by the lexer) ---
     CONTROL_WORD,   // `\foo`  (backslash + ASCII letters)
-    CONTROL_SYMBOL, // `\\`, `\{`, `\%`, `\,` … (backslash + one non-letter)
+    CONTROL_SYMBOL, // `\\`, `\{`, `\%`, `\,` ... (backslash + one non-letter)
     L_BRACE,        // {
     R_BRACE,        // }
     L_BRACKET,      // [
@@ -24,29 +24,29 @@ pub enum SyntaxKind {
     CARET,          // ^
     UNDERSCORE,     // _
     TILDE,          // ~
-    COMMENT,        // `% …` up to (not including) the line break
+    COMMENT,        // `% ...` up to (not including) the line break
     WHITESPACE,     // spaces / tabs
     NEWLINE,        // `\n`, `\r\n`, or `\r`
     WORD,           // a run of ordinary text characters
-    VERB,           // `\verb|…|` / `\verb*|…|` inline verbatim (a single token)
+    VERB,           // `\verb|...|` / `\verb*|...|` inline verbatim (a single token)
     VERBATIM_BODY,  // the raw body of a verbatim-like environment (a single token)
     DOC_MARGIN,     // a `.dtx` documentation line's leading `%` margin (trivia)
-    GUARD,          // a `.dtx` docstrip guard `%<…>` (`%<*t>`/`%</t>`/inline) (trivia)
+    GUARD,          // a `.dtx` docstrip guard `%<...>` (`%<*t>`/`%</t>`/inline) (trivia)
     ERROR,          // lexer fallback; the lexer is total, so this is unused today
 
     // Nodes
-    GROUP,       // { … }
-    OPTIONAL,    // [ … ] optional argument
+    GROUP,       // { ... }
+    OPTIONAL,    // [ ... ] optional argument
     ARGUMENT,    // an argument attached to a command
     COMMAND,     // a control sequence with its arguments
-    ENVIRONMENT, // \begin{…} … \end{…}
+    ENVIRONMENT, // \begin{...} ... \end{...}
     BEGIN,       // \begin{name}
     END,         // \end{name}
     NAME_GROUP,  // {name} following \begin / \end
-    // `\if…\else…\or…\fi`, when the shape gate pairs it. The construct is a run
+    // `\if...\else...\or...\fi`, when the shape gate pairs it. The construct is a run
     // of `CONDITIONAL_BRANCH` nodes followed by the closing `\fi` as the last
-    // child, mirroring `ENVIRONMENT > BEGIN … END`. The `\if` test's extent is
-    // not statically resolvable (`\ifnum\radius>5` scans ⟨number⟩⟨rel⟩⟨number⟩
+    // child, mirroring `ENVIRONMENT > BEGIN ... END`. The `\if` test's extent is
+    // not statically resolvable (`\ifnum\radius>5` scans `<number><rel><number>`
     // by TeX's own scanner), so the opener and its test ride the *first* branch
     // rather than a head node of their own.
     CONDITIONAL,
@@ -54,13 +54,13 @@ pub enum SyntaxKind {
     // the then-body; every later one *starts with* its `\else`/`\or` divider, so
     // a consumer finds the boundaries positionally and never by command name.
     CONDITIONAL_BRANCH,
-    INLINE_MATH,  // $ … $   or   \( … \)
-    DISPLAY_MATH, // $$ … $$  or   \[ … \]
+    INLINE_MATH,  // $ ... $   or   \( ... \)
+    DISPLAY_MATH, // $$ ... $$  or   \[ ... \]
     MATH,         // a math body (the atoms between the delimiters)
     SCRIPTED,     // a base atom with attached scripts: base (SUBSCRIPT | SUPERSCRIPT)+
     SUBSCRIPT,    // `_` and its tightly-bound script argument
     SUPERSCRIPT,  // `^` and its tightly-bound script argument
-    LEFT_RIGHT,   // `\left( … \right)` — a matched delimiter pair wrapping a MATH body
+    LEFT_RIGHT,   // `\left( ... \right)` -- a matched delimiter pair wrapping a MATH body
     PARAGRAPH,    // text delimited by blank lines
     DOC_COMMENT,  // a bound leading-`%` comment run, grouped before its construct
     TEXT,         // a run of text and trivia
@@ -70,7 +70,7 @@ pub enum SyntaxKind {
     // non-trivia element through the top-level WORD carrying the terminating
     // `;`, so layout can derive statement boundaries from structure rather than
     // authored newlines. A run that never reaches a `;` is left as plain
-    // paragraph content — recognition is retrospective and degrades silently.
+    // paragraph content -- recognition is retrospective and degrades silently.
     STATEMENT,
     ROOT, // the document root  (keep LAST)
     #[doc(hidden)]
@@ -107,7 +107,7 @@ pub fn is_trivia(kind: SyntaxKind) -> bool {
     is_collapsible_trivia(kind) || kind == SyntaxKind::COMMENT
 }
 
-/// Whether a `WORD` token is a single TeX parameter digit (`1`..=`9`) — the
+/// Whether a `WORD` token is a single TeX parameter digit (`1`..=`9`) -- the
 /// shape that follows `#` in a parameter reference. Reads only the token text.
 pub fn is_param_digit(t: &SyntaxToken) -> bool {
     matches!(t.text().as_bytes(), [b'1'..=b'9'])

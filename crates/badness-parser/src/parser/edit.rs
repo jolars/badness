@@ -1,18 +1,9 @@
-//! Byte-range text edits.
+//! Byte-range text edits for incremental parsing.
 //!
-//! [`Edit`] is the parser's one edit currency: a byte range in some old text plus
-//! the string that replaces it. Everything here is pure text manipulation with no
-//! parser content; [`super::reparse`] re-exports it so `parser::Edit` is the single
-//! path the parser layer uses. Converting LSP `didChange` content changes into
-//! these lives host-side (`crate::lsp` in the root crate), which keeps this crate
-//! free of protocol dependencies and wasm-clean.
-//!
-//! Edits reaching the reparse are **untrusted**. A language server can hand over a
-//! chain staged against a buffer that has since moved, and slicing on a stale range
-//! is a panic in an analysis query rather than a wrong answer. So every consumer
-//! validates before it slices: [`try_apply_edits`] is the apply-and-verify guard,
-//! and reconstructing the current buffer from an old snapshot plus a chain is what
-//! proves the chain is the exact transform between them.
+//! The language server converts protocol positions before calling the parser.
+//! Validate ranges before slicing because an edit chain can refer to an older
+//! version of the buffer. [`try_apply_edits`] reconstructs the new text for
+//! comparison with the caller's current buffer.
 
 use std::ops::Range;
 
@@ -34,7 +25,7 @@ impl Edit {
     }
 
     /// Whether this edit fits `text`: in bounds, non-inverted, and both offsets on
-    /// char boundaries. Check before slicing — the edit is untrusted.
+    /// char boundaries. Check before slicing -- the edit is untrusted.
     pub fn fits(&self, text: &str) -> bool {
         self.range.start <= self.range.end
             && self.range.end <= text.len()
@@ -58,7 +49,7 @@ impl Edit {
 }
 
 /// Apply `edits` to `old` left-to-right, each expressed against the text its
-/// predecessors produced — the shape an LSP `didChange` batch arrives in.
+/// predecessors produced -- the shape an LSP `didChange` batch arrives in.
 ///
 /// # Panics
 ///
@@ -83,18 +74,10 @@ pub fn try_apply_edits(old: &str, edits: &[Edit]) -> Option<String> {
     Some(text)
 }
 
-/// Recover a single contiguous [`Edit`] from a pair of whole texts by stripping the
-/// common prefix and suffix.
+/// Recover one edit by stripping the common prefix and suffix. Use this when
+/// the caller lacks exact edit ranges, such as after reloading from disk.
 ///
-/// This is the **fallback**, not the hot path. The language server knows the exact
-/// range it spliced and must hand it over; re-deriving it here costs more than the
-/// reparse it feeds (fatou measured ~200 us of a ~500 us keystroke at 1 MB). It
-/// stays for texts that changed by a route carrying no edits — a disk reload, a
-/// whole-buffer replacement, a chain that failed to verify.
-///
-/// Multiple disjoint edits collapse into one spanning edit. Still a correct
-/// transform, just coarser — and a coarse one spans everything between the changes,
-/// which is exactly the shape a cost guard declines.
+/// A single edit spans any unchanged text between disjoint changes.
 pub fn diff_edit(old: &str, new: &str) -> Edit {
     let ob = old.as_bytes();
     let nb = new.as_bytes();

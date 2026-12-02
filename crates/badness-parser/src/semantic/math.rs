@@ -3,7 +3,7 @@
 //! The generated baseline comes from unicode-math; a deliberately small curated
 //! tier supplies LaTeX aliases, primitive class constructors, and the exceptions
 //! where a TeX spacing class is not a pairable delimiter. Classification is pure
-//! over shipped data and source shape—package scope and user definitions do not
+//! over shipped data and source shape -- package scope and user definitions do not
 //! participate.
 
 use rowan::{TextRange, TextSize};

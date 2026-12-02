@@ -1,61 +1,14 @@
-//! The incremental reparse oracle: breadth.
+//! Check incremental parsing against full parsing on pinned LaTeX corpora.
 //!
-//! Seeded edits over the pinned gate corpora (`corpora/`, fetched by
-//! `scripts/fetch_gate_corpora.sh`) — ~6.3k files and ~39 MB of real package
-//! source and adversarial test input, against the ~30 hand-written snippets and 58
-//! in-crate corpus files `incremental_reparse.rs` runs in `cargo test`. Same
-//! generator, same checker, same seeds: both harnesses share
-//! [`reparse_harness`], so anything this finds reduces in the fast suite.
+//! Run with `task reparse-corpora:check`. The sweep compares parse trees and
+//! errors for successful splices, checks a minimum splice rate per workload
+//! and corpus, and compares exact per-tier tallies with the recorded baseline.
+//! The rate check catches guards that pass the correctness checks by refusing
+//! most edits. Exact tallies also catch shifts between tiers.
 //!
-//! Run it with `task reparse-corpora:check`, which builds release, runs this, and
-//! diffs the tallies against `tests/reparse_baselines/`. Directly:
-//!
-//! ```sh
-//! cargo test --release -p badness-parser --test reparse_corpus_sweep -- --ignored --nocapture
-//! ```
-//!
-//! # What it asserts, and what it records
-//!
-//! Two different things, and the distinction is the point.
-//!
-//! **Asserted, in this file:** the reparse invariant on every edit (a divergence is
-//! a bug, never a baseline — there is nothing to record and nothing to accept), and
-//! a **splice-rate floor per driver per corpus**. The floor is the tripwire: every
-//! invariant assertion here is vacuously true on a `None`, so a guard that narrowed
-//! a tier to nothing would leave the whole sweep green while testing nothing.
-//! Panache's window cutoff cost its fuzzer two thirds of its coverage exactly that
-//! way, with every assertion it carried still passing.
-//!
-//! **Recorded, in `tests/reparse_baselines/`:** the exact tallies, as a two-sided
-//! ratchet in the shape of `tests/gate_baselines/` — a rate that falls is a
-//! regression, a rate that rises means the baseline is stale and gets re-recorded
-//! with the commit that moved it. The floors survive a careless re-record; the
-//! recorded tallies notice the drift a floor is too coarse to see, including a
-//! workload silently changing *tier*, which no floor can catch because declining is
-//! always sound.
-//!
-//! # Why these seven drivers
-//!
-//! Each is a workload with a tier it should reach, not a random shape:
-//!
-//! - `word-typing` / `word-deleting` — a caret inside a real word of a real
-//!   document, the token tier's entire reason to exist. Over a corpus this measures
-//!   the tier's *reach*: how much of real LaTeX prose is a place where typing
-//!   splices. That number is the interesting one, and it is what a guard change
-//!   moves first.
-//! - `protected-typing` — a caret inside a `VERBATIM_BODY` or a `VERB`, the
-//!   protected-body tier's workload, on bodies the corpus wrote rather than ones a
-//!   test invented.
-//! - `math-word-typing` / `math-shape-typing` — edits in real math words that
-//!   respectively preserve the virtual-atom partition or move its scripted base,
-//!   pinning both the cheap token proof and the delimiter-bearing math tier.
-//! - `hazard-single` / `hazard-chain` — the correctness workhorses. The alphabet is
-//!   deliberately most of what a tier must *refuse*, so the rate is low by
-//!   construction and the value is in the refusals being right.
-//!
-//! Seeds are derived from each file's corpus-relative path, never from an absolute
-//! path or a directory listing order, so the recorded tallies are a property of the
-//! pinned corpora and not of the machine that swept them.
+//! The shared generator makes failures reproducible in the smaller test
+//! suite. Relative paths seed each file's edits so the tally stays stable
+//! across checkouts.
 
 #[path = "support/reparse_harness.rs"]
 mod reparse_harness;
@@ -80,7 +33,7 @@ const CORPORA: &[&str] = &["latex3", "latex2e", "pgf", "latexindent"];
 ///
 /// A floor is a tripwire, not a target. Each sits at roughly half the *lowest* rate
 /// any corpus recorded, so an ordinary guard change re-records the baseline without
-/// tripping it and only a collapse fails here — the recorded tallies are what notice
+/// tripping it and only a collapse fails here -- the recorded tallies are what notice
 /// the ordinary movement.
 ///
 /// They are per corpus rather than over the union because the corpora are not the
@@ -114,7 +67,7 @@ struct Cell {
     tally: Tally,
     /// Files that offered this driver at least one edit. A driver whose sites are
     /// found in the tree (typing, protected) skips files that have none, and a
-    /// skipped file is not a refusal — recording the two separately keeps the
+    /// skipped file is not a refusal -- recording the two separately keeps the
     /// splice rate meaning what it says.
     files: usize,
 }
@@ -273,7 +226,7 @@ fn math_shape_driver(cell: &mut Cell, rel: &str, text: &str, config: LexConfig, 
 
 /// How the CLI would parse this file, by extension.
 ///
-/// A restatement of the root crate's `FileKind::lex_config` — which is the source
+/// A restatement of the root crate's `FileKind::lex_config` -- which is the source
 /// of truth and lives in a crate this one cannot depend on. It is three lines and
 /// two facts (`.sty`/`.cls`/`*.code.tex` start under an implicit `\makeatletter`;
 /// a `.dtx` runs the docstrip mode), and getting it wrong would be visible: the
@@ -294,7 +247,7 @@ fn lex_config(rel: &str) -> LexConfig {
 }
 
 /// `KEYSTROKES` single-character edits at each site, each against the text its
-/// predecessor produced — a caret held still while the document moves under it.
+/// predecessor produced -- a caret held still while the document moves under it.
 fn typing_driver(
     cell: &mut Cell,
     rel: &str,
@@ -557,7 +510,7 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf, String)>) {
 /// FNV-1a over the corpus-relative path.
 ///
 /// Stable across machines and checkout locations, which the recorded tallies
-/// depend on — the in-crate harness seeds from `path.as_os_str().len()`, which is
+/// depend on -- the in-crate harness seeds from `path.as_os_str().len()`, which is
 /// fine for an assertion but would make a baseline a property of where the repo
 /// lives.
 fn path_seed(rel: &str) -> u64 {

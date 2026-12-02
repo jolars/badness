@@ -1,37 +1,11 @@
-//! `unclosed-math-delimiter`: a math opener the parser's shape gates *silently
-//! demoted* because no closer was reachable — a `$` with no matching `$`, a `\[`
-//! or `\(` with no `\]`/`\)`, or a `\left` with no `\right` — flagged as a likely
-//! authoring typo.
+//! Report a loose math opener in prose. The parser accepts unmatched math
+//! tokens as data because macro code commonly passes them around, for example
+//! in the array column specifier `>{$}`. The lint recognizes the resulting CST
+//! shape and skips contexts where the same spelling can be intentional data.
 //!
-//! The parser treats input as generic TeX surface syntax, so an opener with no
-//! reachable closer is *not* an error: macro code routinely passes bare
-//! delimiters around as data (`>{$}` array columns, `\expandafter\@tempa\[\@nil`,
-//! `\char_set_catcode_letter:N \)`). Its shape gates (`dollar_closes`,
-//! `delim_math_closes`, `left_right_closes` in `grammar.rs`) therefore demote such
-//! an opener to a plain token with **no diagnostic** (the formatter gates on any
-//! parser diagnostic, so an Error there would re-block the file). In *prose*,
-//! though, an unclosed opener is almost always a dropped closer. This rule
-//! re-derives that demotion from the CST shape (a `$`/`\[`/`\(` not wrapped in its
-//! math node, a `\left` that is a `COMMAND` rather than a `LEFT_RIGHT` marker) and
-//! reports it — the RA-faithful split, where the untiered parser tolerates and the
-//! linter judges (see `TODO.md`).
-//!
-//! **Context heuristic (prose vs. macro-code data).** The same shape is data in
-//! macro code and a typo in prose, and the two are genuinely indistinguishable in
-//! the general case (`>{$}` vs a dropped `$`), so the rule is conservative — it
-//! reports only a delimiter in *document prose*, staying silent when the opener
-//! sits in any of the macro-code contexts the parser gate exists for:
-//!
-//! - inside a brace group / optional / argument (`\newcommand{…}{$}`, `\def\x{$}`,
-//!   the array `>{$}` column spec, any macro-argument data);
-//! - inside an expl3 code region (shared with the formatter's `expl3_regions`);
-//! - inside a `macrocode`/`macrocode*` body (a `.dtx` code chunk).
-//!
-//! This trades recall for precision: a genuine typo *inside* a group goes
-//! unreported (a false negative), which the tenets prefer over warning on the
-//! `>{$}` that is the whole reason the gate is silent. No autofix: the fix could
-//! be inserting a closer anywhere, or deleting a stray opener — ambiguous by
-//! nature.
+//! Brace groups, optional arguments, expl3 regions, and `.dtx` macrocode
+//! bodies are therefore conservative exclusions. The author must decide
+//! whether to insert a closer or remove the opener.
 
 use std::path::PathBuf;
 
@@ -180,7 +154,7 @@ fn is_math_wrapper(kind: SyntaxKind) -> bool {
 }
 
 /// Whether a demoted delimiter at `offset`, whose nearest enclosing node is
-/// `start`, sits in a macro-code context the parser's silent demotion exists for —
+/// `start`, sits in a macro-code context the parser's silent demotion exists for -
 /// so the rule stays quiet (see the module docs). Mirrors the parser's
 /// `in_macro_code` split (definition body + expl3 region) plus the group/argument
 /// data cases the two shapes are genuinely ambiguous with.
@@ -189,7 +163,7 @@ fn suppressed(start: &SyntaxNode, ctx: &RuleContext<'_>, offset: usize) -> bool 
         return true;
     }
     start.ancestors().any(|n| match n.kind() {
-        // Any braced argument: definition bodies (`\newcommand{…}{$}`, `\def\x{$}`),
+        // Any braced argument: definition bodies (`\newcommand{...}{$}`, `\def\x{$}`),
         // the array `>{$}` column spec, and macro-argument data all live here, and
         // none can be told from a typo by shape alone.
         SyntaxKind::GROUP
@@ -280,7 +254,7 @@ mod tests {
 
     #[test]
     fn balanced_dollar_in_optional_inside_display_math_is_silent() {
-        // A balanced inline `$…$` inside an optional argument that itself sits
+        // A balanced inline `$...$` inside an optional argument that itself sits
         // in display math is real inline math, not two unclosed dollars: the
         // parser attaches the optional (folding the starred variant's `*`) and
         // wraps the pair in INLINE_MATH, so the rule sees no bare dollar.
@@ -327,7 +301,7 @@ mod tests {
 
     #[test]
     fn array_column_dollar_is_not_flagged() {
-        // `>{$}` / `<{$}` array column specs demote `$` to data — the canonical
+        // `>{$}` / `<{$}` array column specs demote `$` to data - the canonical
         // false-positive the rule must avoid.
         assert!(findings("\\begin{tabular}{>{$}c<{$}}\na & b\\end{tabular}\n").is_empty());
     }
@@ -342,7 +316,7 @@ mod tests {
     #[test]
     fn expl3_region_delimiter_is_not_flagged() {
         // A `\[` at top level inside an expl3 region is data, not prose display
-        // math — suppressed via the shared `expl3_regions`.
+        // math - suppressed via the shared `expl3_regions`.
         assert!(findings("\\ExplSyntaxOn\n\\[\n\\ExplSyntaxOff\n").is_empty());
     }
 

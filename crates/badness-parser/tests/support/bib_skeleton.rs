@@ -8,15 +8,15 @@
 //! Two facts shape the bib oracle differently from the LaTeX one:
 //!
 //! 1. **texlab's BibTeX parser has no error channel.** Unlike its LaTeX parser (which
-//!    emits `ERROR` nodes), the bib parser is fully lenient — a missing `}` / `=` / key
+//!    emits `ERROR` nodes), the bib parser is fully lenient -- a missing `}` / `=` / key
 //!    is silently skipped via `expect`, and there is no `ERROR` kind at all. So the
 //!    LaTeX-style "texlab must not error" soundness gate is vacuous here. The hard gate
 //!    instead checks an **entry-recognition floor** (see [`count_entries`]).
 //! 2. **The two parsers genuinely disagree inside values.** texlab models accents
 //!    (`ACCENT`), commands (`COMMAND`), and `~` (`NBSP`) inside braces/quotes; badness
 //!    keeps value internals generic. That divergence is *expected*, so the skeleton
-//!    deliberately stops at the field level: it keeps the entry type and field names —
-//!    the structure both parsers should agree on — and drops value internals, cite-key
+//!    deliberately stops at the field level: it keeps the entry type and field names--
+//!    the structure both parsers should agree on -- and drops value internals, cite-key
 //!    text, junk, and comments.
 
 #![allow(dead_code)] // each test binary uses only part of this module.
@@ -30,12 +30,12 @@ pub enum BibAtom {
     /// `@type{ key, fields }`: the entry type (lowercased, `@` stripped) and its field
     /// atoms. Cite-key text and value internals are intentionally not modeled.
     Entry(String, Vec<BibAtom>),
-    /// `@string{ name = value }` — a macro definition (the name/value are dropped; only
+    /// `@string{ name = value }` -- a macro definition (the name/value are dropped; only
     /// its presence and position matter for concordance).
     StringDef,
     /// `@preamble{ value }`.
     Preamble,
-    /// `name = value` — the field name, lowercased. The value is intentionally dropped.
+    /// `name = value` -- the field name, lowercased. The value is intentionally dropped.
     Field(String),
 }
 
@@ -211,7 +211,7 @@ pub fn lcs_len(a: &[String], b: &[String]) -> usize {
     prev[b.len()]
 }
 
-/// Dice coefficient over skeleton lines: `2·LCS / (|a| + |b|)`, in `0.0..=1.0`.
+/// Dice coefficient over skeleton lines: `2*LCS / (|a| + |b|)`, in `0.0..=1.0`.
 pub fn dice(a: &[String], b: &[String]) -> f64 {
     let denom = a.len() + b.len();
     if denom == 0 {

@@ -1,24 +1,14 @@
-//! A flat document-symbol outline for `.bib` files: one symbol per regular
-//! entry, keyed by its cite key.
-//!
-//! The bib analog of [`crate::semantic::outline`], but trivial by comparison:
-//! BibTeX has no nesting, so the outline is a flat list (no children). It is
-//! built from the salsa-cached [`Model`] the LSP already holds, rather than the
-//! CST, since the model already carries every range an entry-level outline needs
-//! (`key`, `key_range`, `range`). `@string`/`@preamble`/`@comment` blocks are
-//! omitted — only regular entries are surfaced.
+//! Build editor symbols from the semantic model because it already has
+//! the range and cite key of each regular entry.
 
 use rowan::TextRange;
 
 use crate::bib::semantic::Model;
 
-/// One outline entry: a cite key, its entry type, and the byte ranges the LSP
-/// maps to an `lsp_types::DocumentSymbol`.
+/// A regular entry and the source ranges the editor uses for navigation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BibOutlineItem {
-    /// The cite key, as authored — the symbol name.
     pub name: String,
-    /// The entry type (`"article"`, …) — the symbol detail.
     pub detail: String,
     /// The byte range of the whole entry.
     pub range: TextRange,

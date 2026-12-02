@@ -1,32 +1,11 @@
-//! `ellipsis`: a literal run of three (or more) periods where a real ellipsis
-//! command belongs (`\dots` in text, `\ldots`/`\cdots` in math). Mirrors ChkTeX
-//! rule 11 and `lacheck`.
+//! Check runs of periods used instead of LaTeX's spaced dots (ChkTeX 11).
+//! In text, append a space after the replacement `\dots` only if a following
+//! letter would extend the control word. TeX consumes that space.
 //!
-//! Typing `...` sets three tight full stops with ordinary inter-letter spacing;
-//! LaTeX's ellipsis commands set correctly spaced dots. The right command
-//! depends on mode:
-//!
-//! - **Text.** `\dots` is the kernel's text ellipsis and is unambiguous, so the
-//!   fix is `Safe`: it swaps just the dot run for `\dots`. A trailing space is
-//!   appended only when the run is immediately followed by an ASCII letter
-//!   (`foo...bar` -> `foo\dots bar`), so the control word cannot glue onto the
-//!   following word; TeX absorbs that space, so meaning is preserved. Correct by
-//!   construction (tenet 1): the result parses and stays lossless.
-//! - **Math.** `\ldots` (baseline, for lists like `a_1, \ldots, a_n`) and
-//!   `\cdots` (centered, for `a_1 + \cdots + a_n`) are *not* interchangeable; the
-//!   right one depends on the neighboring atoms. We guess from the adjacent
-//!   semantic atoms — a binary/relation neighbor picks `\cdots`, otherwise
-//!   `\ldots` — and mark the fix `Unsafe`, since the guess can be wrong
-//!   and the choice changes the typeset output. `--fix` leaves it alone;
-//!   `--unsafe-fixes` and the editor code action apply it.
-//!
-//! The rule reads only `WORD` tokens, so comments, `\verb`, and verbatim
-//! environments never lex as `WORD`. The shared mode index classifies each dot
-//! run as text, math, or unknown. Shared gates in `super` skip two argument
-//! contexts: a doc/ltxdoc description command
-//! (`\DescribeMacro{\foo[...]}` — a syntax placeholder) and a pgffor `\foreach`
-//! range (`\foreach \x in {0,20,...,350}`). The rule also skips the range
-//! operator in pgfplots' `samples at` list.
+//! Math mode chooses `\cdots` near an operator or relation and `\ldots`
+//! elsewhere. This fix is unsafe because the heuristic can pick the wrong
+//! vertical position. Leave syntax placeholders in documentation commands
+//! and range operators in pgffor and pgfplots alone.
 
 use std::path::PathBuf;
 
@@ -264,7 +243,7 @@ fn is_pgfplots_samples_value(value: &SyntaxNode) -> bool {
 /// Pick `\cdots` vs `\ldots` for a math dot run from its neighboring atoms: an
 /// operator or relation on either side (`a + ... + b`, `x = ... = y`) reads as a
 /// centered `\cdots`; anything else (comma lists, juxtaposition) defaults to the
-/// baseline `\ldots`. A heuristic — hence the `Unsafe` fix.
+/// baseline `\ldots`. A heuristic - hence the `Unsafe` fix.
 fn math_command(tok: &SyntaxToken, text: &str, run_start: usize, run_end: usize) -> &'static str {
     let before = if run_start > 0 {
         text[..run_start].chars().next_back().map(math_char_info)

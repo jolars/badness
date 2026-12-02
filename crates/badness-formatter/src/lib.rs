@@ -1,19 +1,12 @@
-//! badness-formatter — the deterministic, rule-based formatting engine behind
-//! [badness](https://badness.dev/), for LaTeX (`.tex`, `.sty`/`.cls`, `.dtx`,
-//! `.ins`) and BibTeX (`.bib`).
+//! The formatting engine for [Badness](https://badness.dev/). It formats LaTeX
+//! (`.tex`, `.sty`, `.cls`, `.dtx`, and `.ins`) and BibTeX (`.bib`).
 //!
-//! Layout is decided solely by the formatter's rules and the Wadler/Prettier
-//! layout engine, on the lossless CST from [`badness_parser`]. The formatter
-//! changes only trivia — it never inserts, deletes, or rewrites a non-trivia
-//! token — and `fmt(fmt(x)) == fmt(x)`.
+//! Formatting is idempotent and preserves non-trivia tokens. The engine
+//! renders layout instructions lowered from the lossless CST in [`badness_parser`].
 //!
-//! This crate is embeddable (it builds for `wasm32-unknown-unknown`); the
-//! batch path-walking check API and the CLI live in the `badness` crate.
-//!
-//! With the optional `serde` feature, [`FormatStyle`] and its enums are
-//! (de)serializable under `badness.toml`'s kebab-case spellings; the `schema`
-//! feature additionally derives `schemars::JsonSchema` for embedders that
-//! publish a config schema (see [`formatter::style`]).
+//! The engine can be embedded in native or WebAssembly applications.
+//! With the `serde` feature, [`FormatStyle`] uses the same kebab-case names as
+//! `badness.toml`. The `schema` feature enables JSON Schema generation.
 
 pub mod ast;
 pub mod bib;

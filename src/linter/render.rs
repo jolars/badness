@@ -27,14 +27,9 @@ pub enum OutputMode {
     Json,
 }
 
-/// Render `diagnostics` to a string. `source_for` supplies the source text of a
-/// file (used for snippets and line/column lookup); returning `None` falls back
-/// to a concise, location-only line for that file.
-///
-/// `use_color` bears on `Pretty` only: `Concise` is the compact one-liner that
-/// callers grep and cut, and `Json` is machine-readable, so neither ever carries
-/// ANSI (matching arity and fatou). The caller resolves it against the
-/// destination stream — for the CLI that is *stderr*, where the text modes go.
+/// Use `source_for` for snippets and line positions. Missing source falls
+/// back to a compact location-only line. Only pretty output may use ANSI
+/// color because the other modes are intended for tools.
 pub fn render_findings(
     diagnostics: &[Diagnostic],
     mode: OutputMode,
@@ -159,16 +154,9 @@ fn render_pretty(
     out
 }
 
-/// The slice of a source a single rendered snippet is built from: the lines its
-/// annotations touch, plus one line of padding each side.
-///
-/// Handing `annotate-snippets` the whole file rebuilds an O(file) source map on
-/// *every* `render()` call, so a file's worth of findings costs O(findings x
-/// file length). Slicing to the annotated lines and anchoring the gutter with
-/// `Snippet::line_start` makes each render O(window) instead. Output is
-/// unchanged: snippets fold by default, and folding retains only lines carrying
-/// an annotation, so the padding is never printed and the gutter width still
-/// comes from the absolute line numbers.
+/// Give `annotate-snippets` the annotated lines and one line of padding so
+/// each render builds its source map for a small window. The absolute line
+/// offset preserves the gutter, and folding hides the unannotated padding.
 struct Window {
     /// Byte offset the slice starts at, and the base every span rebases against.
     start: usize,
@@ -207,7 +195,7 @@ impl Window {
         &source[self.start..self.end]
     }
 
-    /// `start..end`, rebased into the slice and clamped to it —
+    /// `start..end`, rebased into the slice and clamped to it -
     /// `annotate-snippets` panics on an out-of-range or inverted span.
     fn span(&self, start: usize, end: usize) -> std::ops::Range<usize> {
         let start = start.clamp(self.start, self.end) - self.start;
@@ -231,7 +219,7 @@ fn render_concise(
     out
 }
 
-/// `path:line:col: severity [rule] message`, or `path: …` when no source is
+/// `path:line:col: severity [rule] message`, or `path: ...` when no source is
 /// available to resolve line/column.
 fn concise_line(path: &Path, index: Option<&LineIndex>, d: &Diagnostic) -> String {
     let severity = severity_word(d.severity);
@@ -361,7 +349,7 @@ mod tests {
     #[test]
     fn pretty_window_keeps_absolute_line_numbers() {
         // The snippet is sliced to the span's lines, so the gutter has to be
-        // anchored back to the file's own numbering — a window that forgot
+        // anchored back to the file's own numbering - a window that forgot
         // `line_start` would report line 1 here.
         let source = "line one\nline two\nline three\nline four\n".to_owned();
         let at = source.find("three").unwrap();
@@ -379,7 +367,7 @@ mod tests {
     #[test]
     fn pretty_window_covers_a_distant_same_file_related() {
         // Primary and secondary share one snippet, so the window must span both
-        // — a window sized to the primary alone would put the secondary's span
+        // - a window sized to the primary alone would put the secondary's span
         // out of range and `annotate-snippets` would panic.
         let mut source = "\\label{a}\n".to_owned();
         source.push_str(&"filler\n".repeat(50));
@@ -403,11 +391,6 @@ mod tests {
 
     #[test]
     fn pretty_output_is_invariant_to_trailing_file_size() {
-        // The property the window exists for: rendering a finding must not
-        // depend on how much source sits beyond it. Before the window this held
-        // by accident (the renderer read the whole file and folded it away) at
-        // O(file) cost per finding; now it holds by construction, and this
-        // pins it.
         let short = "\\foo{bar\n".to_owned();
         let long = format!("{short}{}", "padding line\n".repeat(2000));
         let diags = [diag(4, 5, "unclosed group")];

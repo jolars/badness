@@ -1,91 +1,19 @@
-//! The protected-body tier: relex a raw capture with its delimiters and splice it.
+//! Relex an edited verbatim body with its enclosing delimiters. The delimiters
+//! put the ordinary lexer in the capture mode used by the full parse.
 //!
-//! # What it does
+//! The original fragment must lex to its existing leaves under the base parse's
+//! context and full-file `.dtx` mode. That rejects captures that need extra lexer
+//! state, such as a short-verb delimiter defined outside the fragment.
 //!
-//! An edit inside a `VERBATIM_BODY` (an `lstlisting`, a `minted`, a `verbatim`) or a
-//! `VERB` (`\verb|…|`, `\url{…}`, `\lstinline|…|`) changes that leaf's text and
-//! nothing else, exactly as a prose keystroke does for the [token
-//! tier](super::token). The splice is the same one-leaf
-//! [`SyntaxToken::replace_with`], `O(depth)` in the tree.
+//! The edited fragment must reproduce every token except the body text. The
+//! terminator must be inside the fragment so the isolated lexer cannot stop
+//! earlier than the file lexer. The unchanged delimiters keep the fragment's
+//! joins stable. For a self-delimited `VERB`, the leading backslash keeps the
+//! token separate from the preceding word.
 //!
-//! What differs is the *proof*. The token tier relexes its leaf **alone** and demands
-//! one token of the same kind back. That is unavailable here: a raw capture is a kind
-//! the lexer only ever emits once it has already seen an opener, so a body lexed on
-//! its own comes back as ordinary prose. Instead this tier relexes the leaf's whole
-//! enclosing node — `\begin{verbatim}` … `\end{verbatim}`, or `\url` … `}` — which
-//! puts the isolated lexer into the right mode for free, rather than hand-writing a
-//! catcode table that would have to be kept in step with [`lex_with`] forever.
-//!
-//! Newlines are allowed, unlike on the token tier. That is the point: pressing Enter
-//! inside a listing is the workload, and inside a raw body a line break restructures
-//! nothing, because the grammar sees one opaque token either way.
-//!
-//! # Why it is sound
-//!
-//! A parse is a function of the token vector and the [`ParseCtx`](crate::parser::lexer::ParseCtx),
-//! so this splice reproduces a full parse when the file's token sequence is unchanged
-//! but for the one leaf's text. Four legs, each a guard below.
-//!
-//! **(1) Faithfulness — the induction base.** [`lex_with`] over the *unedited*
-//! fragment, under the base's own `ParseCtx` and flavor, must reproduce the fragment
-//! node's own leaf tokens, kind and text, in order. That is the evidence that over
-//! these bytes the isolated lexer and the file lexer agree — that the fragment's
-//! lexing does not depend on the state the file arrived in. Every way it could is
-//! caught by this one check rather than enumerated: a short-verb `VERB` (isolated,
-//! `short_verbs` is empty), an `@`-bearing name under `\makeatletter`, a name that
-//! only lexes whole inside an expl3 region, a capture the file suppressed at a brace
-//! depth the fragment does not have.
-//!
-//! **(2) Locality — the step.** Old and new fragments differ only inside a raw
-//! capture. The lexer pushes those straight to its output, so their bytes never reach
-//! `apply_toggles`, `next_pending`, or the brace-depth fold: it therefore leaves the
-//! fragment in the same state on both texts, and everything after the fragment lexes
-//! identically. That is a claim about lexer code, so it is pinned by a test —
-//! `lexer::tests::raw_capture_content_does_not_change_later_lexing`, together with
-//! its counterexample, a body that *breaks* its capture and does move later lexing.
-//!
-//! **(3) Termination.** The capture's terminator must lie *inside* the fragment, or
-//! the isolated scan stops at the fragment's edge while the file's runs on past it.
-//! A `VERB` carries its own closer by construction — `delimited_len` and
-//! `braced_verb_content_len` yield nothing when unterminated, so an unclosed
-//! `\verb|…` is not a `VERB` token at all. A `VERBATIM_BODY` does not: its
-//! `\end{name}` is a sibling, and an unclosed body simply runs to EOF. So the tier
-//! requires a token to follow the body *within* the fragment, which is that `\end`.
-//!
-//! **(4) The sequence check.** [`lex_with`] over the *edited* fragment must yield the
-//! same sequence as leg 1 with exactly one token differing: the leaf, same kind, new
-//! text. This is the mechanical half, and it is what catches an `\end{verbatim}` typed
-//! into a body (the sequence grows), an emptied body (it shrinks), a `|` that closes a
-//! `\verb` early, and a brace that unbalances a `\url`.
-//!
-//! Boundary joins need no probe, unlike the token tier's two: the fragment's first and
-//! last tokens are byte-identical between old and new, so whatever the file lexer did
-//! at those seams it does again. The one exception is a self-delimited `VERB` that
-//! *is* the whole fragment, whose own text changes — there the leading `\` is what
-//! stops a preceding word or control word from merging into it, and it is guarded by
-//! [`text_reads_are_inert`], which needs it for the grammar's own read anyway.
-//!
-//! # What it refuses, and why that is free
-//!
-//! Every guard returns [`None`] and the caller full-parses. The deliberate refusals:
-//!
-//! - **A `.dtx` edit that changes the implicit-expl signal.** The tier carries the
-//!   base parse's full-file `implicit_expl` fact and relexes fragments under it, but
-//!   if an edit changes the signal (`%<@@=...>` / `\ProvidesExpl*`) the base regime
-//!   is stale by construction and the tier refuses.
-//! - **A leaf whose parent is not the construct that captured it** — a short-verb span
-//!   sitting loose in a `PARAGRAPH`, a body under a `\begin` some shape gate demoted.
-//!   The check is `O(1)` and it is what keeps the tier from relexing a whole paragraph
-//!   only to refuse.
-//! - **Everything [`context_admits`] bans**, which for this tier chiefly means the
-//!   `VERB` holding an l3doc `\begin{macro}{\foo}` name: that sits under a `BEGIN`,
-//!   where the environment-name reads live.
-//!
-//! There is no cap on the fragment's size, unlike the token tier's neighbour probe. A
-//! fragment is bounded by the file, a raw-body relex is a `find("\\end{")` scan plus
-//! one string copy, and the thing it competes with is a full parse *and* tree build of
-//! that same file — so the ceiling is well under the fallback it would be paid on top
-//! of. The tier exists for the 100 KB listing; capping it would refuse exactly that.
+//! Body bytes never participate in toggle detection or brace counting, so even
+//! inserted newlines leave later lexing unchanged. This depends on the token
+//! still being a single raw capture, which the sequence check verifies.
 
 use rowan::{GreenToken, NodeOrToken, TextRange, TextSize};
 
@@ -188,7 +116,7 @@ fn edited(source: &str, origin: usize, edit: &Edit) -> Option<String> {
 }
 
 /// Whether `text` lexes, in isolation under the base's own inputs, to exactly
-/// `expected` — optionally with the token at one index carrying replacement text.
+/// `expected` -- optionally with the token at one index carrying replacement text.
 ///
 /// Both legs that relex ask this same question, differing only in that argument, so
 /// they share it: a check written twice is a check that can be weakened once.
@@ -221,7 +149,7 @@ fn relexes_to(
 /// The span relexed to prove a capture: the leaf's enclosing construct, delimiters
 /// included, because that is what puts the isolated lexer into the capturing mode.
 enum Fragment {
-    /// A `VERB` that carries its own opener — a standalone `\verb|…|`/`\verb*|…|`,
+    /// A `VERB` that carries its own opener -- a standalone `\verb|...|`/`\verb*|...|`,
     /// whose text starts with the control word. Nothing around it is needed.
     Token(SyntaxToken),
     /// The node whose opener armed the capture: the `ENVIRONMENT` of a
@@ -234,9 +162,9 @@ impl Fragment {
     /// construct that captured it.
     ///
     /// This is the tier's one `O(1)` cost guard as well as a correctness one. A
-    /// short-verb span (`|…|` under `\MakeShortVerb`) and a body under a demoted
+    /// short-verb span (`|...|` under `\MakeShortVerb`) and a body under a demoted
     /// `\begin` both sit loose in a `PARAGRAPH`, where the relex would have to cover
-    /// the whole paragraph — and would then fail leg 1 anyway, since neither
+    /// the whole paragraph -- and would then fail leg 1 anyway, since neither
     /// `short_verbs` nor the demotion survives isolation.
     fn around(leaf: &SyntaxToken) -> Option<Self> {
         if leaf.kind() == SyntaxKind::VERB && leaf.text().starts_with('\\') {
@@ -264,7 +192,7 @@ impl Fragment {
         }
     }
 
-    /// The fragment's own leaf tokens, in document order — what leg 1 compares an
+    /// The fragment's own leaf tokens, in document order -- what leg 1 compares an
     /// isolated relex against.
     fn tokens(&self) -> Vec<SyntaxToken> {
         match self {

@@ -1,8 +1,8 @@
-//! badness-wasm — the wasm-bindgen shim behind the docs playground
+//! badness-wasm - the wasm-bindgen shim behind the docs playground
 //! (<https://badness.dev/playground.html>).
 //!
 //! A thin, non-published wrapper over [`badness_formatter`] and
-//! [`badness_parser`]: [`format`] formats a document, [`check`] reports parse
+//! [`badness_parser`]: [`format()`] formats a document, [`check`] reports parse
 //! diagnostics with positions already converted to UTF-16 code units (what
 //! JavaScript string indexing and CodeMirror positions use), so the frontend
 //! never touches byte offsets. All real logic lives in plain-Rust helpers unit

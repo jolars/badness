@@ -1,22 +1,10 @@
-//! `completionItem/resolve` computation. Command items include short signatures
-//! in the initial response. When the client highlights an item, we attach its
-//! markdown documentation and any detail not already supplied. Citation cards
-//! and environment signatures remain lazy.
+//! Commands include a short signature in the initial completion response. Full
+//! documentation, citation cards, and environment signatures are computed on
+//! request to keep completion fast.
 //!
-//! The item carries an opaque [`CompletionResolveData`] in its `data` field
-//! (serialized when the item was built, echoed back verbatim by the client per
-//! the LSP spec). We deserialize it and recompute against the snapshot, reusing
-//! the *same* renderers `hover` uses ([`super::hover`]):
-//!
-//! - **Citation** → the resolved `.bib` entry's card (author/title/year), walked
-//!   cross-file against the project bibliography like hover's `render_citation`.
-//! - **Command / environment** → the synthesized signature prototype + facts,
-//!   looked up scope-first (the document's own + package defs) then built-in then
-//!   CWL.
-//!
-//! Items with no `data` (file paths, bib fields, labels) round-trip unchanged.
-//! Like [`super::hover`], the read runs against the snapshot under
-//! [`salsa::Cancelled::catch`] at the call site ([`super::run_completion_resolve`]).
+//! Clients echo back the item data so the server can identify what to resolve.
+//! Resolution uses the hover renderers for consistent signatures and citation
+//! cards.
 
 use super::*;
 use crate::bib::ast as bib_ast;
@@ -25,10 +13,8 @@ use crate::semantic::signature::ArgSpec;
 use lsp_types::{CompletionItemLabelDetails, Documentation, MarkupContent, MarkupKind};
 use serde::{Deserialize, Serialize};
 
-/// The opaque payload carried in a [`CompletionItem`]'s `data` field, identifying
-/// what the item is so resolve can recompute its detail. `#[serde(tag = "kind")]`
-/// tags the variant so an unrelated `data` shape (a future item type) fails the
-/// deserialize cleanly and resolves to the item unchanged.
+/// The serialized identity of a completion item. Unknown payloads leave the
+/// item unchanged.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "kind")]
 pub(crate) enum CompletionResolveData {
@@ -41,8 +27,6 @@ pub(crate) enum CompletionResolveData {
 }
 
 impl CompletionResolveData {
-    /// Serialize into a [`CompletionItem::data`] value. `None` on the (practically
-    /// impossible) serialize failure, so the caller just omits `data`.
     pub(crate) fn into_value(self) -> Option<serde_json::Value> {
         serde_json::to_value(self).ok()
     }
@@ -81,12 +65,8 @@ pub(crate) fn resolve(snapshot: &Analysis, mut item: CompletionItem) -> Completi
     item
 }
 
-// --- Citation -----------------------------------------------------------------
-
-/// Walk the citing file's bibliography namespace for the `@entry` matching `key`
-/// and render `(detail, documentation)`: a compact `author (year)` line and the
-/// full hover-style card. Mirrors hover's `render_citation` walk, but keeps the
-/// entry node so it can build the inline detail too.
+/// Resolve a key in the citing file's bibliography and render its inline
+/// summary and hover card.
 fn citation_detail(snapshot: &Analysis, lint_path: &Path, key: &str) -> Option<(String, String)> {
     let (_, citations) = snapshot.resolve_project();
     for bib_path in citations.bib_definers(lint_path) {
@@ -130,7 +110,6 @@ fn citation_inline_detail(node: &BibSyntaxNode) -> Option<String> {
     }
 }
 
-/// The cleaned value of the first field named `want` (case-insensitive), if any.
 fn bib_field(node: &BibSyntaxNode, want: &str) -> Option<String> {
     for field in bib_ast::fields(node) {
         let Some(name) = bib_ast::field_name(&field) else {
@@ -156,8 +135,6 @@ fn first_author(authors: &str) -> String {
         .to_string()
 }
 
-// --- Command / environment ----------------------------------------------------
-
 /// Attach the short command signature using the scope already read by completion.
 /// Documentation and provenance rendering stay on the resolve path.
 pub(super) fn add_command_signature(item: &mut CompletionItem, scope: &SignatureDb) {
@@ -172,15 +149,11 @@ pub(super) fn add_command_signature(item: &mut CompletionItem, scope: &Signature
     });
 }
 
-/// The full command prototype and the suffix displayed beside its completion label.
 fn command_signature(name: &str, args: &[ArgSpec]) -> (String, String) {
     let slots = arg_slots(args);
     (format!("\\{name}{slots}"), slots)
 }
 
-/// `(detail, documentation)` for a command: the synthesized prototype as the
-/// inline detail and the full hover card as the documentation. Scope-first lookup
-/// (tracked-document scope, else built-in/CWL only).
 fn command_detail(snapshot: &Analysis, file: &Path, name: &str) -> Option<(String, String)> {
     let scope = scope_for(snapshot, file);
     let (sig, provenance) = super::hover::lookup_command(&scope, name)?;
@@ -188,8 +161,6 @@ fn command_detail(snapshot: &Analysis, file: &Path, name: &str) -> Option<(Strin
     Some((detail, super::hover::render_command(name, sig, &provenance)))
 }
 
-/// `(detail, documentation)` for an environment, like [`command_detail`] but with a
-/// `\begin{name}…` prototype.
 fn environment_detail(snapshot: &Analysis, file: &Path, name: &str) -> Option<(String, String)> {
     let scope = scope_for(snapshot, file);
     let (sig, provenance) = super::hover::lookup_environment(&scope, name)?;
@@ -210,7 +181,6 @@ fn scope_for(snapshot: &Analysis, file: &Path) -> SignatureDb {
     }
 }
 
-/// The concatenated `{}`/`[]` slots for an argument list.
 fn arg_slots(args: &[ArgSpec]) -> String {
     args.iter()
         .map(|a| super::hover::arg_slot(a.kind))
@@ -235,8 +205,7 @@ mod tests {
         let idx = LineIndex::new(src);
         let (line, character) = idx.position(offset);
         let uri: Uri = format!("file://{}", path.display()).parse().expect("uri");
-        // These tests never complete a package name, so the index is never resolved;
-        // a disabled config keeps that guaranteed (and hermetic).
+        // Disable TEXMF discovery so the completion test needs no TeX installation.
         let texmf = crate::project::texmf::TexmfConfig {
             enabled: false,
             ..Default::default()
@@ -251,7 +220,6 @@ mod tests {
         )
     }
 
-    /// Resolve `item` against a fresh snapshot of `db`.
     fn resolve_item(db: &IncrementalDatabase, item: CompletionItem) -> CompletionItem {
         let snapshot = db.snapshot();
         resolve(&snapshot, item)
@@ -279,7 +247,6 @@ mod tests {
             .into_iter()
             .find(|i| i.label == "knuth1984")
             .expect("knuth1984 candidate");
-        // Lean before resolve.
         assert!(item.documentation.is_none(), "documentation is lazy");
         assert!(item.data.is_some(), "carries resolve data");
 

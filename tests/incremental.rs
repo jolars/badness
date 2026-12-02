@@ -49,7 +49,6 @@ fn file_buffers_share_indexes_and_refresh_only_for_their_text() {
     assert_eq!(db.query_log().len(), 1);
 }
 
-/// A byte-range edit, the currency the reparse side channel stages.
 fn edit(range: std::ops::Range<usize>, insert: &str) -> Edit {
     Edit {
         range,
@@ -57,7 +56,6 @@ fn edit(range: std::ops::Range<usize>, insert: &str) -> Edit {
     }
 }
 
-/// How many times `parsed_document` actually ran, per the query log.
 fn parse_count(db: &IncrementalDatabase) -> usize {
     db.query_log()
         .iter()
@@ -65,7 +63,6 @@ fn parse_count(db: &IncrementalDatabase) -> usize {
         .count()
 }
 
-/// How many times `document_signatures` actually ran, per the query log.
 fn signatures_count(db: &IncrementalDatabase) -> usize {
     db.query_log()
         .iter()
@@ -73,7 +70,6 @@ fn signatures_count(db: &IncrementalDatabase) -> usize {
         .count()
 }
 
-/// How many times `parsed_bib_document` actually ran, per the query log.
 fn bib_parse_count(db: &IncrementalDatabase) -> usize {
     db.query_log()
         .iter()
@@ -81,7 +77,6 @@ fn bib_parse_count(db: &IncrementalDatabase) -> usize {
         .count()
 }
 
-/// How many times `bib_semantic_model` actually ran, per the query log.
 fn bib_model_count(db: &IncrementalDatabase) -> usize {
     db.query_log()
         .iter()
@@ -89,7 +84,6 @@ fn bib_model_count(db: &IncrementalDatabase) -> usize {
         .count()
 }
 
-/// How many times `doc_associations` actually ran, per the query log.
 fn doc_assoc_count(db: &IncrementalDatabase) -> usize {
     db.query_log()
         .iter()
@@ -97,7 +91,6 @@ fn doc_assoc_count(db: &IncrementalDatabase) -> usize {
         .count()
 }
 
-/// An owned, sorted projection of the scanned command names.
 fn scanned_commands(
     db: &IncrementalDatabase,
     file: badness::incremental::SourceFile,
@@ -117,7 +110,7 @@ fn parsed_document_is_memoized() {
     let file = db.add_file("\\section{Hi}\n");
     db.clear_query_log();
 
-    // Many reads — including two distinct consumers of the cached parse — but
+    // Many reads -- including two distinct consumers of the cached parse -- but
     // the parse itself runs exactly once.
     let _ = db.parsed_tree(file);
     let _ = db.parsed_tree(file);
@@ -171,7 +164,6 @@ fn upsert_unchanged_text_does_not_reparse() {
     let _ = db.parsed_tree(same);
     assert_eq!(parse_count(&db), 1);
 
-    // Changing the text does re-parse.
     let changed = db.upsert_file(path, "y\n".to_string());
     assert!(changed == file);
     let _ = db.parsed_tree(changed);
@@ -301,7 +293,6 @@ fn editing_definitions_rebuilds_signatures() {
     assert_eq!(scanned_commands(&db, file), vec!["foo".to_string()]);
     assert_eq!(signatures_count(&db), 1);
 
-    // Adding a definition changes the text, so the scan re-runs.
     db.set_file_text(file, "\\newcommand{\\foo}{x}\n\\newcommand{\\bar}{y}\n");
     assert_eq!(
         scanned_commands(&db, file),
@@ -343,7 +334,6 @@ fn editing_dtx_rebuilds_doc_associations() {
     assert_eq!(db.doc_associations(file).len(), 1);
     assert_eq!(doc_assoc_count(&db), 1);
 
-    // Documenting a second macro changes the text, so the query re-runs.
     db.upsert_file(
         Path::new("doc.dtx"),
         "% \\begin{macro}{\\foo}\n% docs.\n% \\end{macro}\n% \\begin{macro}{\\bar}\n% docs.\n% \\end{macro}\n".to_string(),
@@ -458,9 +448,6 @@ fn clone_shares_storage() {
     assert_eq!(clone.file_text(file), "\\emph{hi}\n");
 }
 
-// --- declarations (`badness.toml`; AGENTS.md decision #12) -------------------
-
-/// A resolved declaration block, written in the TOML the user actually types.
 fn declared(toml_src: &str) -> ResolvedDeclarations {
     toml::from_str::<Declarations>(toml_src)
         .expect("declarations deserialize")
@@ -468,7 +455,7 @@ fn declared(toml_src: &str) -> ResolvedDeclarations {
         .expect("declarations resolve")
 }
 
-/// Declares `mycode` to behave like `lstlisting`, so its body is verbatim — a
+/// Declares `mycode` to behave like `lstlisting`, so its body is verbatim -- a
 /// fact no scan of the document below could ever discover.
 const MYCODE_VERBATIM: &str = "[environments.mycode]\nlike = 'lstlisting'\n";
 
@@ -476,7 +463,6 @@ const MYCODE_VERBATIM: &str = "[environments.mycode]\nlike = 'lstlisting'\n";
 /// known to be verbatim.
 const MYCODE_DOC: &str = "\\begin{mycode}\n\\bad{x}\n\\end{mycode}\n";
 
-/// Whether the cached parse captured a protected body.
 fn has_verbatim_body(db: &IncrementalDatabase, file: badness::incremental::SourceFile) -> bool {
     db.parsed_tree(file)
         .descendants_with_tokens()
@@ -511,7 +497,7 @@ fn unchanged_declarations_do_not_reparse() {
 
     db.clear_query_log();
     // Re-publishing the same block is what the language server does on every
-    // dispatch, so it must not bump the revision — a write here would reparse
+    // dispatch, so it must not bump the revision -- a write here would reparse
     // the whole database per keystroke.
     assert!(!db.set_declarations(declared(MYCODE_VERBATIM)));
     let _ = db.parsed_tree(file);
@@ -520,7 +506,7 @@ fn unchanged_declarations_do_not_reparse() {
 }
 
 /// The other half of the firewall: a command alias cannot change a tree, so
-/// editing one must leave every parse memo — and every reparse base — standing.
+/// editing one must leave every parse memo -- and every reparse base -- standing.
 ///
 /// The two tiers share one salsa input, so without the
 /// `parse_declarations`/`semantic_declarations` split this write would bump the
@@ -612,15 +598,7 @@ fn declarations_are_the_top_tier_of_the_signature_scope() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// The incremental-reparse side channel
-// ---------------------------------------------------------------------------
-//
-// Reuse is invisible in a query's value by construction — the governing invariant
-// is that a splice and a full parse agree byte for byte — so these assert on the
-// cache's own state, and assert the value is right anyway alongside it. Phase 1
-// implements no tier, so nothing splices yet; what is pinned here is the channel's
-// bookkeeping, which every later phase runs on.
+// Parse results alone cannot show whether a splice ran. Check cache state as well.
 
 /// A base is installed by the first parse and refreshed by the next one, so a
 /// reparse always has something to splice against.
@@ -695,14 +673,8 @@ fn an_unread_edit_chain_stays_bounded() {
     assert!(db.reparse_pending_edits(file).is_empty());
 }
 
-/// The language server's write phase, end to end: splice the `didChange` into the
-/// live buffer, hand the text to salsa, stage the transform. This is the phase-2
-/// contract — the chain the editor stages is *exactly* the transform out of the
-/// base, which is the property `reparse_edits` verifies before it splices anything.
-///
-/// Driven through the real `apply_content_changes` rather than hand-built edits,
-/// because the thing under test is precisely that the LSP-side offset resolution
-/// and the parser-side chain agree.
+/// Use the editor's real splice path so the test checks that staged byte
+/// offsets reproduce the same text when the reparser replays them.
 #[test]
 fn the_language_server_write_phase_stages_the_transform_out_of_the_base() {
     use badness::lsp::apply_content_changes;
@@ -720,7 +692,7 @@ fn the_language_server_write_phase_stages_the_transform_out_of_the_base() {
     let base = db.reparse_prev(file).expect("a base after the first parse");
     let base_text = base.text.to_string();
 
-    // Three keystrokes, no parse demanded in between — the pull-diagnostics shape.
+    // Three keystrokes, no parse demanded in between -- the pull-diagnostics shape.
     for (line, character, insert) in [(2, 4, "X"), (2, 5, "Y"), (0, 9, "Z")] {
         let at = Position::new(line, character);
         let edits = apply_content_changes(
@@ -743,15 +715,13 @@ fn the_language_server_write_phase_stages_the_transform_out_of_the_base() {
         "the staged chain must reconstruct the buffer from the base",
     );
 
-    // And the parse it feeds still answers exactly what a full parse would, then
-    // drains what it consumed.
     assert_eq!(db.parsed_tree(file).to_string(), buffer.text());
     assert!(db.reparse_pending_edits(file).is_empty());
     let refreshed = db.reparse_prev(file).expect("a refreshed base");
     assert_eq!(&*refreshed.text, buffer.text());
 }
 
-/// Staging `None` means "the text changed by a route carrying no edits" — a disk
+/// Staging `None` means "the text changed by a route carrying no edits" -- a disk
 /// reload, a sweep. The chain must go, or it would claim to describe a transform it
 /// does not.
 #[test]
@@ -768,7 +738,7 @@ fn staging_an_unknown_transform_clears_the_chain() {
 
 /// Clearing a chain a file does not have is a no-op, entry included. The language
 /// server pairs *every* `upsert_file` with a stage so the rule needs no exceptions,
-/// and most of those writes are project seeding — a directory walk that reads every
+/// and most of those writes are project seeding -- a directory walk that reads every
 /// sibling off disk. Minting an empty entry per sibling would fill the cache with
 /// files nothing is editing, and only a later store ever sweeps them.
 #[test]
@@ -783,8 +753,6 @@ fn staging_an_unknown_transform_does_not_mint_a_cache_entry() {
         "nothing to clear, nothing to hold"
     );
 
-    // A real chain still creates one, so the no-op is about the absent entry and
-    // not about `None` generally.
     db.reparse_stage_edits(file, Some(vec![edit(0..0, "a")]));
     assert_eq!(db.reparse_cache_len(), 1);
     db.reparse_stage_edits(file, None);
@@ -792,8 +760,8 @@ fn staging_an_unknown_transform_does_not_mint_a_cache_entry() {
 }
 
 /// A parse drains the chain it consumed **even when it did not splice**. A chain
-/// kept back because it failed to verify is stale forever after — it describes a
-/// transform out of a text the base no longer holds — so it would fail on every
+/// kept back because it failed to verify is stale forever after -- it describes a
+/// transform out of a text the base no longer holds -- so it would fail on every
 /// later parse and poison them all.
 #[test]
 fn a_chain_is_drained_even_when_it_does_not_splice() {
@@ -801,7 +769,6 @@ fn a_chain_is_drained_even_when_it_does_not_splice() {
     let file = db.upsert_file(Path::new("a.tex"), "x\n".to_owned());
     db.parsed_tree(file);
 
-    // A chain that does not describe the transform at all.
     db.reparse_stage_edits(file, Some(vec![edit(0..0, "nonsense")]));
     db.upsert_file(Path::new("a.tex"), "y\n".to_owned());
     assert_eq!(db.parsed_tree(file).to_string(), "y\n");
@@ -848,7 +815,6 @@ fn a_sweep_does_not_evict_an_edited_buffer() {
     // An editor staging a real chain is what marks the entry hot.
     db.reparse_stage_edits(edited, Some(vec![edit(0..0, "x")]));
 
-    // Now sweep far more files than the cache holds.
     for n in 0..200 {
         let file = db.upsert_file(
             Path::new(&format!("swept{n}.tex")),

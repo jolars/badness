@@ -1,41 +1,14 @@
-//! Arity-directed argument attachment for expl3 call sites.
+//! Attach expl3 arguments using the argspec in the command name. Greedy
+//! attachment would give the `{x}` in `\tl_set:Nn \l_a {x}` to `\l_a`.
 //!
-//! In an expl3 region `:`/`_` are letters, so a function name lexes as one
-//! `CONTROL_WORD` carrying its own argspec suffix (`\tl_set:Nn`). Attachment
-//! directed by that suffix remains text-pure because the arity is part of the
-//! head token. Greedy attachment is systematically wrong in
-//! the dialect: every single-token slot breaks the run, so
-//! `\tl_set:Nn \l_a {x}` attaches `{x}` to the definee, and the semantic
-//! layer would otherwise need to undo that attachment after parsing.
+//! The colon in a control word supplies the lexer proof for explicit and
+//! implicit expl3 regions. Expansion drivers such as `\::n` lack a function
+//! name and use greedy attachment.
 //!
-//! **Shape gate and walk are one implementation.** [`Parser::scan_expl3_unit`]
-//! is a pure `&self` token scan producing an [`Expl3Plan`];
-//! [`Parser::attach_expl3_arguments`] replays exactly the plan's spans and
-//! never re-decides a shape, so the scan mirrors the walk by construction.
-//! Anything the scan cannot resolve returns `None` and the head
-//! falls back to plain greedy attachment with **no diagnostic** (a gated
-//! construct never diagnoses). A blank line instead ends the unit *early*: the
-//! plan carries the consumed prefix, the remainder parses as ordinary
-//! siblings. Blank-line presence makes that partial result stable across passes.
-//!
-//! **The trigger keys on token shape alone.** A `CONTROL_WORD` whose name
-//! carries a `:` can only have lexed inside an expl3 region (out of region a
-//! colon is never a control-word letter), so no region state is consulted —
-//! which also covers the implicit `.dtx` regions (`Lexer::implicit_expl`)
-//! that the parser's toggle index cannot see. Two deliberate exclusions:
-//! the `\::n` expansion drivers (empty base name) are a runtime protocol, not
-//! a call site — the semantic layer's shape rules keep them on the fallback
-//! only by accident of greed, so the grammar excludes them explicitly — and
-//! the formatter's *positional* toggle gate stays the formatter's alone: in a
-//! false-positive region (`\def\ExplSyntaxOn{…}`) a mis-attachment changes only
-//! the tree, not the source bytes.
-//!
-//! Where the scan must refuse, it refuses **conservatively**: a candidate that
-//! *might* form a node in the walk (a gated `\begin`, a live conditional
-//! opener, a math opener whose closer is reachable, a bound `DOC_COMMENT` run)
-//! aborts the unit even where the gate would demote it to a plain, consumable
-//! token. A conservative refusal only costs recognition: the head falls back to
-//! greedy attachment.
+//! [`Parser::scan_expl3_unit`] produces the spans that the parser replays, so
+//! lookahead and consumption agree. A blank line ends the unit and preserves
+//! the arguments already scanned. An ambiguous slot falls back to greedy
+//! attachment without a parser diagnostic.
 
 use super::Parser;
 use super::trivia::{BLANK_LINE_NEWLINES, CommentMode};
@@ -50,12 +23,12 @@ use std::collections::HashMap;
 /// per level over a span each outer level already covered, so a per-slot rescan
 /// is quadratic in the nesting depth
 /// (`expl3_arity_nested_scans_stay_linear`). One stack pass settles every pair
-/// at once instead, and the whole nest then answers from the table — the trade
+/// at once instead, and the whole nest then answers from the table -- the trade
 /// [`Parser::gated_closer`] makes for the shape gates, for the same reason.
 ///
-/// Keyed by the two facts that decide *pairing*: [`Parser::plain_braces`] —
+/// Keyed by the two facts that decide *pairing*: [`Parser::plain_braces`]--
 /// through its version counter, the `WalkKey` convention, since the
-/// set is mutated per `macrocode` body — and the frame that set is scoped to.
+/// set is mutated per `macrocode` body -- and the frame that set is scoped to.
 /// The build stops at that frame rather than at the scan's own bound, so an
 /// alias closer (which moves with no version bump) only ever filters at query
 /// time and can never invalidate the table.
@@ -80,15 +53,15 @@ pub(super) enum PlanArg {
     /// A control word consumed as a bare `COMMAND` node
     /// ([`Parser::command_bare`]): kept a node so name-keyed consumers
     /// (rename, hover, call counts) still see `\l_tmpa_tl`, but with no
-    /// arguments of its own — only the head's argspec drives consumption, so
+    /// arguments of its own -- only the head's argspec drives consumption, so
     /// this is unconditional even for `\exp_args:NNo \cs_set:Npn`.
     Command(usize),
-    /// A braced `{…}` group, replayed via [`Parser::group`]. Serves the
+    /// A braced `{...}` group, replayed via [`Parser::group`]. Serves the
     /// `n`-family and `T`/`F` slots, and an `N` slot TeX-faithfully (braces
     /// around an `N` argument are grabbed whole).
     Group(std::ops::Range<usize>),
     /// Raw tokens bumped bare into the head node: a control symbol (the
-    /// def-prefix definee precedent — `\[` in an `N` slot is never a math
+    /// def-prefix definee precedent -- `\[` in an `N` slot is never a math
     /// opener), a single-character relation `WORD` (issue #106), `#`-parameter
     /// tokens, and parameter-text content.
     Tokens(std::ops::Range<usize>),
@@ -116,12 +89,12 @@ impl PlanArg {
 pub(super) struct Expl3Plan {
     /// The resolved arguments, in consumption order.
     pub(super) args: Vec<PlanArg>,
-    /// One past the last consumed token — the gap after it stays outside the
+    /// One past the last consumed token -- the gap after it stays outside the
     /// head node, exactly as greedy attachment leaves trailing trivia.
     pub(super) end: usize,
     /// `false` when a blank line ended the unit early: the plan carries the
     /// consumed prefix. Consumers of a conditional's branches then naturally
-    /// see fewer trailing groups than `conditional_branches(name)` — the
+    /// see fewer trailing groups than `conditional_branches(name)` -- the
     /// "report none rather than a prefix" rule reproduced with no extra state.
     /// Read by the scan's unit tests only: the replay needs just the spans,
     /// since a partial plan replays exactly like a complete one.
@@ -129,12 +102,12 @@ pub(super) struct Expl3Plan {
     pub(super) complete: bool,
 }
 
-/// Why slot consumption stopped early — the token-level mirror of
+/// Why slot consumption stopped early -- the token-level mirror of
 /// `semantic::expl3::Stop`.
 enum Stop {
     /// A blank line: the unit ends here and the consumed prefix commits.
     End,
-    /// The scan cannot resolve the unit — the head falls back to greed.
+    /// The scan cannot resolve the unit -- the head falls back to greed.
     Abort,
 }
 
@@ -143,7 +116,7 @@ impl Parser<'_> {
     /// attachment applies to it: a `CONTROL_WORD` whose name carries a
     /// derivable argspec ([`expl3_slots`]). A colon-carrying name can only
     /// have lexed in-region, so the token's own shape is the region proof.
-    /// Excludes the `\::n` expansion drivers (empty base name) — see the
+    /// Excludes the `\::n` expansion drivers (empty base name) -- see the
     /// module docs.
     pub(super) fn expl3_arity_slots(&self) -> Option<Vec<Expl3Slot>> {
         let t = self.tokens.get(self.pos)?;
@@ -164,17 +137,17 @@ impl Parser<'_> {
     /// `None` degrades the head to greedy attachment.
     pub(super) fn scan_expl3_unit(&self, slots: &[Expl3Slot]) -> Option<Expl3Plan> {
         // Inside math the math loop owns dispatch, and the enclosing math's
-        // closer (`\]`, `\)`, a `$`) is a boundary the token scan cannot see —
+        // closer (`\]`, `\)`, a `$`) is a boundary the token scan cannot see--
         // a slot consuming it swallows the closer into the head and leaves the
-        // math unclosed (`xo-grid.dtx`'s `\cs_set_nopar:Npn \]{…}` inside the
-        // `\[…\]` the previous line's definition opened). The formatter's
+        // math unclosed (`xo-grid.dtx`'s `\cs_set_nopar:Npn \]{...}` inside the
+        // `\[...\]` the previous line's definition opened). The formatter's
         // expl3 layout does not own math bodies either, so nothing is lost by
         // refusing outright.
         if self.in_math() {
             return None;
         }
         // The macrocode frame is a hard boundary in both directions, and an
-        // alias environment's body ends positionally at its closer — a unit
+        // alias environment's body ends positionally at its closer -- a unit
         // reaching either has run out of stream mid-unit (`Stop::Abort`'s
         // stream-end case).
         let bound = [self.macrocode_end, self.alias_end]
@@ -212,7 +185,7 @@ impl Parser<'_> {
     }
 
     /// Replay a scanned plan inside the open `COMMAND` node. Consumes exactly
-    /// the plan's spans — the gap before each argument is the trivia,
+    /// the plan's spans -- the gap before each argument is the trivia,
     /// comments, and `~` the scan skipped, bumped into the head node exactly
     /// where greedy attachment's `skip_trivia` would put them. Never
     /// re-decides a shape; the per-arg asserts are the scan-mirrors-walk
@@ -245,7 +218,7 @@ impl Parser<'_> {
 
     /// The index of the `}` matching the group opening at `open`, from the
     /// shared [`BraceMatches`] table, or `None` when nothing closes it before
-    /// the `macrocode` frame. Bound-free on purpose — a caller applies its own
+    /// the `macrocode` frame. Bound-free on purpose -- a caller applies its own
     /// bound to the answer, which is what keeps the table valid across the
     /// alias closers that move without a version bump.
     ///
@@ -296,7 +269,7 @@ impl Parser<'_> {
     }
 
     /// A control sequence consumed as an argument: a `COMMAND` node holding
-    /// only its name token — no [`Parser::attach_arguments`], because its
+    /// only its name token -- no [`Parser::attach_arguments`], because its
     /// trailing groups belong to the outer head. Kept a node (not the
     /// def-prefix bare-token treatment) so name-keyed consumers still see it.
     fn command_bare(&mut self) {
@@ -306,7 +279,7 @@ impl Parser<'_> {
     }
 }
 
-/// The token-level consumption cursor — `semantic::expl3::UnitCursor` minus
+/// The token-level consumption cursor -- `semantic::expl3::UnitCursor` minus
 /// the peel queue. `i` is the next unexamined token; a `take_*` that succeeds
 /// leaves `i` one past what it consumed and pushes the consumed span onto
 /// `args`.
@@ -323,9 +296,9 @@ impl UnitScan<'_, '_> {
     /// undelimited argument, so it can never satisfy a slot; it stays in the
     /// extent for the layout loop's tilde arm). Returns the candidate's index
     /// without consuming it, plus whether the gap crossed an *own-line
-    /// comment* — the slot handlers read that flag, because a comment-glued
+    /// comment* -- the slot handlers read that flag, because a comment-glued
     /// gap stops the unit only where greedy attachment would have stopped
-    /// too: a `{…}` candidate past it was glued by greed (a comment is
+    /// too: a `{...}` candidate past it was glued by greed (a comment is
     /// content that resets the newline run for attachment), while any other
     /// candidate keeps the own-line-comment-ends-the-unit rule.
     ///
@@ -371,7 +344,7 @@ impl UnitScan<'_, '_> {
     }
 
     /// How a blank-line-sized gap (two or more newlines, counted across
-    /// comments) stops the unit — the distinction `semantic::expl3` gets for
+    /// comments) stops the unit -- the distinction `semantic::expl3` gets for
     /// free from its element streams and the token scan must re-derive:
     ///
     /// - Inside a brace group the element loop runs to the `}` regardless of
@@ -380,7 +353,7 @@ impl UnitScan<'_, '_> {
     ///   commit).
     /// - At paragraph level, a gap the walk treats as a *paragraph separator*
     ///   ([`Parser::trivia_run_is_separator`]: a bare blank line, or trivia
-    ///   running out into the block terminator — the macrocode frame, an
+    ///   running out into the block terminator -- the macrocode frame, an
     ///   alias closer, a genuine `\end`, EOF) ends the walk's element stream
     ///   right here, which the semantic scan reads as running out of stream:
     ///   [`Stop::Abort`], never a partial commit (`latex-lab-sec.dtx`'s
@@ -419,7 +392,7 @@ impl UnitScan<'_, '_> {
     /// and `\end` outside macro code route through the environment machinery;
     /// a live conditional opener may become a `CONDITIONAL`; an alias
     /// opener/closer an `ENVIRONMENT`. Each of those is shape-gated and the
-    /// gate may still demote it to a plain command — the scan refuses
+    /// gate may still demote it to a plain command -- the scan refuses
     /// conservatively rather than re-running the gate (see the module docs).
     fn control_word_forms_node(&self, idx: usize) -> bool {
         let text = self.p.tokens[idx].text.as_str();
@@ -444,7 +417,7 @@ impl UnitScan<'_, '_> {
         }
     }
 
-    /// An `N`/`V` slot: one token — a control sequence, a single-character
+    /// An `N`/`V` slot: one token -- a control sequence, a single-character
     /// `WORD` (the relation in `\int_compare:nNnTF {a} = {1}`, issue #106; a
     /// longer run would take material TeX leaves for the next slot, so it
     /// aborts), a `#`-parameter (hashes plus one parameter digit), or a whole
@@ -454,7 +427,7 @@ impl UnitScan<'_, '_> {
         let (idx, crossed) = self.advance()?;
         let t = &self.p.tokens[idx];
         // Past an own-line comment, only what greedy attachment glued is
-        // consumable — a real braced candidate; anything else ends the unit
+        // consumable -- a real braced candidate; anything else ends the unit
         // at the comment (`semantic::expl3`'s own-line-comment rule).
         if crossed && !(t.kind == SyntaxKind::L_BRACE && !self.p.plain_braces.contains(&idx)) {
             return Err(Stop::End);
@@ -503,7 +476,7 @@ impl UnitScan<'_, '_> {
 
     /// An `n`-family or `T`/`F` slot: exactly a braced group. A bare token is
     /// legal TeX for an undelimited argument, but accepting it would let
-    /// sloppy shapes swallow the next statement's head — those stay greedy,
+    /// sloppy shapes swallow the next statement's head -- those stay greedy,
     /// matching the semantic scan.
     fn take_group(&mut self) -> Result<(), Stop> {
         let (idx, crossed) = self.advance()?;
@@ -518,13 +491,13 @@ impl UnitScan<'_, '_> {
         Ok(())
     }
 
-    /// A `p` slot: TeX parameter text — everything up to (not including) the
+    /// A `p` slot: TeX parameter text -- everything up to (not including) the
     /// first explicit `{`, which is left for the following slot (the
     /// `#{`-terminated form works out to the same rule). Tokens and brackets
     /// are parameter text; a delimiting control word is consumed as a bare
     /// command; a chunk-plain brace is an ordinary token and stays parameter
     /// text. An unbalanced `}` means the enclosing group is closing mid-text
-    /// (the stream-end case), and a `$` may open math in the walk — both
+    /// (the stream-end case), and a `$` may open math in the walk -- both
     /// abort.
     fn take_parameter_text(&mut self) -> Result<(), Stop> {
         loop {

@@ -1,7 +1,7 @@
 //! The parser entry point and its output type.
 //!
-//! `parse` runs the pipeline: [`lex`](crate::parser::lex) → [`grammar::parse`] (the recursive
-//! descent, which emits events + errors) → [`build_tree`] (the green tree).
+//! `parse` runs the pipeline: [`lex`](crate::parser::lex) -> `grammar::parse` (the recursive
+//! descent, which emits events + errors) -> `build_tree` (the green tree).
 //! Syntax errors ride a side channel and never abort the parse.
 
 use std::collections::HashMap;
@@ -35,16 +35,11 @@ impl Parse {
 
 /// Parse LaTeX source into a lossless CST.
 ///
-/// A bounded two-pass parse handles user-defined verbatim-argument commands
-/// (`\newcommand`/xparse definitions that other a special char's catcode — see
-/// [`crate::semantic::define`]): the lexer needs to know such commands *before* it
-/// tokenizes their call sites, but they are only discoverable from the parsed tree.
-/// So pass 1 parses with built-in verbatim knowledge only, scans the result for
-/// catcode-verbatim definitions, and — *only* when it finds any — pass 2 re-parses
-/// with those commands fed into the lexer so their arguments become opaque `VERB`
-/// tokens. Two passes is a conservative bound: a definition visible
-/// only after the second pass's re-tokenization is a tolerated false negative. The
-/// common case is a single parse.
+/// User-defined verbatim commands need a first tree to discover their
+/// definitions. If the definition scan changes the lexer context, a second
+/// parse captures their arguments as opaque `VERB` tokens. The scan is
+/// bounded to two passes, so a definition visible only after retokenization
+/// may be missed.
 pub fn parse(input: &str) -> Parse {
     parse_with_flavor(input, LatexFlavor::Document)
 }
@@ -52,7 +47,7 @@ pub fn parse(input: &str) -> Parse {
 /// Parse LaTeX source into a lossless CST under an explicit [`LexConfig`].
 ///
 /// Identical to [`parse`] but fixes the lexer's initial catcode regime (a
-/// [`Package`](LatexFlavor::Package) flavor — `.sty`/`.cls` — starts with `@` as a
+/// [`Package`](LatexFlavor::Package) flavor -- `.sty`/`.cls` -- starts with `@` as a
 /// letter) and whether to run the `.dtx` docstrip mode. A bare [`LatexFlavor`]
 /// coerces in, so most callers pass one directly; [`parse`] is the
 /// [`Document`](LatexFlavor::Document) wrapper.
@@ -60,21 +55,9 @@ pub fn parse_with_flavor(input: &str, config: impl Into<LexConfig>) -> Parse {
     parse_with_declarations(input, config, &ResolvedDeclarations::default())
 }
 
-/// Parse LaTeX source under an explicit [`LexConfig`] *and* a project's
-/// [declarations](crate::declarations) — the one input to the tree that is not
-/// the text (`AGENTS.md` decision #12).
-///
-/// The declarations are applied to **pass 1**, so a declaring project pays no
-/// extra parse: they are known before a byte is lexed, unlike the file's own
-/// definitions, which are what the two-pass scan exists to discover. The second
-/// pass is then decided by asking whether the *scan* contributed anything the
-/// declarations did not already say — not by asking whether the context is
-/// empty, which a seeded context never is.
-///
-/// [`ResolvedDeclarations`] rather than a bare `SignatureDb`: this is the only
-/// signature data the parser accepts, and a type that can only come from a
-/// declaration block is what keeps a document's merged scope (package scans,
-/// scanned definitions, the CWL tier) from reaching the tree.
+/// Parse LaTeX with explicit lexer settings and project declarations.
+/// Declarations are known before lexing. A second parse is needed only if
+/// definitions in the first tree add lexer context beyond those declarations.
 pub fn parse_with_declarations(
     input: &str,
     config: impl Into<LexConfig>,
@@ -83,18 +66,8 @@ pub fn parse_with_declarations(
     parse_with_declarations_resolved(input, config, declared).0
 }
 
-/// [`parse_with_declarations`], additionally handing back the [`ParseCtx`] the
-/// returned tree was parsed under.
-///
-/// The context is not a second output so much as a *witness*: an incremental
-/// reparse that relexes a fragment of this text must do so under the same context,
-/// or the fragment's tokens are not the ones the tree holds — a `\newcommand` the
-/// scan found makes its call sites lex differently, and a relex under a default
-/// context would silently disagree. It is free to hand back, since both passes
-/// compute it anyway (the one-pass case returns the seed it compared equal to).
-///
-/// The plain [`parse_with_declarations`] stays the entry point for everyone who
-/// only wants a tree.
+/// Return the lexer context along with the parse so incremental relexing uses
+/// the same definitions as the original tree.
 pub fn parse_with_declarations_resolved(
     input: &str,
     config: impl Into<LexConfig>,
@@ -115,7 +88,7 @@ pub fn parse_with_declarations_resolved(
     (pass2, ctx)
 }
 
-/// Run the lex → grammar → tree-build pipeline once with a fixed scan context.
+/// Run the lex -> grammar -> tree-build pipeline once with a fixed scan context.
 fn parse_with(input: &str, ctx: &ParseCtx, config: LexConfig) -> Parse {
     let tokens = lex_with(input, ctx, config);
     let (events, errors) = grammar::parse(&tokens, ctx);
@@ -143,18 +116,18 @@ pub(crate) fn parse_fragment_with_ctx(
 /// Scan `root` for user definitions and collect the facts pass 2 needs into a
 /// [`ParseCtx`]. Each scanned signature's verbatim flag is already resolved
 /// (`scan_definitions`); a command's `args` hold its leading, non-verbatim
-/// arguments and an environment's `args` its (all leading) arguments — the exact
+/// arguments and an environment's `args` its (all leading) arguments -- the exact
 /// shapes the lexer needs.
 ///
 /// The inverse case also feeds the context: a command the file redefines *non-verbatim*
-/// whose name collides with a built-in raw-argument command (`\code`, `\href`, …) is
+/// whose name collides with a built-in raw-argument command (`\code`, `\href`, ...) is
 /// recorded as *suppressed*, so the local definition shadows the built-in and pass 2
-/// lexes `\code{…}` as an ordinary group (follow-up to issue #53).
+/// lexes `\code{...}` as an ordinary group (follow-up to issue #53).
 ///
 /// Environment aliases (issue #109) are projected the same way, but only when the
 /// alias is *called* somewhere: a `.sty` that defines `\bea`/`\eea` for its users
 /// and never uses them must not pay a second parse for nothing. The occurrence
-/// count is a sound one-sided filter — a definition always contributes at least one
+/// count is a sound one-sided filter -- a definition always contributes at least one
 /// `COMMAND` node, so a called alias always has two or more, and the worst a
 /// `\renewcommand` can do is admit an unused alias (one wasted pass, never a missed
 /// pairing).
@@ -195,7 +168,7 @@ fn parse_ctx(root: &SyntaxNode) -> ParseCtx {
         // No "its target must have a live opener" filter: since issue #117 the
         // literal `\begin{X}` is an opener spelling too, so a closer alias whose
         // partner is never defined still pairs. The `is_called` filter alone
-        // carries what that one was for — keeping an alias no call site uses from
+        // carries what that one was for -- keeping an alias no call site uses from
         // buying the file a second parse.
         for (name, target) in db.env_end_aliases() {
             if is_called(name) {
@@ -208,7 +181,7 @@ fn parse_ctx(root: &SyntaxNode) -> ParseCtx {
 
 /// How many `COMMAND` nodes name each control word in `root`. Used only for the
 /// alias "is it called anywhere" filter above, so it counts occurrences rather
-/// than distinguishing definitions from calls — see [`parse_ctx`] for why that
+/// than distinguishing definitions from calls -- see [`parse_ctx`] for why that
 /// one-sided approximation is sound.
 fn command_call_counts(root: &SyntaxNode) -> HashMap<SmolStr, usize> {
     let mut counts: HashMap<SmolStr, usize> = HashMap::new();

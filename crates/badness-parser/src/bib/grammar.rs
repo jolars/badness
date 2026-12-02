@@ -1,7 +1,7 @@
 //! The recursive-descent grammar for BibTeX/BibLaTeX surface syntax.
 //!
 //! The parser walks the full token stream (trivia included) and emits a flat list
-//! of [`Event`]s — `Start(kind)` / `Tok(idx)` / `Finish` — that
+//! of [`Event`]s -- `Start(kind)` / `Tok(idx)` / `Finish` -- that
 //! [`super::tree_builder`] replays into a green tree. Because every token is
 //! emitted exactly once, in order, via [`Parser::bump`], losslessness holds by
 //! construction.
@@ -14,8 +14,8 @@
 //!
 //! The three reserved entry types (`@string`, `@preamble`, `@comment`,
 //! case-insensitive) genuinely change the grammar, so the parser dispatches on
-//! them by name. This is core BibTeX grammar — the analog of the LaTeX parser
-//! special-casing `\begin` / `\end` — and reads only the literal type word, **not**
+//! them by name. This is core BibTeX grammar -- the analog of the LaTeX parser
+//! special-casing `\begin` / `\end` -- and reads only the literal type word, **not**
 //! a signature database.
 
 use crate::bib::core::SyntaxError;
@@ -146,10 +146,10 @@ impl<'t> Parser<'t> {
     /// grammar expects structure (a field name, `=`, `#`, `,`, the closer), which is
     /// exactly where a `%` comment is legal: `btparse` (biber's reader) ends a
     /// comment at the newline and resumes parsing, so
-    /// `keywords = {…}\n  %\n  ,}` is a well-formed field list.
+    /// `keywords = {...}\n  %\n  ,}` is a well-formed field list.
     ///
     /// Never called from inside a `BRACE_GROUP`, a `QUOTED` string, an `@comment`
-    /// body, or top-level junk — a `%` is an ordinary character there (`{50% off}`),
+    /// body, or top-level junk -- a `%` is an ordinary character there (`{50% off}`),
     /// which is why comment-ness is decided here and not in the lexer.
     fn skip_trivia_and_comments(&mut self) {
         loop {
@@ -198,7 +198,7 @@ impl<'t> Parser<'t> {
         self.close();
     }
 
-    /// An entry: `@type{ … }` or `@type( … )`. The node kind is chosen from the
+    /// An entry: `@type{ ... }` or `@type( ... )`. The node kind is chosen from the
     /// (case-insensitive) type word; the three reserved forms parse differently.
     fn entry(&mut self) {
         let node_kind = match self.peek_entry_type().to_ascii_lowercase().as_str() {
@@ -311,7 +311,7 @@ impl<'t> Parser<'t> {
         }
     }
 
-    /// True if the cursor sits on a `name … =` field opener rather than a key.
+    /// True if the cursor sits on a `name ... =` field opener rather than a key.
     fn looks_like_field(&self) -> bool {
         let mut i = self.pos;
         while self
@@ -397,7 +397,7 @@ impl<'t> Parser<'t> {
         }
     }
 
-    /// A balanced `{ … }` group. Braces nest; everything else is raw content.
+    /// A balanced `{ ... }` group. Braces nest; everything else is raw content.
     fn brace_group(&mut self) {
         self.open(SyntaxKind::BRACE_GROUP);
         self.bump(); // `{`
@@ -418,7 +418,7 @@ impl<'t> Parser<'t> {
         self.close();
     }
 
-    /// A `" … "` quoted string. Inner brace groups balance and protect a `"`, so
+    /// A `" ... "` quoted string. Inner brace groups balance and protect a `"`, so
     /// only a `"` at brace-depth 0 closes the string.
     fn quoted(&mut self) {
         self.open(SyntaxKind::QUOTED);
@@ -460,7 +460,7 @@ impl<'t> Parser<'t> {
         self.expect_close(closer);
     }
 
-    /// `@comment{ … }`: balanced raw content up to the matching closer.
+    /// `@comment{ ... }`: balanced raw content up to the matching closer.
     fn comment_body(&mut self, closer: SyntaxKind) {
         loop {
             match self.kind() {

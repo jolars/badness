@@ -1,29 +1,8 @@
-//! `verbatim-trailing-text`: non-whitespace text after a verbatim-like
-//! environment's `\end{…}` on the *same line*, which LaTeX silently discards
-//! (ChkTeX warning 31).
-//!
-//! A verbatim environment closes by scanning the input line by line until it sees
-//! `\end{verbatim}`, then gobbling the rest of that line. So `\end{verbatim} foo`
-//! drops `foo` without a trace — the author almost never means that. The rule
-//! points at the swallowed run so the intent (a real edit, or a stray character)
-//! can be recovered.
-//!
-//! Scoped to *verbatim-like* environments only, since ordinary environments do
-//! **not** gobble their `\end` line — `\end{itemize} text` renders `text`
-//! normally. "Verbatim-like" is read straight off the parse: an environment whose
-//! opaque body the parser captured as a single `VERBATIM_BODY` token, or (to catch
-//! an *empty* verbatim body, which has no such token) whose name is a curated
-//! built-in verbatim environment. Only the curated tier is consulted for the name
-//! fallback — the CWL tier carries no `verbatim_body` flag, and a wrong route here
-//! would invent findings on non-verbatim environments (AGENTS.md conservatism).
-//!
-//! A trailing `%` comment is *not* flagged: a comment is understood to be dropped
-//! regardless, so it is treated as trivia (as is whitespace). Only genuine text
-//! preceding the line break counts.
-//!
-//! **Report-only** (no autofix). Whether the swallowed text should move to the
-//! next line or be deleted is the author's call; no single textual edit is correct
-//! by construction.
+//! Detect text TeX discards after a verbatim closer on the same line
+//! (ChkTeX 31). Use the parser's opaque body token, with curated names as
+//! a fallback for empty environments that have no body token. Whitespace
+//! and comments are harmless here, and moving or deleting trailing text
+//! requires knowing the author's intent.
 
 use std::path::PathBuf;
 

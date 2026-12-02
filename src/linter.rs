@@ -1,10 +1,5 @@
-//! Linter: diagnostics over the lossless CST.
-//!
-//! Beyond surfacing **parse diagnostics** (the parser's byte-range error side
-//! channel), the linter owns a small set of rules of its own ([`rules`]),
-//! comment suppression (`% badness-lint skip` style — [`suppression`]), a driver
-//! ([`check::lint_document`]) that both the CLI and the language server call, and
-//! an autofix engine ([`fix::apply_fixes`]) backing `lint --fix`.
+//! Lint the lossless CST and semantic model. The CLI and language server share
+//! the traversal, suppression lookup, and fix application.
 
 pub mod check;
 pub(crate) mod conditional;

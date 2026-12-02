@@ -1,17 +1,16 @@
-//! BibTeX suppression directives in `@comment{…}` entries and `%` line comments.
-//!
-//! An `@comment` entry can suppress the next entry, a region, or the whole file.
-//! Inside a regular entry, `% badness-lint skip` can suppress a single field.
+//! Read lint suppressions from `@comment` entries and percent comments.
+//! Entry-level directives can skip the next entry, bracket a region, or
+//! cover the whole file.
 //!
 //! ```text
-//! @comment{badness-lint skip <rule>: <reason>}       the next entry, one rule
-//! @comment{badness-lint skip: <reason>}              the next entry, every rule
-//! @comment{badness-lint off <rule>} … {… on <rule>}  a region of entries
-//! @comment{badness-lint skip-file <rule>: <reason>}  the whole file
+//! @comment{badness-lint skip <rule>: <reason>}
+//! @comment{badness-lint off <rule>}
+//! @comment{badness-lint on <rule>}
+//! @comment{badness-lint skip-file <rule>: <reason>}
 //! ```
 //!
-//! Both forms use [`crate::directives::parse_directive`]. The field target comes
-//! from the same comment placement the formatter uses when sorting fields.
+//! A `% badness-lint skip` inside an entry uses the formatter's comment
+//! attachment so field sorting and linting agree on its target.
 
 use std::collections::{HashMap, HashSet};
 
@@ -65,14 +64,13 @@ impl LocatedDirective {
 pub struct BibSuppressionMap {
     /// Byte ranges in which *every* rule is suppressed.
     all_ranges: Vec<(usize, usize)>,
-    /// `rule → byte ranges` for the rule-selective directives.
+    /// Ranges grouped by the rule selected in each directive.
     rule_ranges: HashMap<String, Vec<(usize, usize)>>,
     field_targets: HashSet<TextRange>,
     /// Directives in source order, including unsupported forms.
     directives: Vec<LocatedDirective>,
 }
 
-/// A region opened by an `off` and waiting for its `on`.
 struct OpenRegion {
     axis: Axis,
     rule: Option<String>,
@@ -111,10 +109,8 @@ impl BibSuppressionMap {
                         map.directives[directive_index].outcome = DirectiveOutcome::DanglingSkip;
                     }
                 }
-                // Unlike the LaTeX side there is no forward comment binding to
-                // work around here — an `@comment` entry is a sibling, never
-                // reparented into the entry below it — so the region simply
-                // opens at the next meaningful sibling.
+                // An `@comment` entry remains a sibling of the next entry. Start the
+                // suppressed range at that entry so earlier diagnostics remain visible.
                 Verb::Off => {
                     if !open
                         .iter()
@@ -148,7 +144,7 @@ impl BibSuppressionMap {
             }
         }
 
-        // Unclosed regions run to end of file.
+        // Continue suppressing through EOF when there is no closing directive.
         let eof = usize::from(root.text_range().end());
         for region in open {
             map.record(region.axis, (region.start, eof), &region.rule);
@@ -245,7 +241,6 @@ fn next_meaningful_sibling(node: &SyntaxNode) -> Option<(usize, usize)> {
     None
 }
 
-/// A rowan `TextRange` as the plain `(start, end)` offsets the map stores.
 fn span(range: TextRange) -> (usize, usize) {
     (usize::from(range.start()), usize::from(range.end()))
 }
@@ -329,7 +324,6 @@ mod tests {
         assert!(!m.is_suppressed("missing-required-field", later, later + 5));
     }
 
-    /// Region scope, which the retired family never had on either side.
     #[test]
     fn region_covers_the_entries_between_its_markers() {
         let src = "@comment{badness-lint off missing-required-field}\n\
@@ -343,8 +337,7 @@ mod tests {
         assert!(!m.is_suppressed("missing-required-field", outside, outside + 5));
     }
 
-    /// The retired spellings keep working — deprecated in the docs, not in
-    /// behavior.
+    /// Preserve existing suppressions when reporting the deprecated spelling.
     #[test]
     fn retired_ignore_family_still_suppresses() {
         let src = "@comment{badness-ignore missing-required-field: gone}\n@book{a, title={T}}\n";
@@ -356,8 +349,6 @@ mod tests {
         assert!(file.is_suppressed("anything", 0, 1));
     }
 
-    /// `badness-format` must not silence a
-    /// diagnostic on its way through.
     #[test]
     fn format_family_does_not_suppress_lint() {
         let m = map_of("@comment{badness-format skip-file}\n@book{a, title={T}}\n");

@@ -2,15 +2,15 @@
 //!
 //! A leaf-splicing tier changes one leaf's text and shares every green node off its
 //! leaf-to-root path. Tiers differ in *how* they establish that the file's token
-//! sequence is unchanged but for that leaf — the [token tier](super::token) relexes
+//! sequence is unchanged but for that leaf -- the [token tier](super::token) relexes
 //! the leaf alone. Everything downstream of that fact is the same question whoever
 //! asks it, and lives here:
 //!
-//! - [`context_admits`] — the position bans, so a read that reaches a leaf through
+//! - [`context_admits`] -- the position bans, so a read that reaches a leaf through
 //!   the tree, through the raw source, or through adjacency cannot fire;
-//! - [`text_reads_are_inert`] — the text guards, per leaf kind;
-//! - [`shifted_errors`] — the diagnostic splice;
-//! - [`tests::TEXT_READS`] — the survey pinning that the enumeration above is still
+//! - [`text_reads_are_inert`] -- the text guards, per leaf kind;
+//! - [`shifted_errors`] -- the diagnostic splice;
+//! - [`tests::TEXT_READS`] -- the survey pinning that the enumeration above is still
 //!   the whole set of places the grammar branches on a token's text.
 //!
 //! The survey lives here rather than inside a tier because it is load-bearing for
@@ -50,7 +50,7 @@ pub(super) struct Context {
 ///   length. Attachment is greedy, so a slot the expl3 scan *declined* is attached
 ///   to the same command anyway and lands under the same ban.
 /// - **By the preceding tokens on the line**, which covers the residue where
-///   attachment declined outright — a shape gate demoting a `[`, a `\documentclass`
+///   attachment declined outright -- a shape gate demoting a `[`, a `\documentclass`
 ///   stranded at the end of a group. The lexer's forward scans read raw text and do
 ///   not care what the tree made of it.
 /// - **By adjacency**, for a parameter digit immediately after a `#` or a
@@ -60,8 +60,8 @@ pub(super) struct Context {
 /// actually relexes, rather than from the leaf. For the token tier the two are the
 /// same token. For the protected-body tier they are not, and the difference is the
 /// whole reason that tier can splice at all: it relexes from the construct's opener,
-/// so a reader *inside* the fragment — the `\begin` whose forward scan finds the raw
-/// body's `\end` — is reproduced by the relex rather than merely assumed inert. Only
+/// so a reader *inside* the fragment -- the `\begin` whose forward scan finds the raw
+/// body's `\end` -- is reproduced by the relex rather than merely assumed inert. Only
 /// a reader that starts *before* the relexed span is unaccounted for, and that is
 /// exactly what the scan still covers.
 pub(super) fn context_admits(leaf: &SyntaxToken, relex_from: &SyntaxToken) -> Option<Context> {
@@ -116,7 +116,7 @@ pub(super) fn context_admits(leaf: &SyntaxToken, relex_from: &SyntaxToken) -> Op
     Some(Context { in_math })
 }
 
-/// Whether a control word is an expl3 name — the heads whose argspec suffix directs
+/// Whether a control word is an expl3 name -- the heads whose argspec suffix directs
 /// attachment, and so the only place a `WORD`'s *length* is read.
 ///
 /// A colon-carrying `CONTROL_WORD` only lexes inside an expl3 region, so the colon
@@ -139,7 +139,7 @@ fn command_head(command: &SyntaxNode) -> Option<String> {
         .map(|t| t.text().to_owned())
 }
 
-/// Whether a control word's *following* text is read — by the grammar, by the
+/// Whether a control word's *following* text is read -- by the grammar, by the
 /// definition scan, or by the lexer.
 ///
 /// Each disjunct names the reader rather than restating its set, so a family that
@@ -153,7 +153,7 @@ fn head_reads_following_text(text: &str) -> bool {
     if reads_definition_body(text) || is_def_prefix_command(text) {
         return true;
     }
-    // `semantic::define`'s own view of what a definition is — the scan that builds
+    // `semantic::define`'s own view of what a definition is -- the scan that builds
     // the `ParseCtx` this splice reuses.
     if text.strip_prefix('\\').is_some_and(is_definition_command) {
         return true;
@@ -172,13 +172,13 @@ fn head_reads_following_text(text: &str) -> bool {
 /// Dispatched on the leaf's **kind**, not on the tier that spliced it: what the
 /// grammar may read is a property of the token. Each kind gets the argument that
 /// actually covers it, and a kind nobody has classified is refused rather than
-/// waved through — the alternative is a future tier inheriting a pass it never
+/// waved through -- the alternative is a future tier inheriting a pass it never
 /// asked for.
 pub(super) fn text_reads_are_inert(kind: SyntaxKind, old: &str, new: &str, ctx: Context) -> bool {
     match kind {
         // Trivia. Every text comparison in the grammar runs on a token it has
-        // already established is non-trivia — `peek_meaningful` and friends skip
-        // trivia before reading — so a trivia leaf's text reaches no decision at
+        // already established is non-trivia -- `peek_meaningful` and friends skip
+        // trivia before reading -- so a trivia leaf's text reaches no decision at
         // all.
         SyntaxKind::WHITESPACE | SyntaxKind::COMMENT => true,
         SyntaxKind::WORD => word_reads_are_inert(old, new, ctx),
@@ -213,8 +213,8 @@ fn word_reads_are_inert(old: &str, new: &str, ctx: Context) -> bool {
     }
 
     // `peek_meaningful_text`'s one caller asks whether the next non-trivia token
-    // starts with a backslash. A `WORD` in a tree never does — a leading backslash
-    // lexes as a control sequence — and a *proposed* one that does is refused by
+    // starts with a backslash. A `WORD` in a tree never does -- a leading backslash
+    // lexes as a control sequence -- and a *proposed* one that does is refused by
     // the isolated relex a few lines later anyway. Checked here rather than left to
     // that: a guard whose necessity rests on the order of two other guards is one
     // refactor away from being no guard at all.
@@ -225,19 +225,19 @@ fn word_reads_are_inert(old: &str, new: &str, ctx: Context) -> bool {
     true
 }
 
-/// [`text_reads_are_inert`] for the raw-capture kinds — a `VERB` or a
+/// [`text_reads_are_inert`] for the raw-capture kinds -- a `VERB` or a
 /// `VERBATIM_BODY`, which the protected-body tier splices.
 ///
 /// A raw capture is opaque to the grammar in every way but one. `attach_arguments`
 /// asks, through [`peek_meaningful_text`], whether an abutting `VERB`'s text starts
-/// with a backslash: a *standalone* `\verb|…|` is self-contained and must not become
-/// the argument of the command before it, while a `\lstinline`'s bare `|…|` must.
+/// with a backslash: a *standalone* `\verb|...|` is self-contained and must not become
+/// the argument of the command before it, while a `\lstinline`'s bare `|...|` must.
 /// So the answer to that question has to survive the splice.
 ///
 /// The read is worth spelling out because it is the one place a raw capture is
 /// visible where a `WORD` is not. `peek_meaningful_text` skips *trivia* and returns
 /// whatever it lands on; the `WORD` arm above can dismiss it (a `WORD` in a tree
-/// never starts with a backslash — that lexes as a control sequence), and a raw
+/// never starts with a backslash -- that lexes as a control sequence), and a raw
 /// capture cannot.
 ///
 /// Everything else the grammar does with these tokens reads their *kind*. The

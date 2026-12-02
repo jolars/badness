@@ -1,18 +1,7 @@
-//! Merging a document's *loaded-package* signatures into one scope, db-less.
-//!
-//! This is the pure, salsa-free counterpart of the
-//! [`scope_signatures`](crate::incremental::scope_signatures) query: the CLI
-//! formatter has no salsa database, so it walks the package-load graph directly,
-//! reading each local `.sty`/`.cls` through a [`PackageSource`] (disk for the CLI,
-//! an in-memory map for tests), scanning it with the existing
-//! [`scan_definitions`], and folding the results into one [`SignatureDb`].
-//!
-//! Precedence matches the salsa query: a package's own dependencies are merged
-//! before the package (so the package overrides them), later loads override
-//! earlier ones, and the document's own definitions are overlaid last so they win
-//! over every package. Resolution is **local only** — a [`PackageSource`] that
-//! returns `None` (e.g. a TEXMF package like `amsmath` with no sibling file)
-//! simply contributes nothing.
+//! Merge local package definitions for the CLI without a Salsa database.
+//! Use the same precedence as the incremental query: packages override
+//! dependencies, later loads override earlier loads, and the document's
+//! own declarations take precedence.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -30,7 +19,7 @@ use crate::syntax::SyntaxNode;
 /// when the path is not a local file we can read.
 pub trait PackageSource {
     /// `declared` seeds the package's own parse, so a sibling `.sty` is read
-    /// under the same declarations as the document that loads it — the salsa
+    /// under the same declarations as the document that loads it - the salsa
     /// counterpart parses every member through
     /// [`parsed_document`](crate::incremental::parsed_document), which reads the
     /// declarations input, so a blind read here would make the two scope builders
@@ -137,7 +126,7 @@ mod tests {
     use crate::parser::parse;
     use std::collections::HashMap;
 
-    /// An in-memory [`PackageSource`]: a path → source-text map, parsed on demand.
+    /// An in-memory [`PackageSource`]: a path -> source-text map, parsed on demand.
     struct MapSource {
         files: HashMap<PathBuf, String>,
     }
@@ -193,7 +182,7 @@ mod tests {
 
     #[test]
     fn unresolved_package_contributes_nothing() {
-        // No sibling `amsmath.sty` in the source map → nothing pulled in.
+        // No sibling `amsmath.sty` in the source map -> nothing pulled in.
         let db = scope("\\usepackage{amsmath}\n", "/proj", &[]);
         assert!(db.command("amsmath").is_none());
         assert_eq!(db.command_names().count(), 0);
@@ -273,7 +262,7 @@ mod tests {
     fn formatter_scope_never_reaches_the_texmf_tree() {
         // Hermeticism guard: the formatter's signature scope must stay local-only.
         // Even with a system package installed in a TEXMF tree *and* indexable, the
-        // disk scope that feeds `badness format` must not pull its definitions in —
+        // disk scope that feeds `badness format` must not pull its definitions in -
         // otherwise formatting output would depend on what's installed, breaking the
         // deterministic-formatting tenet. (The TEXMF index is LSP-only by design and
         // is deliberately never wired into this path.)
@@ -286,12 +275,12 @@ mod tests {
         let installed = tree.path().join("tex/latex/amsmath/amsmath.sty");
         std::fs::create_dir_all(installed.parent().unwrap()).unwrap();
         std::fs::write(&installed, "\\newcommand{\\texmfonly}{x}\n").unwrap();
-        // The index *can* resolve it (the tree is real and discoverable)…
+        // The index *can* resolve it (the tree is real and discoverable)...
         let index =
             crate::project::texmf::TexmfIndex::build_from_roots(&[tree.path().to_path_buf()]);
         assert!(index.resolve("amsmath", &["sty"]).is_some());
 
-        // …yet the formatter's local-only scope sees nothing from it.
+        // ...yet the formatter's local-only scope sees nothing from it.
         let root = SyntaxNode::new_root(parse("\\usepackage{amsmath}\n").green);
         let db = disk_scope_signatures(&root, &main, &ResolvedDeclarations::default());
         assert!(
@@ -302,7 +291,7 @@ mod tests {
 
     #[test]
     fn load_cycle_terminates() {
-        // a requires b, b requires a — the visited set breaks the cycle.
+        // a requires b, b requires a - the visited set breaks the cycle.
         let db = scope(
             "\\usepackage{a}\n",
             "/proj",

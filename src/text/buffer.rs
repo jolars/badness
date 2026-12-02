@@ -1,32 +1,12 @@
-//! The language server's live document buffer.
-//!
-//! A keystroke moves a document's text through several hands: the buffer the
-//! `didChange` splices, the worker job that writes it into salsa, and every
-//! read job the editor fires off the same edit (diagnostics, symbols, folding,
-//! completion, hover…). Each of those only ever *reads* the text, and each of
-//! the positional ones needs the same byte-offset ↔ position table over it.
-//!
-//! [`TextBuffer`] is what they share: the text is an immutable [`Arc<str>`], so
-//! handing it to a job or to the salsa layer is a refcount bump, and the
-//! [`LineIndex`] is built at most once per document version, on whichever
-//! thread asks first.
+//! An editor document snapshot shared by parsing and position queries.
 
 use std::ops::{Deref, Range};
 use std::sync::{Arc, OnceLock};
 
 use super::line_index::{LineIndex, LineTable, PositionEncoding};
 
-/// An immutable snapshot of a document's text, plus the position index over it.
-///
-/// Immutable on purpose: an edit yields a *new* buffer
-/// ([`with_replacement`](Self::with_replacement)) rather than mutating this one,
-/// so a job that captured the previous version keeps reading a consistent text
-/// and index without a lock. The text has to be rebuilt around a splice anyway —
-/// an `Arc<str>` cannot be grown in place — so the immutability costs nothing
-/// the edit was not already paying.
-///
-/// Derefs to `str`, so everything that just wants the text — the parser, the
-/// formatter, the linter — takes it unchanged.
+/// Pair immutable text with its position index so an editor job can keep
+/// reading the same document version after a subsequent edit.
 #[derive(Debug)]
 pub struct TextBuffer {
     text: Arc<str>,
@@ -36,8 +16,8 @@ pub struct TextBuffer {
     /// this document rather than one per caller's idea of the encoding.
     encoding: PositionEncoding,
     /// Built on first use and shared from there on. A document nobody asks a
-    /// positional question about — the common case for a `.tex` file being
-    /// typed into faster than the editor re-queries — never pays for one.
+    /// positional question about - the common case for a `.tex` file being
+    /// typed into faster than the editor re-queries - never pays for one.
     table: OnceLock<LineTable>,
 }
 
@@ -81,33 +61,16 @@ impl TextBuffer {
         self.table.get_or_init(|| LineTable::new(&self.text))
     }
 
-    /// The buffer that results from replacing the bytes in `range` with
-    /// `insert` — the `didChange` splice.
+    /// Return a snapshot with `range` replaced by `insert`. Patch an existing
+    /// line table to avoid rescanning the document. An uninitialized table
+    /// stays lazy.
     ///
-    /// The text is rebuilt around the splice, which is the one linear cost an
-    /// edit pays and the floor for an `Arc<str>`: two copies, since it cannot
-    /// adopt the `String`'s allocation. The *table* is patched rather than
-    /// rescanned, so a keystroke costs a memmove and an add per line after the
-    /// edit instead of a pass over the document.
+    /// # Panics
     ///
-    /// Patched only when this buffer already has a table, so a document nobody
-    /// has asked a positional question about still never pays for one. That
-    /// makes the reuse structural rather than cached: on the keystroke path the
-    /// table is always there, because
-    /// [`apply_content_changes`](crate::lsp::apply_content_changes) resolves the
-    /// change's range through [`line_index`](Self::line_index) before splicing.
-    /// Nothing has to *validate* a table against the text it describes, the way
-    /// a side cache keyed by document would — the pair travels together.
-    ///
-    /// Panics on a reversed range, one that is out of bounds, or one off a char
-    /// boundary, as [`String::replace_range`] does.
+    /// Panics if the range is reversed, out of bounds, or splits a code point.
     pub fn with_replacement(&self, range: Range<usize>, insert: &str) -> Self {
-        // Slicing the removed region up front is what reproduces
-        // `String::replace_range`'s panics: the arithmetic below cannot stand in
-        // for it, since a reversed range measures zero and would silently
-        // duplicate `end..start` while an out-of-bounds one underflows. It also
-        // has to happen before the table is patched, so a bad range can never
-        // leave a patched table over unspliced text.
+        // Slice first to validate the byte range before using it in allocation
+        // arithmetic or patching the line table.
         let removed = self.text[range.clone()].len();
         let mut new = String::with_capacity(self.text.len() - removed + insert.len());
         new.push_str(&self.text[..range.start]);
@@ -119,11 +82,7 @@ impl TextBuffer {
         if let Some(current) = self.table.get() {
             let mut patched = current.clone();
             patched.patch(range, insert.len(), &text);
-            // The invariant the patch upholds: the tables are always exactly what
-            // a rescan would produce. Debug-only, being linear in the document —
-            // which is the cost the patch exists to avoid — so every test in the
-            // suite that edits a buffer doubles as an oracle for it, and the
-            // keystroke gate must never be run in debug.
+            // Rescan in debug builds to verify that the patch preserves the index.
             debug_assert!(
                 patched == LineTable::new(&text),
                 "the patched line table drifted from the text it indexes"
@@ -177,7 +136,7 @@ mod tests {
 
     /// The point of the `Arc<str>` representation: handing the text out shares
     /// one allocation, and an edit yields a new buffer without disturbing
-    /// handles taken before it — which is what lets the salsa layer and every
+    /// handles taken before it - which is what lets the salsa layer and every
     /// in-flight read job hold the text without copying it.
     #[test]
     fn an_edit_leaves_earlier_handles_alone() {
@@ -194,8 +153,8 @@ mod tests {
 
     /// The keystroke path's whole claim: the edited buffer arrives with a table
     /// already, patched off the one before it, so no rescan happens. Nothing a
-    /// caller can observe changes when this regresses — the next query just
-    /// rebuilds — so it is asserted on the `OnceLock` directly.
+    /// caller can observe changes when this regresses - the next query just
+    /// rebuilds - so it is asserted on the `OnceLock` directly.
     #[test]
     fn an_edit_patches_the_table_onto_the_new_buffer() {
         let before = buffer("alpha\nbeta\ngamma\n");

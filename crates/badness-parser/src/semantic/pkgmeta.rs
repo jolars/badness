@@ -1,19 +1,19 @@
-//! Static **recognition** of the package/class authoring commands — the metadata a
+//! Static **recognition** of the package/class authoring commands -- the metadata a
 //! `.sty`/`.cls` declares about itself. Definitions are inspected, not executed.
 //!
 //! Three declarations are extracted, mirroring how `\definecolor`/`\newglossaryentry`
 //! feed the [`SemanticModel`](super::SemanticModel):
 //!
 //! - **`\ProvidesPackage`/`\ProvidesClass`/`\ProvidesFile`** and the expl3
-//!   **`\ProvidesExplPackage`/`Class`/`File`** — the package/class *identity*
-//!   (name, date, version, description) → [`ProvidesDecl`].
-//! - **`\NeedsTeXFormat`** — the required format and optional release date →
+//!   **`\ProvidesExplPackage`/`Class`/`File`** -- the package/class *identity*
+//!   (name, date, version, description) -> [`ProvidesDecl`].
+//! - **`\NeedsTeXFormat`** -- the required format and optional release date ->
 //!   [`NeedsFormatDecl`].
-//! - **`\DeclareOption`** (and the starred default handler `\DeclareOption*`) — a
-//!   declared option name → [`OptionDecl`].
+//! - **`\DeclareOption`** (and the starred default handler `\DeclareOption*`) -- a
+//!   declared option name -> [`OptionDecl`].
 //!
 //! `\ProcessOptions`/`\ExecuteOptions` carry no extractable identity, so they get no
-//! model entry — the LSP hover renders a static note for them.
+//! model entry -- the LSP hover renders a static note for them.
 //!
 //! Extraction populates [`SemanticModel`](super::SemanticModel) during its CST walk.
 //! Consumers match declarations by their control-word range.
@@ -24,7 +24,7 @@ use smol_str::SmolStr;
 use crate::ast::{AstNode, Optional, child, command_name, control_word_range, nth_group_text};
 use crate::syntax::{SyntaxKind, SyntaxNode};
 
-/// Which of the three `\Provides…` namespaces a declaration names.
+/// Which of the three `\Provides...` namespaces a declaration names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProvidesKind {
     Package,
@@ -63,7 +63,7 @@ pub struct ProvidesDecl {
     /// Best-effort version (a `v`-prefixed or digit-leading token), split from `info`
     /// or the expl3 version group.
     pub version: Option<SmolStr>,
-    /// The `\ProvidesPackage` control-word token range — the hover anchor and the key
+    /// The `\ProvidesPackage` control-word token range -- the hover anchor and the key
     /// the LSP matches the cursor against.
     pub range: TextRange,
 }
@@ -87,7 +87,7 @@ pub struct OptionDecl {
     pub range: TextRange,
 }
 
-/// Whether `name` is a `\Provides…` declaration, and which namespace it names.
+/// Whether `name` is a `\Provides...` declaration, and which namespace it names.
 pub fn provides_kind(name: &str) -> Option<(ProvidesKind, ProvidesForm)> {
     Some(match name {
         "ProvidesPackage" => (ProvidesKind::Package, ProvidesForm::Latex2e),
@@ -100,7 +100,7 @@ pub fn provides_kind(name: &str) -> Option<(ProvidesKind, ProvidesForm)> {
     })
 }
 
-/// The argument shape of a `\Provides…` declaration: the LaTeX2e `{name}[info]` or the
+/// The argument shape of a `\Provides...` declaration: the LaTeX2e `{name}[info]` or the
 /// expl3 `{name}{date}{version}{description}`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProvidesForm {
@@ -108,8 +108,8 @@ pub enum ProvidesForm {
     Expl3,
 }
 
-/// Extract a [`ProvidesDecl`] from a `\Provides…` `COMMAND` node, or `None` if the
-/// name group is a non-literal (nested macro) or the command is not a `\Provides…`.
+/// Extract a [`ProvidesDecl`] from a `\Provides...` `COMMAND` node, or `None` if the
+/// name group is a non-literal (nested macro) or the command is not a `\Provides...`.
 pub fn provides_from_command(command: &SyntaxNode) -> Option<ProvidesDecl> {
     let name = command_name(command)?;
     let (kind, form) = provides_kind(&name)?;
@@ -130,7 +130,7 @@ pub fn provides_from_command(command: &SyntaxNode) -> Option<ProvidesDecl> {
             }
         }
         ProvidesForm::Expl3 => {
-            // `{name}{date}{version}{description}` — fields straight from the groups.
+            // `{name}{date}{version}{description}` -- fields straight from the groups.
             let date = nonempty(nth_group_text(command, 1));
             let version = nonempty(nth_group_text(command, 2));
             let desc = nonempty(nth_group_text(command, 3));
@@ -180,8 +180,8 @@ pub fn option_from_command(command: &SyntaxNode) -> Option<OptionDecl> {
     Some(OptionDecl { name, range })
 }
 
-/// The text inside the first `OPTIONAL` (`[…]`) child of `command`, braces stripped.
-/// `None` when there is no optional or it holds non-literal content — a nested macro
+/// The text inside the first `OPTIONAL` (`[...]`) child of `command`, braces stripped.
+/// `None` when there is no optional or it holds non-literal content -- a nested macro
 /// in the bracket makes the whole thing unresolvable, like [`nth_group_text`].
 fn first_optional_text(command: &SyntaxNode) -> Option<String> {
     let optional = child::<Optional>(command)?;
@@ -202,7 +202,7 @@ fn first_optional_text(command: &SyntaxNode) -> Option<String> {
 /// following argument folds the `*` into the invocation (`at_star_variant_marker`),
 /// so it is a *child* token between the control word and the first attached group; a bare
 /// `\DeclareOption*` with nothing after the star does not fold and leaves the `*` a
-/// *sibling* `WORD` — both shapes count.
+/// *sibling* `WORD` -- both shapes count.
 fn has_trailing_star(command: &SyntaxNode) -> bool {
     // Folded form: the `*` is a child token before any attached argument group.
     for el in command.children_with_tokens() {
@@ -212,7 +212,7 @@ fn has_trailing_star(command: &SyntaxNode) -> bool {
                 SyntaxKind::WORD if token.text() == "*" => return true,
                 _ => break,
             },
-            rowan::NodeOrToken::Node(_) => break, // an argument group — no star before it
+            rowan::NodeOrToken::Node(_) => break, // an argument group -- no star before it
         }
     }
     // Unfolded fallback: a `*` the parser left as a following sibling token.

@@ -2,7 +2,7 @@
 //! pre-commit hook configured with `args: [--check]` actually reads.
 //!
 //! Under `--check` nothing is written, so this output is the only account of
-//! what would change — hence the diff. These run the real binary
+//! what would change - hence the diff. These run the real binary
 //! (`CARGO_BIN_EXE_badness`) so they cover the stdout-vs-stderr split and exit
 //! codes, not just the unit tests in `src/formatter/check.rs`. Each test works
 //! in a tempdir containing a `.git` entry so the config ancestor walk stops
@@ -277,7 +277,7 @@ fn check_errors_go_to_stderr() {
 
 /// The positional-input contract: `-` is the explicit stdin spelling, an
 /// implicit (piped) stdin still works, and neither can be mixed with paths.
-/// The gated case — no paths at an interactive terminal — is a usage error
+/// The gated case - no paths at an interactive terminal - is a usage error
 /// rather than a silent wait (issue #111); it needs a pty to reproduce, so the
 /// decision itself is unit-tested in `main.rs` (`resolve_inputs`).
 #[test]
@@ -365,14 +365,11 @@ fn check_rejects_large_stdin() {
     );
 }
 
-// --- declared environments (`[environments.…]`; AGENTS.md decision #12) ------
-
-/// The issue-#109 shape, with the pair defined somewhere this file cannot see —
-/// so the inferred alias scan has nothing to find and only the declaration can
-/// make `\bea … \eea` an environment.
+/// Issue #109: the alias definition is outside the visible source, so only
+/// project declarations can pair these commands as an environment.
 const ALIAS_CONFIG: &str = "[environments.eqnarray]\nbegin = ['\\bea']\nend = ['\\eea']\n";
 const ALIAS_DOC: &str = "\\bea a&=&b \\\\ &=&c \\eea\n";
-/// What `\begin{eqnarray} … \end{eqnarray}` formats to: body indented one step,
+/// What `\begin{eqnarray} ... \end{eqnarray}` formats to: body indented one step,
 /// columns aligned on `&`.
 const ALIAS_FORMATTED: &str = "\\bea\n  a & = & b \\\\\n    & = & c\n\\eea\n";
 
@@ -407,12 +404,8 @@ fn the_same_file_is_left_alone_without_the_declaration() {
     );
 }
 
-/// Issue #117, end to end and from both directions. The reporter defines only
-/// `\bsplit` and writes `\end{split}` out; the literal delimiter is a spelling
-/// of the closing side, so the pair formats with **no configuration at all**.
-/// The declared half-entry below is the block they tried to write and could not
-/// — `end` used to be mandatory, and `end = ['\end{split}']` is not a control
-/// word.
+/// Issue #117: the literal `\end{split}` can close the alias `\bsplit`.
+/// Test the source-defined alias and the declaration with an opener only.
 #[test]
 fn a_one_sided_alias_formats_like_the_environment_it_names() {
     let dir = repo_dir();
@@ -449,7 +442,7 @@ fn a_one_sided_alias_formats_like_the_environment_it_names() {
 }
 
 /// Stdin has no path to anchor package resolution against, but it does have a
-/// project config — so it must honor declarations too. A formatter that treats
+/// project config - so it must honor declarations too. A formatter that treats
 /// `badness format doc.tex` and `badness format < doc.tex` differently is a trap.
 #[test]
 fn stdin_honors_declarations() {
@@ -484,7 +477,7 @@ fn check_agrees_with_format_under_a_declaration() {
 }
 
 /// A declaration that breaks a rule fails at config load, before any file is
-/// touched — the "never a silent no-op" contract, seen from the CLI.
+/// touched - the "never a silent no-op" contract, seen from the CLI.
 #[test]
 fn a_broken_declaration_is_a_config_error() {
     let dir = repo_dir();

@@ -1,11 +1,11 @@
 //! Shared projector for the differential parse oracle (`parse_oracle.rs`,
 //! `parse_compat.rs`).
 //!
-//! badness's CST is deliberately *generic* (`\section`→`COMMAND`, environments by
+//! badness's CST is deliberately *generic* (`\section`->`COMMAND`, environments by
 //! structure, greedy argument attachment, `PARAGRAPH` wrappers, trivia inline).
-//! texlab's CST is *semantically enriched* (`\section`→`SECTION`, `\cite`→
+//! texlab's CST is *semantically enriched* (`\section`->`SECTION`, `\cite`->
 //! `CITATION`, args attached by known signature, no paragraph wrappers, its own
-//! whitespace/text tokenization). The two can never be bitwise-equal — AGENTS.md
+//! whitespace/text tokenization). The two can never be bitwise-equal -- AGENTS.md
 //! says as much ("measure against, never match"). So we project *both* rowan trees
 //! onto one coarse, common skeleton and measure structural concordance as a triage
 //! signal, never a hard gate.
@@ -21,16 +21,16 @@
 /// One node in the common skeleton. A document projects to a `Vec<Atom>` forest.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Atom {
-    /// `\begin{name} … \end{name}` with its projected body.
+    /// `\begin{name} ... \end{name}` with its projected body.
     Env(String, Vec<Atom>),
     /// A control sequence (generic or semantic) with its projected arguments.
     Cmd(String, Vec<Atom>),
-    /// A required `{ … }` group / argument.
+    /// A required `{ ... }` group / argument.
     Group(Vec<Atom>),
-    /// An optional `[ … ]` group / argument.
+    /// An optional `[ ... ]` group / argument.
     Opt(Vec<Atom>),
     /// Inline or display math (the inline/display distinction is intentionally
-    /// not modelled — the `$$` vs `\[` split differs across the two parsers).
+    /// not modelled -- the `$$` vs `\[` split differs across the two parsers).
     Math(Vec<Atom>),
     /// Protected verbatim content (`\verb`, verbatim-like environment bodies).
     Verbatim,
@@ -148,7 +148,7 @@ pub fn project<P: Projector>(root: &P::Node) -> Vec<Atom> {
 fn project_node<P: Projector>(node: &P::Node) -> Vec<Atom> {
     match P::cat(P::node_kind(node)) {
         // The command-name token is consumed for the head, so it must be skipped
-        // when projecting children (otherwise it re-emits as a nested `Cmd` — see
+        // when projecting children (otherwise it re-emits as a nested `Cmd` -- see
         // `project_elem`, which now projects bare command tokens).
         Cat::Cmd => vec![Atom::Cmd(
             command_name::<P>(node),
@@ -289,7 +289,7 @@ pub fn lcs_len(a: &[String], b: &[String]) -> usize {
     prev[b.len()]
 }
 
-/// Dice coefficient over skeleton lines: `2·LCS / (|a| + |b|)`, in `0.0..=1.0`.
+/// Dice coefficient over skeleton lines: `2*LCS / (|a| + |b|)`, in `0.0..=1.0`.
 pub fn dice(a: &[String], b: &[String]) -> f64 {
     let denom = a.len() + b.len();
     if denom == 0 {

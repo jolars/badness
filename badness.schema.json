@@ -5,7 +5,7 @@
   "definitions": {
     "BuildConfig": {
       "additionalProperties": false,
-      "description": "The `[build]` section: where the TeX compiler leaves its artifacts, and which\nfile it was run on. Read by the language server only (label-number hover and\ndocument symbols pull resolved numbers from the `.aux`; forward search locates\nthe compiled PDF); never by the formatter or linter, which stay hermetic (see\n`AGENTS.md`).",
+      "description": "TeX build artifact locations used by the language server for label\nnumbers, document symbols, and forward search.",
       "properties": {
         "aux-dir": {
           "default": null,
@@ -33,7 +33,7 @@
         },
         "root": {
           "default": null,
-          "description": "The project's root document — the file the compiler was run on — resolved\nrelative to this `badness.toml`'s directory when not absolute.\n\nOverrides the include-graph scan for a `\\documentclass`/`\\begin{document}`\nmember, which can only see files the server has already loaded: editing\n`chapters/ch1.tex` in a project rooted at `../main.tex` seeds only\n`chapters/`, so the scan finds no root at all.",
+          "description": "Root document compiled by the TeX engine. Relative paths resolve from\nthe directory containing `badness.toml`.\n\nSet this when the root is outside the files visible to the language\nserver, such as when opening a chapter by itself.",
           "type": [
             "string",
             "null"
@@ -58,16 +58,16 @@
       "type": "object"
     },
     "CommandName": {
-      "description": "A control-word name as written in a declaration, stored **without** the\nleading backslash — the spelling every signature and `ParseCtx` map is keyed\nby.\n\nUsers write `\\bea`, which in TOML wants a literal string (`'\\bea'`) to avoid\nescaping. Both spellings are accepted and normalize to the same value: a\ncontrol word can never itself contain a backslash, so there is nothing to\ndisambiguate. Normalization lives in the type rather than at one call site so\nevery front end gets it.",
+      "description": "A control-word name as written in a declaration, stored **without** the\nleading backslash -- the spelling every signature and `ParseCtx` map is keyed\nby.\n\nUsers write `\\bea`, which in TOML wants a literal string (`'\\bea'`) to avoid\nescaping. Both spellings are accepted and normalize to the same value: a\ncontrol word can never itself contain a backslash, so there is nothing to\ndisambiguate. Normalization lives in the type rather than at one call site so\nevery front end gets it.",
       "type": "string"
     },
     "EnvironmentDecl": {
       "additionalProperties": false,
-      "description": "One `[environments.<name>]` entry: what the environment named by the key\nbehaves like, and which command spellings stand in for its delimiters.\n\nThe key is the environment's *own* name, whether or not it is one the\nbuilt-in database knows. That is what lets a single entry serve both shapes\nthe issue asked for — `\\begin{myenv} … \\end{myenv}` needing only behavior,\nand `\\startmyenv … \\endmyenv` needing behavior *and* spellings — without a\nunion-typed entry.",
+      "description": "One `[environments.<name>]` entry: what the environment named by the key\nbehaves like, and which command spellings stand in for its delimiters.\n\nThe key is the environment's *own* name, whether or not it is one the\nbuilt-in database knows. That is what lets a single entry serve both shapes\nthe issue asked for -- `\\begin{myenv} ... \\end{myenv}` needing only behavior,\nand `\\startmyenv ... \\endmyenv` needing behavior *and* spellings -- without a\nunion-typed entry.",
       "properties": {
         "begin": {
           "default": [],
-          "description": "Command spellings that stand in for this environment's `\\begin{…}`\n(`\\bea`, `\\startmyenv`). Any of them opens the environment; the closers\nin [`end`](Self::end) close it — and so does the literal `\\end{…}`, which\nis why either list may stand alone (issue #117).",
+          "description": "Command spellings that stand in for this environment's `\\begin{...}`\n(`\\bea`, `\\startmyenv`). Any of them opens the environment; the closers\nin [`end`](Self::end) close it -- and so does the literal `\\end{...}`, which\nis why either list may stand alone (issue #117).",
           "items": {
             "$ref": "#/definitions/CommandName"
           },
@@ -75,7 +75,7 @@
         },
         "end": {
           "default": [],
-          "description": "Command spellings that stand in for this environment's `\\end{…}`. Kept a\nseparate list rather than begin/end tuples because pairing is by *kind*,\nnot by index: `\\bea … \\eea` pairs whichever spellings the author used.",
+          "description": "Command spellings that stand in for this environment's `\\end{...}`. Kept a\nseparate list rather than begin/end tuples because pairing is by *kind*,\nnot by index: `\\bea ... \\eea` pairs whichever spellings the author used.",
           "items": {
             "$ref": "#/definitions/CommandName"
           },
@@ -83,7 +83,7 @@
         },
         "like": {
           "default": null,
-          "description": "The curated built-in environment whose behavior this one copies — math,\nalignment, list-ness, verbatim-ness, and every flag added later.\n\nResolved against the built-in database alone, never the CWL tier or\nscanned definitions, for the same reason the alias arm of\n`Signatures::environment_at` is: a declaration supplies a *spelling*, and\nbehavior always comes from curated data. An unknown target is an error\nrather than a silent no-op, because a mistyped `like = \"algin\"` is\notherwise invisible.",
+          "description": "The curated built-in environment whose behavior this one copies -- math,\nalignment, list-ness, verbatim-ness, and every flag added later.\n\nResolved against the built-in database alone, never the CWL tier or\nscanned definitions, for the same reason the alias arm of\n`Signatures::environment_at` is: a declaration supplies a *spelling*, and\nbehavior always comes from curated data. An unknown target is an error\nrather than a silent no-op, because a mistyped `like = \"algin\"` is\notherwise invisible.",
           "type": [
             "string",
             "null"
@@ -167,7 +167,7 @@
               "type": "null"
             }
           ],
-          "description": "The paragraph line-break policy. See [`WrapModeConfig`]. When omitted,\nevery file kind uses [`WrapMode::default`] (`reflow`) — the formatter\ndeclines to reflow content that is unsafe to reflow on its own, in every\nmode, so the file's extension is not a layout input."
+          "description": "Paragraph line-break policy. Defaults to `reflow` for every file kind.\nReflow still preserves content when changing line breaks is unsafe."
         }
       },
       "type": "object"
@@ -252,11 +252,11 @@
       "type": "object"
     },
     "MathWrapConfig": {
-      "description": "The `math-wrap` key under `[format]`. A serde-named mirror of [`MathWrap`],\nthe same split as [`WrapModeConfig`]. Scope: single-formula display math\n(`\\[…\\]`, `$$…$$`, a non-grid `equation`); grid environments and inline\n`$…$` are unaffected.",
+      "description": "The `math-wrap` key under `[format]`. A serde-named mirror of [`MathWrap`],\nthe same split as [`WrapModeConfig`]. Scope: single-formula display math\n(`\\[...\\]`, `$$...$$`, a non-grid `equation`); grid environments and inline\n`$...$` are unaffected.",
       "oneOf": [
         {
           "const": "auto",
-          "description": "Derive from the effective `wrap`: `preserve` → `preserve`, else `break`.",
+          "description": "Derive from the effective `wrap`: `preserve` -> `preserve`, else `break`.",
           "type": "string"
         },
         {
@@ -277,7 +277,7 @@
       ]
     },
     "WrapModeConfig": {
-      "description": "The `wrap` key under `[format]`. A thin, serde-named mirror of [`WrapMode`]\n(the formatter's own type), kept separate so the TOML spelling (`kebab-case`)\nis a config concern, not baked into the formatter API — the same split as the\nCLI's `WrapArg` in `cli.rs`.",
+      "description": "Keep the TOML spellings for `[format].wrap` separate from the\nformatter's [`WrapMode`] API.",
       "oneOf": [
         {
           "const": "reflow",
@@ -330,12 +330,12 @@
         "$ref": "#/definitions/EnvironmentDecl"
       },
       "default": {},
-      "description": "The `[environments.<name>]` declaration map: what a user-defined\nenvironment behaves like, and which command spellings stand in for its\ndelimiters (`\\bea`/`\\eea`).\n\nDifferent in kind from the sections above, because it reaches the\n*parser* rather than the formatter or the linter (`AGENTS.md` decision\n#12). It is deserialized straight into the `badness-parser` type instead\nof a local mirror: serde is a hard dependency of that crate, so unlike\n`FormatStyle` there is no feature to turn on, and a mirror would only add\na second wire spelling that could drift from the one the dprint plugin\nreads.\n\nA top-level map rather than a nested section, and a keyed table rather\nthan an `[[environments]]` array: the key *is* the environment, so\nentries merge per name once config layers or per-file overrides appear.",
+      "description": "Declare the behavior and delimiter spellings of custom environments.\nBadness shares this declaration format with the dprint plugin so both\nfront ends give the parser the same data.",
       "type": "object"
     },
     "exclude": {
       "default": null,
-      "description": "Gitignore-style patterns to exclude from directory discovery, resolved\nrelative to the directory containing this `badness.toml`. Applies to *both*\n`format` and `lint` (which share one file walk), so it is a top-level key,\nnot nested under `[format]`.\n\nWhen present it **replaces** the built-in [`DEFAULT_EXCLUDE`] set (Ruff's\n`exclude` semantics); when absent the defaults apply. Either way,\n[`extend_exclude`](Self::extend_exclude) is added on top.",
+      "description": "Gitignore-style patterns for both formatting and lint discovery. Paths\nare relative to the directory containing this configuration file.\n\nThis list replaces the built-in exclusions when present.\n[`extend_exclude`](Self::extend_exclude) adds patterns in either case.",
       "items": {
         "type": "string"
       },

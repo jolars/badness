@@ -35,7 +35,7 @@ fn comment_texts(text: &str, config: LexConfig) -> Vec<String> {
 
 /// Check the formatter invariants for a single clean-parsing input under
 /// `style` and `config`, returning a description of the first violation
-/// instead of panicking — the corpus sweep aggregates results against the
+/// instead of panicking - the corpus sweep aggregates results against the
 /// known-failure registry. Inputs the parser rejects are out of scope for the
 /// formatter (it refuses them), so the caller filters those out.
 fn check_format_invariants(
@@ -49,7 +49,7 @@ fn check_format_invariants(
 }
 
 /// [`check_format_invariants`] over an explicit formatting function, so the same
-/// oracle can be run on a pipeline the default entry cannot express — today, one
+/// oracle can be run on a pipeline the default entry cannot express - today, one
 /// parsing under a project's [declarations](badness_parser::declarations).
 ///
 /// The helper *parses* (for the non-trivia, comment, and losslessness oracles)
@@ -64,11 +64,11 @@ fn check_format_invariants_with(
     let formatted = fmt(input).map_err(|e| format!("clean input failed to format: {e}"))?;
 
     // Whitespace-only: the formatter changes only trivia, never a non-trivia
-    // token (tenet 1 — content rewrites are linter autofixes, not layout). The
+    // token (tenet 1 - content rewrites are linter autofixes, not layout). The
     // input is compared with a guaranteed final newline, since the formatter's
     // "exactly one trailing newline" rule is a defined trivia normalization (and
     // for the degenerate trailing-`\` input it folds the newline into a
-    // `\<newline>` control symbol — the final-newline rule, not a rewrite).
+    // `\<newline>` control symbol - the final-newline rule, not a rewrite).
     if perturb::nontrivia_content(&formatted, config)
         != perturb::nontrivia_content(&format!("{input}\n"), config)
     {
@@ -77,7 +77,7 @@ fn check_format_invariants_with(
 
     // Comments are a *protected region*: the formatter decides which line a `%`
     // lands on, but never drops, duplicates, reorders, or rewrites one. The oracle
-    // above cannot see this — a comment is trivia to the CST, so a dropped comment
+    // above cannot see this - a comment is trivia to the CST, so a dropped comment
     // leaves non-trivia content untouched. It is a real failure mode, not a
     // hypothetical: a lowering that walks a node's *expected* children (branches
     // and a closer) silently loses a `DOC_COMMENT` the grammar bound into it.
@@ -113,8 +113,8 @@ fn check_format_invariants_with(
 
     // Trivia convergence (strictly stronger than idempotence): every
     // TeX-identical newline<->space perturbation must format to a fixed point
-    // upholding the invariants. Valid under every wrap mode — Tier-2 modes owe
-    // convergence too (`formatter.md` § Trivia-invariant layout).
+    // upholding the invariants. Valid under every wrap mode - Tier-2 modes owe
+    // convergence too (`formatter.md` section Trivia-invariant layout).
     match perturb::check_trivia_convergence(
         input,
         config,
@@ -153,14 +153,14 @@ fn assert_format_invariants_with_style(input: &str, style: FormatStyle) {
     }
 }
 
-/// [`assert_format_invariants_with_style`] at the default style — what every
+/// [`assert_format_invariants_with_style`] at the default style - what every
 /// pre-existing call site uses.
 fn assert_format_invariants(input: &str) {
     assert_format_invariants_with_style(input, FormatStyle::default());
 }
 
 /// The clean-parsing subset of the roundtrip unit corpus (mirrors
-/// `tests/roundtrip.rs`). Cases with parser diagnostics are excluded — the
+/// `tests/roundtrip.rs`). Cases with parser diagnostics are excluded - the
 /// formatter only operates on input the parser accepts.
 const CLEAN_CASES: &[&str] = &[
     "",
@@ -168,21 +168,18 @@ const CLEAN_CASES: &[&str] = &[
     r"\section{Introduction}",
     r"$x^2 + y_i = \frac{1}{2}$",
     // Structured math: scripts, a single-token braced script (kept verbatim), a
-    // multi-char braced script, a group base, and display math — the lowering must
+    // multi-char braced script, a group base, and display math - the lowering must
     // keep all invariants (idempotent, clean, lossless).
     r"$x^{2} + a_i^{n+1} + {a+b}^2$",
     // Operators inside a coalesced `WORD` are classified as virtual atoms and
     // spaced (`a+2*1^5` -> `a + 2 * 1^5`); unary signs stay tight (`-x`, `x=-b`).
     r"$a+2*1^5$ and $x=-b$ and $-x+1$ and $2*-1$ and $a<=b$",
     r"\[ x ^ 2 \quad y_\alpha \]",
-    // `\left … \right` matched pairs: nested, scripted, and a control-word
-    // delimiter — the new lowering must stay idempotent, clean, and lossless.
+    // Nested, scripted delimiter pairs and a control-word delimiter.
     r"$\left[ \left( a \right) \right]^2 + \left\langle x \right\rangle$",
     "a % comment\nb",
-    // An own-line `%` run bound forward into a paired conditional: the comment is a
-    // child of the `CONDITIONAL`, not of a branch, so it is exactly the shape a
-    // branches-only lowering drops. Here for the *oracle*'s sake — the fixture pins
-    // the bytes, this pins that `check_format_invariants` itself catches the loss.
+    // This comment attaches directly to the conditional. Checking its
+    // preservation catches loss outside the branch subtrees.
     "% why\n\\ifnum1>0 a \\else b \\fi\n",
     r"\begin{itemize}\item one\end{itemize}",
     // Beamer overlay syntax belongs to the item marker; include the action form,
@@ -190,7 +187,7 @@ const CLEAN_CASES: &[&str] = &[
     "\\begin{itemize}\n\\item<2-| alert@3>[Note]%\nLater.\n\\end{itemize}\n",
     // Own-line `%`s in a list body (issue #48): a multi-line comment run bound
     // leading into the next `\item`, and a floating comment isolated between
-    // blank lines — neither may glue onto neighbouring content, and both must
+    // blank lines - neither may glue onto neighbouring content, and both must
     // stay idempotent.
     "\\begin{itemize}\n\\item a\n% one\n% two\n\\item b\n\\end{itemize}\n",
     "\\begin{itemize}\n\\item a\n\n% c\n\n\\item b\n\\end{itemize}\n",
@@ -216,7 +213,7 @@ const CLEAN_CASES: &[&str] = &[
     // Argument-taking verbatim environment: args structured, body opaque.
     "\\begin{minted}[frame=single]{python}\nprint(\"$x$\")  # raw\n\\end{minted}\n",
     // Verbatim-argument commands: brace and delimiter forms, a leading-arg
-    // command, and — crucially — a brace argument that spans a line break, which
+    // command, and - crucially - a brace argument that spans a line break, which
     // must be emitted whole (not truncated at its newline).
     r"see \url{http://x.com/a_b} and \code{$x_y$} inline",
     r"\lstinline|a_$b$_c| then \mintinline{python}{x = $1}",
@@ -255,7 +252,7 @@ fn bracket_attachment_stability() {
     assert_format_invariants(
         "\\ExplSyntaxOn\n\\begin{align}\n[a]_1 &= b\n\\end{align}\n\\ExplSyntaxOff\n",
     );
-    // Tight, flush-attached: the header keeps `\begin{align}[a]` glued — a gap
+    // Tight, flush-attached: the header keeps `\begin{align}[a]` glued - a gap
     // opened here would detach the optional on the next pass.
     let flush = "\\begin{align}[a]_1 &= b \\\\ c &= d\n\\end{align}\n";
     let out = format(flush).unwrap();
@@ -265,7 +262,7 @@ fn bracket_attachment_stability() {
     );
     assert_format_invariants(flush);
     // Tight, next-line: the unattached `[a]` must never glue flush onto the
-    // header — that would attach it on the next pass.
+    // header - that would attach it on the next pass.
     let detached = "\\begin{align}\n[a]_1 &= b \\\\ c &= d\n\\end{align}\n";
     let out = format(detached).unwrap();
     assert!(
@@ -284,12 +281,12 @@ fn bracket_attachment_stability() {
 /// column-arithmetic accident, so widths multiply detection.
 const SWEEP_WIDTHS: &[usize] = &[60, 72, 80, 100, 120];
 
-/// Corpus files known to violate an invariant at one or more sweep widths —
+/// Corpus files known to violate an invariant at one or more sweep widths -
 /// the in-repo mirror of the corpus failure inventory. A registered file is
 /// asserted to *fail* somewhere in the sweep, so a fix in a later stage forces
 /// the entry's removal; an unregistered failure panics with the details. The
 /// third field is a substring every observed failure message must contain, so
-/// a registration masks only its recorded failure mode — a *new, unrelated*
+/// a registration masks only its recorded failure mode - a *new, unrelated*
 /// regression in a registered file still panics. Never weaken the oracle to
 /// shrink this list.
 const KNOWN_INVARIANT_FAILURES: &[(&str, &str, &str)] = &[];
@@ -342,21 +339,21 @@ fn sweep_corpus_file(name: &str, text: &str, config: LexConfig) {
 /// newline<->space perturbation, i.e. layout that reads none of the unsafe
 /// predicate anywhere in the shape.
 ///
-/// This is an **allowlist, not a ratchet** — unlike [`KNOWN_INVARIANT_FAILURES`],
+/// This is an **allowlist, not a ratchet** - unlike [`KNOWN_INVARIANT_FAILURES`],
 /// which asserts registered files still *fail* and so forces its own pruning,
 /// this list can only prove the shapes on it stay invariant. It cannot discover
 /// newly invariant shapes, which must be added manually.
 ///
 /// The convergence oracle in [`check_format_invariants`] cannot stand in for
 /// this. It accepts deliberate authored-break preservation by construction, so
-/// a layout decision keyed on the unsafe predicate is invisible to it — both
+/// a layout decision keyed on the unsafe predicate is invisible to it - both
 /// spellings are self-consistent fixed points. `badness debug format --checks
 /// trivia-strict` is the surveying form of the same oracle.
 const STRICT_TRIVIA_INVARIANT_SHAPES: &[(&str, &str)] = &[
     ("reflowed-prose", "alpha\nbeta gamma\n"),
     (
         // Every head has derivable arity, so segmentation is structural and a
-        // swap anywhere in the stream formats back to identical bytes — the
+        // swap anywhere in the stream formats back to identical bytes - the
         // exact gap that was the `SplitAtNewlines` violation.
         "expl3-structural-statements",
         "\\ExplSyntaxOn\n\\tl_new:N \\l_tmpa_tl\n\\tl_new:N \\l_tmpb_tl\n\\ExplSyntaxOff\n",
@@ -372,7 +369,7 @@ const STRICT_TRIVIA_INVARIANT_SHAPES: &[(&str, &str)] = &[
     (
         // Curated block commands are intercepted as block-level statements
         // (`CommandSig::block`), so the authored break between them carries no
-        // layout weight — the exact gap that was the command-only-line rule's
+        // layout weight - the exact gap that was the command-only-line rule's
         // violation. The prose tail proves the boundary between a block
         // statement and reflowed prose is invariant too.
         "command-block-lines",
@@ -380,7 +377,7 @@ const STRICT_TRIVIA_INVARIANT_SHAPES: &[(&str, &str)] = &[
     ),
     (
         // Opaque brace groups are width-driven (`lower_opaque_group`), so a
-        // gap inside a group carries no layout weight — the exact read that
+        // gap inside a group carries no layout weight - the exact read that
         // was the `GROUP` arm's `spans_multiple_lines` violation. The prose
         // around the group keeps every line off the command-only residue.
         "opaque-group-inline",
@@ -469,7 +466,7 @@ fn format_invariants_corpus() {
 #[test]
 fn format_invariants_dtx_corpus() {
     // The `.dtx` corpus files, checked under their real docstrip lex config and
-    // under `Reflow` — the sweep's default wrap and, since every file kind
+    // under `Reflow` - the sweep's default wrap and, since every file kind
     // reflows, the production default too. Same wrap as
     // `debug format --checks trivia` pins.
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../badness-parser/tests/corpus");
@@ -493,22 +490,10 @@ fn format_invariants_dtx_corpus() {
     assert!(count > 0, "no clean .dtx corpus files found in {dir:?}");
 }
 
-/// Fixture cases under `tests/fixtures/formatter/<name>/`, each an
-/// `input.tex` + hand-verified `expected.tex` pair, with the `(wrap, line_width)`
-/// each was authored under.
-///
-/// The whitespace / indentation fixtures isolate rules that predate paragraph
-/// reflow, so they run under [`WrapMode::Preserve`] — their `expected.tex` is the
-/// pre-reflow output and must stay byte-identical. The `reflow_*` fixtures
-/// exercise the new rule, each at a width chosen to make the wrapping legible.
-///
-/// Two clarifications on what `Preserve` keeps. It governs *line breaks* only:
-/// authored breaks survive, but inter-word spacing on a line still collapses to a
-/// single space (`preserve_prose_spacing`) exactly as under the wrapping modes —
-/// an *opaque* argument body (a `\newcommand` definition) is left byte-for-byte.
-/// And list environments hang their `\item` continuation lines under the marker in
-/// every mode (issue #82), so `nested_environments` and `list_item_continuation_hang`
-/// show that hang even under `Preserve`, never the flat body indent.
+/// Each case supplies its wrap mode and width for a fixture under
+/// `tests/fixtures/formatter/<name>/`. Preserve mode keeps line breaks
+/// while still normalizing prose spacing. List items hang in every mode
+/// (issue #82).
 const FIXTURES: &[(&str, WrapMode, usize)] = &[
     // Whitespace normalization.
     (
@@ -616,8 +601,8 @@ const FIXTURES: &[(&str, WrapMode, usize)] = &[
     // A `statementBody` environment (the TikZ/pgf picture family) holds
     // `;`-terminated path statements, not prose. Boundaries are *structural*
     // (the parser's `STATEMENT` node, re-derived from the `;` on every parse),
-    // so one statement gets one line and every continuation — a width wrap, a
-    // post-comment tail, a `{label}` block — hangs one step under its head
+    // so one statement gets one line and every continuation - a width wrap, a
+    // post-comment tail, a `{label}` block - hangs one step under its head
     // (`lower_statement`). Issue #114 pinned the boundary half; the hang closes
     // Routing reads the nearest environment ancestor,
     // so an `itemize` inside a `\node` label reflows as prose.
@@ -625,7 +610,7 @@ const FIXTURES: &[(&str, WrapMode, usize)] = &[
     // The structural boundaries and the TikZ unit model at work: two statements
     // on one authored line split, one authored across lines joins when it fits,
     // an over-long one wraps with its continuation hung at a *unit* boundary
-    // (before a path operator, between segments — never inside `at (…)` or
+    // (before a path operator, between segments - never inside `at (...)` or
     // between a coordinate and its operation, `semantic::tikz`), a glued
     // `;\draw` seam splits onto its own line (the statementBody whitespace-
     // safety claim, proven by `tests/typeset/statement_seams.tex`), and a run
@@ -638,7 +623,7 @@ const FIXTURES: &[(&str, WrapMode, usize)] = &[
     // body indentation, while width wraps and tails after genuine mid-statement
     // comments still hang (issue #158).
     ("issue_158_statement_leading_comment", WrapMode::Reflow, 40),
-    // A `%` that trails `\begin{…}` on the same source line (the space-suppression
+    // A `%` that trails `\begin{...}` on the same source line (the space-suppression
     // idiom) rides the `\begin` header instead of dropping to its own indented
     // line; a `%` the author put on its own line is left there.
     ("environment_begin_trailing_comment", WrapMode::Reflow, 80),
@@ -646,10 +631,10 @@ const FIXTURES: &[(&str, WrapMode, usize)] = &[
     // verbatim mode. Nested bodies still reflow, and comments keep their binding.
     ("environment_delimiters_in_comments", WrapMode::Reflow, 80),
     ("environment_nested_closing_comments", WrapMode::Reflow, 80),
-    // The same `\begin`-line `%` lift for every *specialized* environment layout —
+    // The same `\begin`-line `%` lift for every *specialized* environment layout -
     // the alignment grid (`tabular`), math formula (`equation`), math grid
     // (`align`), list (`itemize`), and display math (`\[`), plus the empty-body
-    // shapes — none of which may relocate the comment onto its own body line
+    // shapes - none of which may relocate the comment onto its own body line
     // (issue #38, second report).
     (
         "begin_trailing_comment_special_layouts",
@@ -659,7 +644,7 @@ const FIXTURES: &[(&str, WrapMode, usize)] = &[
     // The `\begin` header ends at the last element glued to it; content greedy
     // attachment gave `BEGIN` past that is body, and indents and reflows with it
     // rather than stranding at the `\begin` column. `\begin{frame}{Title}` keeps
-    // its undeclared argument on the header because the author glued it there —
+    // its undeclared argument on the header because the author glued it there -
     // `Glued`-versus-not is the only trivia predicate read, so a lone newline
     // never reaches the decision.
     ("begin_tail_is_body", WrapMode::Reflow, 80),
@@ -670,15 +655,15 @@ const FIXTURES: &[(&str, WrapMode, usize)] = &[
     // A `%` run on its *own* line(s) immediately before a command or environment
     // binds *leading* into that construct (the parser's leading comment-bind) and
     // is rendered on its own line above `\section` / `\begin`, at the construct's
-    // indentation — not lifted onto the header line the way a same-line `%` is.
+    // indentation - not lifted onto the header line the way a same-line `%` is.
     ("comment_binds_leading_to_construct", WrapMode::Reflow, 80),
     // A `%` glued directly onto a forced-break block (a doc-commented command, an
-    // `\end{…}`) rides the block's last line instead of dropping to its own line:
+    // `\end{...}`) rides the block's last line instead of dropping to its own line:
     // an own-line `%` would bind *leading* into the next command on reparse and
     // cascade one line further per pass (issue #38).
     ("trailing_comment_rides_block", WrapMode::Reflow, 80),
     // The same ride when inline *whitespace* separates the `%` from the block
-    // (`\newcommand{…}{…} % note` under a doc comment): the space must not strand
+    // (`\newcommand{...}{...} % note` under a doc comment): the space must not strand
     // the comment on its own line, where it would re-bind as the next command's
     // doc comment on reparse (issue #54, HoTT/book `macros.tex`).
     ("trailing_comment_after_block_space", WrapMode::Reflow, 80),
@@ -689,7 +674,7 @@ const FIXTURES: &[(&str, WrapMode, usize)] = &[
     // (issue #54, HoTT/book `opt-*.tex`).
     ("reflow_trailing_comment_never_wraps", WrapMode::Reflow, 80),
     // A trailing `%` on a line directly above a command (`\else % note` over
-    // `\pgfmath@tokens@make{…}`) rides its line: dropping it to its own line would
+    // `\pgfmath@tokens@make{...}`) rides its line: dropping it to its own line would
     // re-bind it as the following command's doc comment on reparse and split that
     // command's glued `\word@tail` across passes (issue #64, pgf-tikz/pgf
     // `pgfmathparser.code.tex`).
@@ -699,7 +684,7 @@ const FIXTURES: &[(&str, WrapMode, usize)] = &[
         80,
     ),
     // A class-defined verbatim environment (jss's `Code`) has its body preserved
-    // byte-for-byte — never reindented or reflowed.
+    // byte-for-byte - never reindented or reflowed.
     ("verbatim_jss_code_environment", WrapMode::Preserve, 80),
     // Arity from a *scanned* definition (not the built-in DB): the document's own
     // `\newenvironment`/`\NewDocumentEnvironment` arg is glued onto the `\begin`.
@@ -717,8 +702,8 @@ const FIXTURES: &[(&str, WrapMode, usize)] = &[
     // `filecontents` is the verbatim-body environment whose `\begin` line *defines
     // where the body starts*, so that line may never be broken. Its optional is
     // declared `ContentKind::Keyval`, which everywhere else licenses exploding a
-    // `[…]` at its commas under width pressure (`\includegraphics`); here the
-    // over-long `\begin{filecontents*}[force,noheader]{…}` must stay on one line,
+    // `[...]` at its commas under width pressure (`\includegraphics`); here the
+    // over-long `\begin{filecontents*}[force,noheader]{...}` must stay on one line,
     // because a break would shift the first protected body byte written to the file.
     // Also pins that the `\end` marker's own indentation is *inside* `VERBATIM_BODY`
     // (hence author-preserved, not reindented with the `\begin`).
@@ -738,7 +723,7 @@ const FIXTURES: &[(&str, WrapMode, usize)] = &[
     // the newline the formatter inserts after `{` becomes real whitespace inside
     // the group, turning `\textt{%\n}` (empty group) into `\textt{ }`.
     ("group_comment_rides_open_brace", WrapMode::Preserve, 80),
-    // Paragraph reflow (the new rule).
+    // Paragraph reflow.
     ("reflow_join_short", WrapMode::Reflow, 80),
     ("reflow_wrap_to_width", WrapMode::Reflow, 40),
     ("reflow_tie_no_break", WrapMode::Reflow, 12),
@@ -747,22 +732,12 @@ const FIXTURES: &[(&str, WrapMode, usize)] = &[
     ("reflow_comment_ends_line", WrapMode::Reflow, 80),
     ("reflow_comment_own_line", WrapMode::Reflow, 80),
     ("reflow_in_environment", WrapMode::Reflow, 20),
-    // A physical line that is solely command(s) — `\usepackage{…}` lines, a
-    // `\section{…}` header — stays on its own line; the prose around it still
-    // reflows. (The `\usepackage`/`\section` lines are now held by the
-    // block-statement rule below; the residual command-line rule covers the
-    // same shape for un-signatured commands.)
+    // Command-only lines retain their own line while surrounding prose reflows.
     ("reflow_command_lines_preserved", WrapMode::Reflow, 80),
-    // The residual rule's fixed-point corner: no authored break exists (the
-    // input is one source line), but the width-80 fill strands the
-    // un-signatured `\zzconfigure{…}` atom alone on a printed line. The next
-    // pass re-reads that line as command-only and *hardens* the fill's breaks
-    // around it — layout-neutral because the greedy fill is first-fit, so
-    // refilling around a hardened break the fill itself chose reproduces the
-    // same lines (the written Tier-2 argument on `line_is_command_only`).
-    // Idempotence, asserted on every fixture, is what pins it.
+    // The input starts on one line. The first pass wraps the command onto its
+    // own line, and the next pass must keep the same breaks.
     ("reflow_command_stranded_by_width", WrapMode::Reflow, 80),
-    // A paragraph-level sectioning command (`\part` … `\subparagraph`, per the
+    // A paragraph-level sectioning command (`\part` ... `\subparagraph`, per the
     // signature DB's `sectioning` level) is a paragraph-separated block: one blank
     // line before it and one after it, whatever trivia the author wrote. This is
     // structural rather than an authored-newline preference, so
@@ -777,15 +752,15 @@ const FIXTURES: &[(&str, WrapMode, usize)] = &[
     // with the heading, with the blank separator placed before the whole command.
     ("sectioning_blank_line_and_comment", WrapMode::Reflow, 80),
     // A curated block-level command (`CommandSig::block`: `\usepackage`,
-    // `\title`, `\setlength`, …) is a block-level statement like a heading: a
-    // break before it and after it, whatever trivia the author wrote —
+    // `\title`, `\setlength`, ...) is a block-level statement like a heading: a
+    // break before it and after it, whatever trivia the author wrote -
     // `\usepackage{a} \usepackage{b}` and the newline spelling are the same
     // bytes to the next parse, so both must lay out alike (the command-only-line
     // rule's lone-newline read, bypassed for curated commands; the residue it
     // still decides for is sanctioned Tier 2).
     ("block_command_lines", WrapMode::Reflow, 80),
     // Unlike a heading, a block command glued to adjacent non-trivia keeps its
-    // authored adjacency (`\ProcessOptions\relax`, `prose\setcounter{…}`):
+    // authored adjacency (`\ProcessOptions\relax`, `prose\setcounter{...}`):
     // breaking there materializes a space token TeX typesets, where a heading's
     // own `\par` discards the glue. Such shapes fall to the residual rule.
     ("block_command_glued_stays", WrapMode::Reflow, 80),
@@ -799,10 +774,10 @@ const FIXTURES: &[(&str, WrapMode, usize)] = &[
     // line. Statement's Tier-2 contract is the authored line.
     ("block_command_in_brace_body_stays", WrapMode::Reflow, 80),
     // `\caption` and `\label` are deliberately not block commands: a glued
-    // `\caption{…} \label{…}` pair must stay untouched.
+    // `\caption{...} \label{...}` pair must stay untouched.
     ("block_command_exclusions", WrapMode::Reflow, 80),
-    // A *bare* block-command head — `\newcommand` in `\newcommand\foo{…}`,
-    // where the control-word run break leaves every argument unattached — is
+    // A *bare* block-command head - `\newcommand` in `\newcommand\foo{...}`,
+    // where the control-word run break leaves every argument unattached - is
     // not intercepted: its adjacency is not pass-stable (glued to a
     // forced-break sibling the ride path strands it), so it falls to the
     // residual rule, which preserves the authored spelling either way.
@@ -811,18 +786,15 @@ const FIXTURES: &[(&str, WrapMode, usize)] = &[
     // all-or-nothing choice: the flat candidate is collapsed from content, so
     // `\ifdefined\x \usepackage{a} \fi` stays flat when it fits.
     ("conditional_flat_with_block_command", WrapMode::Reflow, 80),
-    // A paired `\if…\else…\or…\fi` renders all-or-nothing. Flat when the whole
-    // construct fits — and the same content spelled across lines rejoins to
-    // exactly that, which is the fix: before the `CONDITIONAL` node the two
-    // spellings were separate fixed points, so no oracle could see the
-    // lone-newline read between them.
+    // A paired conditional must flatten the same way with or without authored
+    // line breaks.
     ("conditional_flat_when_it_fits", WrapMode::Reflow, 80),
     ("conditional_authored_breaks_rejoin", WrapMode::Reflow, 80),
     // Too wide to fit: *every* divider opens a line, never just the ones the
     // author already broke. Breaking one and not its sibling is the lopsided form
     // a per-divider rule at this layer cannot avoid.
     ("conditional_breaks_all_dividers", WrapMode::Reflow, 80),
-    // `\or` is a divider like `\else` — `\ifcase` bodies would collapse into a
+    // `\or` is a divider like `\else` - `\ifcase` bodies would collapse into a
     // single branch otherwise.
     ("conditional_ifcase_or_branches", WrapMode::Reflow, 80),
     // A `%` inside a branch must end its line, so no flat candidate exists and the
@@ -831,18 +803,17 @@ const FIXTURES: &[(&str, WrapMode, usize)] = &[
     ("conditional_comment_forces_break", WrapMode::Reflow, 80),
     // A divider the author glued (`\ifmmode y\else z\fi`) is never broken: the
     // newline would materialize a space token TeX contributes to the horizontal
-    // list — a typeset change no CST oracle can see, since whitespace is trivia to
+    // list - a typeset change no CST oracle can see, since whitespace is trivia to
     // them and content to TeX. Any glued divider sends the whole construct down
     // the byte-faithful path.
     ("conditional_glued_divider_stays_flat", WrapMode::Reflow, 80),
     // All-or-nothing composes: the outer construct breaks because it does not fit,
     // while the inner one fits on the line it lands on and stays flat. Neither
-    // gets a body indent — the `\if` test's extent is not statically resolvable,
+    // gets a body indent - the `\if` test's extent is not statically resolvable,
     // so there is no head/body split to hang one off.
     ("conditional_nested", WrapMode::Reflow, 80),
-    // The gate's demotions format exactly as they did before the node existed: a
-    // `\newif` declaration, a `\fi` assembled inside a definition body, and a
-    // brace-argument `\ifthenelse` all stay plain commands.
+    // These forms stay on the generic command path because they do not have
+    // a paired conditional structure.
     ("conditional_demoted_unchanged", WrapMode::Reflow, 80),
     // An own-line `%` run before the opener binds forward and the grammar reparents
     // it *inside* the `CONDITIONAL`, as a sibling of the branches. It must survive:
@@ -851,7 +822,7 @@ const FIXTURES: &[(&str, WrapMode, usize)] = &[
     // CST, so non-trivia content is unchanged).
     ("conditional_bound_comment", WrapMode::Reflow, 80),
     // `WrapMode::Preserve` promises authored line breaks are untouched, so the
-    // all-or-nothing relayout does not run there at all — it would rejoin a
+    // all-or-nothing relayout does not run there at all - it would rejoin a
     // conditional the author deliberately spread over lines.
     ("conditional_preserve_keeps_breaks", WrapMode::Preserve, 80),
     // A branch interior is laid out the way its *enclosing context* lays out the
@@ -862,7 +833,7 @@ const FIXTURES: &[(&str, WrapMode, usize)] = &[
     ("conditional_prose_reflows", WrapMode::Reflow, 80),
     // The mirror: inside a `\def` body the enclosing `GROUP` emits the byte-faithful
     // stream, so the branches do too and macro code keeps its authored lines.
-    // Feeding this to the prose reflow is not merely cosmetic — `\ifx\\#1\\` has a
+    // Feeding this to the prose reflow is not merely cosmetic - `\ifx\\#1\\` has a
     // `LINE_BREAK` node in an operand slot, and the "a `\\` ends its line" rule
     // oscillates on it pass over pass (`pagesel.sty`).
     ("conditional_in_definition_body", WrapMode::Reflow, 80),
@@ -879,14 +850,14 @@ const FIXTURES: &[(&str, WrapMode, usize)] = &[
     ("reflow_list_blank_between_items", WrapMode::Reflow, 80),
     // An own-line `%` in a list body stays on its own line (at the item body's
     // hanging indent) instead of gluing onto the preceding content or a nested
-    // `\end{…}`; a `%` run bound leading into a `\item` (the parser's
+    // `\end{...}`; a `%` run bound leading into a `\item` (the parser's
     // `DOC_COMMENT`) renders on its own line(s) above the marker at the item
     // indent (issue #48).
     ("reflow_list_comment_own_line", WrapMode::Reflow, 80),
     ("reflow_list_doc_comment_item", WrapMode::Reflow, 80),
     // Prose-argument reflow: a signature-marked prose argument reflows like a
-    // paragraph — joined when short, wrapped when long. An `inline`-
-    // flagged prose command (`\footnote`, `\emph`, …) flattens into the surrounding
+    // paragraph - joined when short, wrapped when long. An `inline`-
+    // flagged prose command (`\footnote`, `\emph`, ...) flattens into the surrounding
     // text so its body wraps as running prose with `{`/`}` glued to the adjacent
     // words; a block-level prose command (`\section`, `\caption`) block-breaks its
     // braces onto their own lines instead.
@@ -896,25 +867,25 @@ const FIXTURES: &[(&str, WrapMode, usize)] = &[
     ("inline_command_argument_glue", WrapMode::Reflow, 40),
     // Non-prose groups keep their *bytes* when they fit; width decides otherwise.
     // The over-width `\newcommand` body wraps at its authored gaps (the opener
-    // stays glued — no break is invented at `{`), and the gapless `\label`
+    // stays glued - no break is invented at `{`), and the gapless `\label`
     // argument has no break opportunity at all, so it overflows as authored.
     ("reflow_non_prose_preserved", WrapMode::Reflow, 40),
     // A multi-line brace-group body (a `\newcommand` definition body) is laid out as
-    // code-like *statements*: an over-long line wraps to the width — breaking before
-    // a trailing `{…}` atom — instead of forcing the printer to detonate the
+    // code-like *statements*: an over-long line wraps to the width - breaking before
+    // a trailing `{...}` atom - instead of forcing the printer to detonate the
     // innermost nested prose group (`\textbf`'s argument), the only soft break a
     // rigid body would expose. The continuation is flush (idempotent: it re-parses as
     // a line already at the body indent).
     ("reflow_brace_body_wraps", WrapMode::Reflow, 80),
     // Statement reflow preserves the author's statement-per-line structure: two
-    // `\draw …;` lines (each carrying words, so *not* command-only) stay on their own
+    // `\draw ...;` lines (each carrying words, so *not* command-only) stay on their own
     // lines rather than rejoining into one fill the way prose reflow would.
     (
         "reflow_brace_body_statements_preserved",
         WrapMode::Reflow,
         80,
     ),
-    // A class redefines `\section` via `\renewcommand{\section}{\secdef …}` (jss's
+    // A class redefines `\section` via `\renewcommand{\section}{\secdef ...}` (jss's
     // idiom). The static scanner reads that body as arity 0, but the trust gate
     // (`semantic::define`) refuses to let a delegating redefinition downgrade the
     // curated built-in, so `\section` keeps its `prose` title: padding collapses and
@@ -931,7 +902,7 @@ const FIXTURES: &[(&str, WrapMode, usize)] = &[
     // A `%` at either edge of a prose argument body: glued to the opener it rides
     // the opener's line (relocating it would turn the synthesized newline after
     // `{` into a real space token inside the group), and one the body *ends* with
-    // forces the group open so the closing brace takes its own line — flat, the
+    // forces the group open so the closing brace takes its own line - flat, the
     // soft group rendered `\caption{%}` and commented the brace out
     // (`latexindent`'s `commands/figureValign-mod*`). Both bite only when the
     // whole body reflows to one line; any second line already forces the group.
@@ -943,13 +914,13 @@ const FIXTURES: &[(&str, WrapMode, usize)] = &[
     // is not safely segmentable, so it keeps the indented block form.
     ("reflow_cite_collapses_and_flows", WrapMode::Reflow, 80),
     ("reflow_cite_comment_keeps_block", WrapMode::Reflow, 80),
-    // The cross-reference family (`\ref`, `\eqref`, `\cref`, `\nameref`, …) is
+    // The cross-reference family (`\ref`, `\eqref`, `\cref`, `\nameref`, ...) is
     // flagged `inline` but *not* `collapse` (a ref key is a single token where
     // interior spaces can matter). A ref isolated on its own source line flows
     // into the paragraph fill as an atom instead of being kept as a command-only
     // line, with its `{key}` left exactly as authored.
     ("reflow_ref_flows", WrapMode::Reflow, 80),
-    // Optional-argument layout (issue #47): a multi-line `[…]` collapses to one
+    // Optional-argument layout (issue #47): a multi-line `[...]` collapses to one
     // line when it fits the width (`\foo[a=1,\nb=2]` -> `\foo[a=1, b=2]`, the
     // interior newlines becoming spaces) and fills indented continuation lines
     // when it does not.
@@ -965,7 +936,7 @@ const FIXTURES: &[(&str, WrapMode, usize)] = &[
     // Splitting a comma the author *glued* needs the signature DB to prove the
     // argument keyval (`ContentKind::Keyval`; `axis` via the CWL `%keyvals` mark).
     // The lexer ends a `WORD` at every control sequence, so `width=\figurewidth`
-    // hands the splitter a word that *opens* with the comma closing that entry —
+    // hands the splitter a word that *opens* with the comma closing that entry -
     // it must still break there. A fitting bracket canonicalizes glued, spaced,
     // and newline-separated commas without a space; every spelling therefore uses
     // the same empty-flat/broken-newline separator and width decision.
@@ -976,14 +947,14 @@ const FIXTURES: &[(&str, WrapMode, usize)] = &[
     // `\caption` short entry all typeset the inserted space, so these overflow
     // rather than split.
     ("optional_textual_keeps_glued", WrapMode::Reflow, 60),
-    // With no split point at all a `[…]` stays inline and overflows; a breakable
+    // With no split point at all a `[...]` stays inline and overflows; a breakable
     // group would push `[!htb]`-shaped brackets onto three lines to no gain.
     ("optional_unsplittable_overflows", WrapMode::Reflow, 80),
-    // The mandatory mirror: a `{…}` the curated DB proves keyval (`\pgfkeys`,
+    // The mandatory mirror: a `{...}` the curated DB proves keyval (`\pgfkeys`,
     // `\tikzset`, `\setlist`) segments at its top-level commas instead of reflowing
-    // as prose, which wrapped mid-key. The two `\pgfkeys` spellings — one line and
-    // one entry per line — converge byte for byte, so the choice is width and
-    // content only. A nested `.style={…}` value keeps its own commas sealed inside
+    // as prose, which wrapped mid-key. The two `\pgfkeys` spellings - one line and
+    // one entry per line - converge byte for byte, so the choice is width and
+    // content only. A nested `.style={...}` value keeps its own commas sealed inside
     // the child `GROUP`, and a list that fits stays exactly as authored.
     ("keyval_group_splits_entries", WrapMode::Reflow, 80),
     ("issue_255", WrapMode::Reflow, 80),
@@ -1003,22 +974,22 @@ const FIXTURES: &[(&str, WrapMode, usize)] = &[
     // one Wadler group: it stays inline when it fits and explodes to one spec per
     // line when it does not, rather than filling several specs onto each line.
     ("tabular_colspec_explodes_wholly", WrapMode::Reflow, 80),
-    // A keyval `{…}` declines to the block form on the same preserved predicates as
+    // A keyval `{...}` declines to the block form on the same preserved predicates as
     // the bracket: a `%` (which must end its line) and a blank-line `\par`, reached
     // through `segment_delimited_body`'s bail. The block form breaks after the `{`
     // even where the author glued it, which for any *other* brace group would
-    // materialize a space token (`lower_bracketed`'s `open_glued`) — the keyval
+    // materialize a space token (`lower_bracketed`'s `open_glued`) - the keyval
     // proof is what lifts that guard, and without it the group glued its opener
     // while its closer took its own line. The blank-line half is well-formed
     // syntax that nonetheless does not run: the blank line is a `\par` token, and
     // `keyval`'s `\kv@processor@default` is not `\long`, so hyperref reports
     // "Paragraph ended before \kv@processor@default was complete" on exactly this
     // input and compiles clean without the blank line. Kept because the formatter
-    // owes it losslessness and a deterministic bail either way — but it pins the
+    // owes it losslessness and a deterministic bail either way - but it pins the
     // bail, not a shape to emulate.
     ("keyval_group_declines_on_comment", WrapMode::Reflow, 80),
     // A dropped trailing separator (`[a, ]` / `[a,\n]`) stood for authored
-    // whitespace, and an optional is textual — the space token survives as
+    // whitespace, and an optional is textual - the space token survives as
     // trailing padding in both spellings, never deleted.
     (
         "optional_trailing_separator_keeps_padding",
@@ -1036,12 +1007,12 @@ const FIXTURES: &[(&str, WrapMode, usize)] = &[
     // spellings lower identically.
     ("group_erases_incidental_newline", WrapMode::Reflow, 80),
     // The three `\newcommand` bodies carry identical content and differ only in
-    // where the author broke the line — they must format identically, wrapping
+    // where the author broke the line - they must format identically, wrapping
     // at the width with the opener hugged (no break is invented at a glued `{`)
     // and continuations at one indent step.
     ("group_expands_to_width", WrapMode::Reflow, 40),
     // A *padded* group that exceeds the width detonates its delimiters (the
-    // padding vanishes broken — the delimiter's own newline supplies the space
+    // padding vanishes broken - the delimiter's own newline supplies the space
     // token); the single-line and multi-line spellings converge.
     ("group_padded_expands_allman", WrapMode::Reflow, 30),
     // The decline set: a blank line or a direct comment (both preserved
@@ -1050,14 +1021,14 @@ const FIXTURES: &[(&str, WrapMode, usize)] = &[
     ("group_comment_keeps_block", WrapMode::Reflow, 80),
     // Forced-break siblings still obey the glued-divider rule. Each group's `%`
     // forces its own block layout, but the absent gap between `}` and `{` means
-    // the formatter must not insert a line break—and therefore a TeX space token—
+    // the formatter must not insert a line break-and therefore a TeX space token-
     // at their shared boundary.
     (
         "reflow_forced_break_keeps_glued_siblings",
         WrapMode::Reflow,
         80,
     ),
-    // An empty group's padding survives flat in both spellings (`{ }` ≡ `{\n}`):
+    // An empty group's padding survives flat in both spellings (`{ }` = `{\n}`):
     // collapsing `{\n}` to `{}` would delete a space token TeX typesets.
     ("group_empty_keeps_space", WrapMode::Reflow, 80),
     // Group-altitude analogue of `reflow_command_stranded_by_width`: a width
@@ -1078,7 +1049,7 @@ const FIXTURES: &[(&str, WrapMode, usize)] = &[
     ("group_edge_blank_erases", WrapMode::Reflow, 80),
     // An edge gap joins the vanish-when-broken protocol only when its flat
     // spelling is a single space; a multi-space edge (`{0    }`) rides verbatim
-    // and never breaks — vanishing it would hand pass 2 a `" "` gap where
+    // and never breaks - vanishing it would hand pass 2 a `" "` gap where
     // pass 1 measured four spaces (pgf's coil tables oscillated).
     ("group_multispace_edge_glues", WrapMode::Reflow, 40),
     // Inside a signature-proven prose argument body (`ReflowKind::ProseArg`)
@@ -1086,9 +1057,9 @@ const FIXTURES: &[(&str, WrapMode, usize)] = &[
     // layout, so an authored command-only line refills. Preserving it minted a
     // forced break only pass 2 could see, and the bit leaked upward through
     // `contains_forced_break` readers, flipping the enclosing group between
-    // its inline and block forms (pgf's `\emph{… \href{…} …}` header).
+    // its inline and block forms (pgf's `\emph{... \href{...} ...}` header).
     ("prose_arg_in_group_refills", WrapMode::Reflow, 80),
-    // Math formatting (Stage A): aggressive intra-math spacing — collapse runs,
+    // Math formatting (Stage A): aggressive intra-math spacing - collapse runs,
     // trim just inside the delimiters, tight `^`/`_` scripts. Braces are kept
     // verbatim (dropping redundant single-token script braces is a *content*
     // rewrite, so it lives in the `redundant-script-braces` lint autofix, not the
@@ -1126,7 +1097,7 @@ const FIXTURES: &[(&str, WrapMode, usize)] = &[
     // strips them (that is the `redundant-script-braces` lint autofix's job).
     ("math_keep_single_token_braces", WrapMode::Preserve, 80),
     // Braces around a script argument are likewise kept when an operator follows
-    // (`a_{p}/a_{p - 2}`, `\mathcal{A}_{+}/…`): the braces stay, since a raw
+    // (`a_{p}/a_{p - 2}`, `\mathcal{A}_{+}/...`): the braces stay, since a raw
     // strip here would re-glue (`a_p/a_q` re-lexes as `_{p/a}`), which is why even
     // the lint autofix withholds it.
     ("math_keep_braces_before_operator", WrapMode::Preserve, 80),
@@ -1136,7 +1107,7 @@ const FIXTURES: &[(&str, WrapMode, usize)] = &[
     // while consecutive own-line comments retain their line association and
     // distinct protected-comment boundaries.
     ("issue_132_math_consecutive_comments", WrapMode::Reflow, 80),
-    // Display math (`\[…\]`, `$$…$$`) is a block: the delimiters land on their own
+    // Display math (`\[...\]`, `$$...$$`) is a block: the delimiters land on their own
     // lines with the body collapsed and indented one level, so `\[ F \]` never
     // stays cramped on a single line the way inline `$ x $` does.
     ("math_display_block", WrapMode::Preserve, 80),
@@ -1153,7 +1124,7 @@ const FIXTURES: &[(&str, WrapMode, usize)] = &[
     ("math_display_explicit_line_break", WrapMode::Preserve, 80),
     // A chain of relations aligns in a column: the second `=` starts a fresh
     // continuation line under the first `=`, not under the first right-hand-side
-    // term (the two-level rule — relations align, binaries hang under the shared
+    // term (the two-level rule - relations align, binaries hang under the shared
     // expression column). When an LHS-derived column would make a continuation
     // overflow, both relations fall back to the display body's base indent.
     ("math_display_break_relations", WrapMode::Preserve, 80),
@@ -1162,7 +1133,7 @@ const FIXTURES: &[(&str, WrapMode, usize)] = &[
     ("math_display_expression_alignment", WrapMode::Preserve, 80),
     // Breaking at a relation does not drag the segment's binary operators along:
     // each segment's right-hand side is its own group, so a segment that fits on
-    // its line stays flat (`… = \ilink ( \eta_i) - y_i` keeps `- y_i`) even when
+    // its line stays flat (`... = \ilink ( \eta_i) - y_i` keeps `- y_i`) even when
     // the body as a whole had to break at the second `=`.
     ("math_display_break_segment_fits", WrapMode::Preserve, 80),
     // A break before a top-level binary operator does not gain a spurious space at
@@ -1181,23 +1152,23 @@ const FIXTURES: &[(&str, WrapMode, usize)] = &[
     // the RwR corpus.
     ("math_display_operator_precedence", WrapMode::Preserve, 80),
     // Escaped-brace and named delimiters count toward bracket depth, so a
-    // relation or operator inside a set-builder `\{ … \}` is interior: no anchor,
+    // relation or operator inside a set-builder `\{ ... \}` is interior: no anchor,
     // no break point. A body whose only break opportunities sit inside delimiters
     // overflows its line instead of breaking mid-set (issue #42). The `\}` of
     // `\Big \}^{1/2}` rides inside a `SCRIPTED` atom and still closes the depth.
     ("math_display_brace_delims_tight", WrapMode::Preserve, 80),
     // A multi-line left-hand side (a nested matrix environment) has no meaningful
     // flat width, so the relations anchor at the base indent and the first
-    // relation breaks onto its own line instead of continuing the `\end{…}` line
+    // relation breaks onto its own line instead of continuing the `\end{...}` line
     // (issue #39: the LHS's joined flat width used to become the relation column,
     // pushing the matrix bodies dozens of columns right).
     ("math_display_multiline_lhs", WrapMode::Preserve, 80),
-    // A leading `\label{…}` is equation bookkeeping, not part of the formula, so it
+    // A leading `\label{...}` is equation bookkeeping, not part of the formula, so it
     // lands on its own line and the math starts below it (under every wrap policy;
     // `MATH_WRAP_FIXTURES` covers preserve). The split is scoped to a *leading*
     // `\label`: a trailing one stays glued to its line.
     ("math_display_leading_label", WrapMode::Preserve, 80),
-    // `\left … \right` matched pairs: lowered tight to their delimiters (the body
+    // `\left ... \right` matched pairs: lowered tight to their delimiters (the body
     // trimmed just inside), with nesting and scripts on the whole pair. A
     // control-word delimiter (`\langle`) keeps one space so the body cannot glue
     // onto it (`\left\langlex` would re-lex as one control word).
@@ -1205,7 +1176,7 @@ const FIXTURES: &[(&str, WrapMode, usize)] = &[
     ("math_left_right_control_word_delim", WrapMode::Preserve, 80),
     ("math_left_right_nested_scripted", WrapMode::Preserve, 80),
     // Brackets in math are content unless they read as an optional argument
-    // (issue #43): a spaced `\Big [ … \Big ]` never becomes an OPTIONAL group
+    // (issue #43): a spaced `\Big [ ... \Big ]` never becomes an OPTIONAL group
     // (no break after `[` / before `]`), a math environment's next-line
     // `[\partial_\mu V]_1` stays a row cell with its subscript, and only
     // `multlined`'s directly-abutting `[t]` attaches to its `\begin`.
@@ -1217,10 +1188,10 @@ const FIXTURES: &[(&str, WrapMode, usize)] = &[
     // cell is a continuation line and joins onto its aligned row. A nested
     // block environment (`aligned`, `cases`, a matrix) in the *last* cell of a row
     // keeps the grid: the cell renders multi-line, its later lines hanging at the
-    // nested `\begin{…}` column (so the `\end{…}` sits directly under it), and
+    // nested `\begin{...}` column (so the `\end{...}` sits directly under it), and
     // takes no part in column widths. A cell that still
     // cannot sit on the grid (a nested block before a `&`, or a blank line inside
-    // the cell) falls back to the plain indented body — while a nested alignment
+    // the cell) falls back to the plain indented body - while a nested alignment
     // environment is still aligned in its own right.
     ("align_columns_basic", WrapMode::Preserve, 80),
     ("issue_223_tikzcd_trailing_arrows", WrapMode::Reflow, 80),
@@ -1231,7 +1202,7 @@ const FIXTURES: &[(&str, WrapMode, usize)] = &[
     // A user-defined (unclassified) environment with a top-level `&` grid-aligns
     // like a curated alignment env: `&` at catcode 4 is a column tab, a static
     // CST-shape fact (issue #84, `\begin{myaligned}`). Uneven columns pad, and a
-    // body with only `\\` and no `&` stays generic (never gridded) — the gate keys
+    // body with only `\\` and no `&` stays generic (never gridded) - the gate keys
     // on `&`, not `\\`, so an arbitrary line-broken environment is left alone.
     ("align_user_env_ampersand", WrapMode::Preserve, 80),
     ("align_user_env_uneven", WrapMode::Preserve, 80),
@@ -1244,10 +1215,10 @@ const FIXTURES: &[(&str, WrapMode, usize)] = &[
     ("align_nested_block_cell", WrapMode::Preserve, 80),
     ("align_nested_aligned_cell", WrapMode::Preserve, 80),
     // The block-cell layout recurses (a grid inside a grid inside a grid) and
-    // survives a wrapper around the nested environment (`\left…\right`, a group):
+    // survives a wrapper around the nested environment (`\left...\right`, a group):
     // the hang anchors at the first node of the cell that cannot stay flat, and
-    // the wrapper's own body alignment keeps the nested `\end{…}` under its
-    // `\begin{…}` (one column inside the opening delimiter).
+    // the wrapper's own body alignment keeps the nested `\end{...}` under its
+    // `\begin{...}` (one column inside the opening delimiter).
     ("align_nested_recursive", WrapMode::Preserve, 80),
     ("align_nested_left_right_cell", WrapMode::Preserve, 80),
     (
@@ -1267,7 +1238,7 @@ const FIXTURES: &[(&str, WrapMode, usize)] = &[
     ("align_comment_mid_row_fallback", WrapMode::Preserve, 80),
     // A final row whose trailing comment is followed by comment-only lines keeps
     // the grid: the first comment trails the row, the rest are passthrough lines.
-    // Falling back instead diverged across passes under `Reflow` — the fallback
+    // Falling back instead diverged across passes under `Reflow` - the fallback
     // merged the comment lines into one, which the *second* pass then laid out as
     // a grid, spacing the `&` (issue #54, HoTT/book `equivalences.tex`).
     ("align_trailing_comment_lines", WrapMode::Reflow, 80),
@@ -1278,14 +1249,14 @@ const FIXTURES: &[(&str, WrapMode, usize)] = &[
     // each of which keeps the grid indent.
     ("tabular_rule_doc_comment", WrapMode::Preserve, 80),
     // A rule command (`\toprule`) on its own line whose next line opens with a
-    // braced cell (`{Scenario}`): the greedy parser glues the `{…}` onto the rule
+    // braced cell (`{Scenario}`): the greedy parser glues the `{...}` onto the rule
     // as a bogus argument, but arity refinement peels it back so the rule stays a
     // passthrough line and the cell rejoins its row and grid-aligns.
     ("align_rule_overattached_cell", WrapMode::Preserve, 80),
     ("array_columns", WrapMode::Preserve, 80),
     // Column-spec-aware L/C/R alignment: cells align per the `{lcr}` spec, a
     // right-aligned numeric column pads on the left (no trailing whitespace), a
-    // `\multicolumn` spans its columns, `p{…}` reads as left, `\cmidrule(lr){2-3}`
+    // `\multicolumn` spans its columns, `p{...}` reads as left, `\cmidrule(lr){2-3}`
     // and same-line `\\ \hline` stay passthrough lines, and an unknown spec falls
     // back to all-left.
     ("tabular_align_lcr", WrapMode::Preserve, 80),
@@ -1297,7 +1268,7 @@ const FIXTURES: &[(&str, WrapMode, usize)] = &[
     ("tabular_pmb_left", WrapMode::Preserve, 80),
     ("tabular_unknown_spec_fallback", WrapMode::Preserve, 80),
     // Named math environments parse in math mode (their body is a `MATH` node), so
-    // they format math-aware like `\[…\]`: a single-formula `equation` breaks at its
+    // they format math-aware like `\[...\]`: a single-formula `equation` breaks at its
     // top-level relations (the relation column aligns the continuation lines); a
     // `gather` stacks its `\\` rows; an `align` grid lays its `&` columns with
     // role-aware cell spacing (`x&=a+b` normalizes to `x & = a + b`).
@@ -1320,7 +1291,7 @@ const FIXTURES: &[(&str, WrapMode, usize)] = &[
     ("math_env_align_spacing", WrapMode::Preserve, 80),
     // expl3 code formatting in a `.tex` document. A `~` is the catcode-10 literal
     // space and breaks like an ordinary (breakable) space when a line overflows,
-    // staying at the line end. An inline `\ExplSyntaxOn … \ExplSyntaxOff` island
+    // staying at the line end. An inline `\ExplSyntaxOn ... \ExplSyntaxOff` island
     // amid running prose is split out and laid out as code, the surrounding prose
     // still reflowing.
     ("reflow_expl_tilde_breaks", WrapMode::Reflow, 40),
@@ -1328,12 +1299,12 @@ const FIXTURES: &[(&str, WrapMode, usize)] = &[
     // Sentence wrap (`WrapMode::Sentence`): one sentence per line, line width
     // ignored. Boundary detection is the English abbreviation profile
     // (`formatter::sentence`): a `.`/`!`/`?` ends a sentence unless the word is a
-    // known abbreviation (`e.g.`, `Dr.`, `Fig.~`), an ellipsis (`...`/`…`), or a
+    // known abbreviation (`e.g.`, `Dr.`, `Fig.~`), an ellipsis (`...`/`...`), or a
     // contextual abbreviation whose following word signals the sentence continues
     // (`U.S. Government` stays; `u.s. However` splits). Inline math ending in `.`
     // (`$x$.`) breaks; a `.` *inside* math (`$a.b$`) does not. `sentence` reaches
-    // every prose context reflow does — list items keep their hanging indent, a
-    // `\caption{…}` prose argument sentence-wraps inside its block. Width is
+    // every prose context reflow does - list items keep their hanging indent, a
+    // `\caption{...}` prose argument sentence-wraps inside its block. Width is
     // ignored even at width 20 (`sentence_long_no_width_break`).
     ("sentence_basic", WrapMode::Sentence, 80),
     ("sentence_abbreviations", WrapMode::Sentence, 80),
@@ -1358,7 +1329,7 @@ const FIXTURES: &[(&str, WrapMode, usize)] = &[
     // An expl3 conditional in a `.tex` document body, whose `N` slot is the relation
     // `=` (issue #106). The relation is a `WORD` sibling, so greedy attachment never
     // reaches the branch groups and they sit at the *stream* level rather than on the
-    // command — the sibling-attached shape.
+    // command - the sibling-attached shape.
     ("expl_relation_slot_statement", WrapMode::Reflow, 80),
 ];
 
@@ -1406,8 +1377,7 @@ fn every_formatter_fixture_is_registered_once() {
             "unexpected non-directory in formatter fixtures: {}",
             entry.path().display()
         );
-        // Git cannot carry an empty directory. Ignore local rename residue so
-        // the guard describes the fixture corpus that can actually be committed.
+        // Skip empty directories, which Git cannot track.
         if fs::read_dir(entry.path())
             .expect("read formatter fixture")
             .next()
@@ -1441,7 +1411,7 @@ fn every_formatter_fixture_is_registered_once() {
 /// `input.<ext>` + `expected.<ext>` pair where `<ext>` is `sty` or `cls`. They are
 /// parsed and formatted under the [`LatexFlavor::Package`] flavor (`@` is a letter
 /// throughout, the implicit `\makeatletter`) and under [`WrapMode::Reflow`],
-/// exactly as the CLI/LSP resolve a `.sty`/`.cls` file — every file kind reflows
+/// exactly as the CLI/LSP resolve a `.sty`/`.cls` file - every file kind reflows
 /// unless the caller overrides `wrap`. Package code barely reaches the prose fill:
 /// expl3 regions own their own layout regardless of wrap mode, and a command-only
 /// physical line keeps its own line (`line_is_command_only`).
@@ -1457,19 +1427,16 @@ const PACKAGE_FIXTURES: &[(&str, &str)] = &[
     ("issue_121_keyval_glued_fixed_point", "sty"),
     // expl3 code formatting, which the wrap mode never reaches:
     // inside an expl3 region (catcode-9 whitespace / catcode-10 `~`) the formatter
-    // owns layout regardless of wrap mode — messy indentation is normalized, a
+    // owns layout regardless of wrap mode - messy indentation is normalized, a
     // function body becomes an indented block, short brace arguments stay inline
     // (`{ value }`), and parameter runs glue tight (`{#1}`, `#1#2`).
     ("expl_function_def", "sty"),
     ("expl_inline_vs_block_groups", "sty"),
-    // A statement-leading expl3 conditional explodes structurally (R4/R5): the
-    // l3styleguide gold example, head on its own line then each `nTF` branch on its
-    // own line at +6 (a short true branch stays `{ … }` inline, the multi-line
-    // false branch nests +8) — reproduced regardless of whether it would fit on one
-    // line, keyed on the `:…TF` name suffix (`expl_conditional_branches`).
+    // Use the expl3 style guide's conditional example to verify that each
+    // leading conditional branch gets its own line regardless of width.
     ("expl_conditional_gold", "sty"),
     // A one-sided (`:nT`) conditional explodes its single branch onto its own line
-    // too — the trailing `T`/`F` run is the branch count, so `:nT`/`:nF` is one
+    // too - the trailing `T`/`F` run is the branch count, so `:nT`/`:nF` is one
     // branch.
     ("expl_conditional_oneside", "sty"),
     // A comment among the branches does not cost the exploded shape (issue #101):
@@ -1478,13 +1445,13 @@ const PACKAGE_FIXTURES: &[(&str, &str)] = &[
     // command) leaves a fitting conditional flat.
     ("expl_conditional_annotated_branches", "sty"),
     // Issue #101 in full: an annotated branch beside a multi-line one. Each brace
-    // argument breaks on its own body — `{ > }` and `{ 1 }` stay inline rather than
+    // argument breaks on its own body - `{ > }` and `{ 1 }` stay inline rather than
     // detonating in sympathy with the sibling the comment forced open.
     ("expl_conditional_comment_siblings", "sty"),
     // The explosion does not depend on where greedy attachment put the branches. A
     // single-token (`N`/`V`) slot breaks attachment, so the branch groups end up on a
-    // later sibling — all three peeled off `\l_mypkg_seq`, two off `\l_tmpa_tl`, or at
-    // the stream level once a `WORD` relation intervenes — and every one of these fits
+    // later sibling - all three peeled off `\l_mypkg_seq`, two off `\l_tmpa_tl`, or at
+    // the stream level once a `WORD` relation intervenes - and every one of these fits
     // 80 columns, so the width path would have collapsed it onto one line. Resolved
     // from the call unit's `T`/`F` slots (`expl3_unit`), not from the head node's
     // children, so all four shapes here lay out identically.
@@ -1493,7 +1460,7 @@ const PACKAGE_FIXTURES: &[(&str, &str)] = &[
     // conditional consumed as another call's `N` slot is a token being passed, not a
     // call: `{ undef }` is `\mypkg_patch:NNnn`'s third argument, so resolving a unit
     // headed at `\cs_if_exist:NTF` would claim it as a true branch and explode the
-    // outer call's arguments. Neither line may move — the trailing arm reads only the
+    // outer call's arguments. Neither line may move - the trailing arm reads only the
     // conditional node's own greedily attached children, which is empty here.
     ("expl_conditional_sibling_trailing", "sty"),
     // A recognized conditional renders all-or-nothing even inside a *fallback*
@@ -1501,21 +1468,18 @@ const PACKAGE_FIXTURES: &[(&str, &str)] = &[
     // flat, an overflowing one explodes wholly rather than hanging only its last
     // branch and splitting the branch list across two indents.
     ("expl_conditional_in_fallback", "sty"),
-    // R3 outside the brace: an expl3 function's argument written flush against its
-    // head is respaced (`\clist_count:n{#1}` -> `\clist_count:n {#1}`), while an
-    // embedded 2e-named command keeps its authored gap (`\eqref{#1}`,
-    // `\ProvidesExplPackage{demo}{…}`). The parameter-run exception is inner-only,
-    // so `{#1}` stays tight *and* gains the leading space.
+    // An expl3 call adds a leading argument space without affecting the
+    // tight parameter group `{#1}`. An embedded LaTeX2e command keeps its gap.
     ("expl_arg_leading_space", "sty"),
     // The l3styleguide's *simple run of parameter* exception: `{#1}`, `{#1#2}`,
     // `{##1}` stay tight (and a padded `{ #1 }` normalizes to tight), while a
     // multi-parameter group with interior spaces (`{ #1 #2 }`) or any
-    // non-parameter token (`{ X #2 }`) keeps the canonical inner spaces — exactly
+    // non-parameter token (`{ X #2 }`) keeps the canonical inner spaces - exactly
     // the discrimination the guide's own worked example draws.
     ("expl_param_run_tight", "sty"),
     // The positional gate (issue #69): a `\ProvidesExplPackage` in `\def`-definee
     // position (`\protected\def\ProvidesExplPackage`) is tokenized, never executed,
-    // so it opens no formatter-owned region — the loader body is left to generic
+    // so it opens no formatter-owned region - the loader body is left to generic
     // layout, not relaid as expl3 code (which would rewrite real space tokens).
     ("expl_region_midline_open", "sty"),
     // The positional gate, stored-toggle case (issue #69): an `\ExplSyntaxOn` stored
@@ -1523,15 +1487,15 @@ const PACKAGE_FIXTURES: &[(&str, &str)] = &[
     // following top-level code with `{ x }`/`[ y ]` shapes is left untouched.
     ("expl_region_false_positive", "sty"),
     // Comments in expl3 code: a *trailing* comment rides its statement line
-    // zero-width (rustfmt-style — the line may overflow, but prose length
+    // zero-width (rustfmt-style - the line may overflow, but prose length
     // never re-breaks code and the comment is never relocated), and an
     // *own-line* comment that binds leading into the next command
-    // renders as comment lines continuing the statement —
+    // renders as comment lines continuing the statement -
     // never an opaque block, which would strand a blank line and split the
     // statement head (issue #61, l3bigint.dtx).
     ("expl_doc_comment_statement", "sty"),
     // Structural statement boundaries: a call unit is the head plus the
-    // arguments its argspec arity consumes, so authored mid-call newlines join —
+    // arguments its argspec arity consumes, so authored mid-call newlines join -
     // `\tl_set:Nn` gathers its two arguments across lines, and an `Npn`/`Nn`
     // definition (parameter text shape-scanned, over-attached body peeled back)
     // is one statement regardless of where its body group was authored.
@@ -1541,137 +1505,61 @@ const PACKAGE_FIXTURES: &[(&str, &str)] = &[
     ("expl_stmt_split", "sty"),
     // Fallback interleaving: a `w`-spec head (`\exp_after:wN`) and a colonless
     // 2e head (`\def`) have no derivable arity, so their authored physical lines
-    // stay the statements — a recognized call sharing the `\def` line is *not*
-    // split out — while the recognized `\tl_set:Nn` between them is structural.
+    // stay the statements - a recognized call sharing the `\def` line is *not*
+    // split out - while the recognized `\tl_set:Nn` between them is structural.
     ("expl_stmt_fallback_mixed", "sty"),
     // A blank line (preserved separator) ends a call unit mid-consumption: the
     // partial `\tl_set:Nn \l_demo_tl` commits as-is before the blank, and the
     // stranded `{ x }` starts a fresh statement-leading hang after it.
     ("expl_stmt_blank_end", "sty"),
-    // A command's trailing block argument hugs: short leading arguments stay
-    // inline and only the over-long trailing group detonates (smoke-test issue
-    // #71, latex-lab-block.dtx). Measuring a later group *flat* while deciding an
-    // earlier one charged `{block}`/`{thm}` for width that never lands on their
-    // line, and the charge depended on where the trailing group's own body
-    // happened to break — so pass 1 and pass 2 disagreed and idempotence failed.
+    // Measure the short leading arguments without charging them for the
+    // wrapped body of the last group (issue #71, `latex-lab-block.dtx`).
     ("expl_trailing_block_hug", "sty"),
-    // A *trailing* expl3 conditional — one used mid-line as a value after head atoms,
-    // with only trivia after it in the statement — is width-conditional (issue #96,
-    // lthooks.dtx). It stays flat on the line when the whole statement fits (the short
-    // `\tl_if_empty:nTF {#1} { yes } { no }` line), but when head + conditional
-    // overflow, the head drops to its own line and the conditional explodes (R4). Both
-    // are committed as one `group(IfBreak { flat, exploded })` measured by the group's
-    // flat width, head included, so pass 1 and pass 2 agree: on overflow the flushed
-    // head re-parses the conditional as statement-leading and it re-explodes to the
-    // identical bytes, where the fill's arbitrary head-break was not pass-stable.
+    // Break before an overflowing trailing conditional so it starts a statement
+    // on reparse (issue #96, `lthooks.dtx`).
     ("expl_conditional_trailing", "sty"),
-    // A trailing brace argument follows its siblings on a *sticky* fill: once a
-    // multi-line true-branch detonates onto its own line, the empty (or short)
-    // false-branch drops to its own line too, instead of gluing onto the block's
-    // short closing `}` line (`} {}`). The greedy fill glued it there, and
-    // whether the block's own body broke hard or soft is not pass-invariant, so
-    // pass 1 (`} {}`) and pass 2 (`}` / `{}`) disagreed and idempotence failed
-    // (smoke-test issue #94, josephwright/siunitx's `\@ifpackageloaded` blocks).
-    // The single-statement true-branch is load-bearing: its block breaks only
-    // from width — soft on pass 1, hard on the reparse — which is what exposed
-    // the drift. A two-statement body would break unconditionally on both passes
-    // and never expose it, so do not "tidy" this body. (Under structural
-    // boundaries the
-    // `\cs_set_protected:Npn \…aux:` head joins — the soft-trailing glue keeps
-    // the definiendum on the head line and hangs the body.)
+    // An empty false branch must stay separate from the closing brace of
+    // a multiline true branch (issue #94, siunitx). The true branch has
+    // one statement that breaks on width, so it only acquires a structural
+    // break after reparse.
     ("expl_trailing_empty_branch", "sty"),
-    // A *trailing* greedily-hung `{body}` — a brace group after head atoms with only
-    // trivia following it — whose body is a *multi-command* fill flips K&R->Allman
-    // across passes: a body authored on one source line hangs K&R (soft fill) on
-    // pass 1, but once that fill wraps the reparse reads the wrapped lines as several
-    // statements and detonates it Allman on pass 2 (tagpdf.sty line 1007,
-    // latex-lab-testphase-bookmark.sty line 298). A three-candidate all-lines-fit
-    // choice (flat / Allman-inline / Allman-broken), keyed on the body's real
-    // one-line fit rather than its authored line count, makes both passes agree.
+    // A trailing group with several commands can acquire a statement break
+    // after wrapping. Choose the brace layout from width so both passes agree
+    // (`tagpdf.sty`, `latex-lab-testphase-bookmark.sty`).
     ("expl_trailing_hang_group", "sty"),
-    // A brace group forced open by a comment (or guard, or `.dtx` margin) anywhere
-    // inside it lays its body out as a *block*, so the body must be laid out in break
-    // mode. When the forced block was a bare concat it inherited the caller's mode
-    // instead: dispatched flat, every fill gap in the body rendered flat while the
-    // groups hanging off those gaps still decided their own break, producing the K&R
-    // hybrid `\int_set:Nn \l_…_int {` with the body wrapped below. The wrapped lines
-    // re-parse as separate statements, so the body acquired a forced break and pass 2
-    // laid the same group out Allman (smoke-test issue #97, latex3's l3auxdata.dtx).
-    // The leading `%` comment is load-bearing — it is what forces the enclosing
-    // blocks open and hands the inner body a flat mode; without it the shape is
-    // already stable.
-    //
-    // Under structural boundaries the head joins: the soft-trailing glue keeps `\int_set:Nn
-    // \l_@@_groups_int` on one line on *both* passes (the old head/definiendum
-    // wart — the statement fill width-splitting the pair on pass 1 while the
-    // reparse's forced body head-hugged them on pass 2 — was the last
-    // soft-vs-forced dispatch asymmetry; the `\fp_eval:n` body's wrapped `)` is
-    // what still flips the body's forced-ness across passes and keeps this
-    // fixture load-bearing).
+    // The leading comment forces the enclosing block open. Its body must
+    // render in break mode so the wrapped inner group keeps the same layout
+    // on reparse (issue #97, `l3auxdata.dtx`).
     ("expl_forced_block_body_mode", "sty"),
-    // A brace group inside a *fallback* statement must never take the
-    // forced-break dispatch: a fallback statement's extent is the authored
-    // physical line (Tier 2), so a width wrap inside the group's body mints
-    // statement boundaries the reparse reads as hard breaks and the group flips
-    // soft->forced on pass 2. The forced arm hard-commits the line, which a
-    // plain greedy fill (what a fallback line commits as) has no sticky cascade
-    // to reproduce — so the *sibling after the group* glued onto the closing `}`
-    // line on pass 1 and dropped to its own line on pass 2.
-    //
-    // Load-bearing in the `_sibling` fixture (l3kernel's `expl3.sty` backend
-    // gate): the `.choices:nn` value is unrecognized, so the line is fallback;
-    // the backend list must genuinely wrap at width 80 (that is what mints the
-    // pass-2 boundaries); and a *second* group must follow it in the same
-    // statement — that trailing `{ \sys_load_backend:n {#1} }` is the gap that
-    // flipped. Do not shorten the list.
+    // A fallback group that wraps can become a forced-break group on
+    // reparse. The trailing sibling's gap must survive that change.
+    // The backend list must exceed the width and have a following group
+    // to exercise this case (`expl3.sty`).
     ("expl_fallback_forced_group_sibling", "sty"),
-    // The same defect where the sibling is a *recognized* head, so
-    // `StatementMap::glue_before` owes the gap an unbreakable space
-    // (latex2e's `support/lipsum.sty`): the forced arm's `commit_line` emptied
-    // `parts`, and `flush_atom` drops a pending separator when `parts` is empty,
-    // so the glue was silently discarded and `\tl_put_right:NV` dropped to its
-    // own line on pass 2. Load-bearing: `\int_do_until:nNnn`'s unit consumption
-    // must fail (that is what makes the line fallback), the multi-line group
-    // must be a *sibling* rather than a greedily-attached child, and the whole
-    // definition is authored on one physical line.
-    //
-    // Under arity attachment the expected bytes changed once, deliberately:
-    // `\tl_put_right:NV`'s second operand is consumed into the head, and a
-    // command node's bare-argument gaps are unbreakable (the house style
-    // breaks a call before a braced argument, never between its single-token
-    // operands — and a minted newline there is the shape
-    // `semantic::expl3::fallback_line` reads as a statement boundary), so the
-    // over-width call now overflows instead of wrapping mid-call.
+    // Keep the required space before the recognized sibling command in a
+    // fallback statement (`lipsum.sty`). The earlier call must fail argspec
+    // matching, and the multiline brace group must be its sibling.
+    // The following `\tl_put_right:NV` may overflow because the gap between
+    // its single-token arguments is unbreakable.
     ("expl_fallback_forced_group_glue", "sty"),
-    // The rest of that dispatch, gated the same way: inside a fallback
-    // statement *no* arm reads the forced-break predicate, because a fallback
-    // line's fill hugs ([`Ir::HugFill`]). A detonating atom is measured by its
-    // first line, so it stays on the head's line exactly where the old
-    // head-hug arm put it — without that arm's line commit. Load-bearing here
-    // (latex2e's `base/ltshipout.dtx`): `\hbox_set_to_wd:Nnn`'s `Nnn` shape
-    // does not consume `\l_shipout_box_wd_dim`, so the call is a *fallback*
-    // line whose last atom (the greedily-attached `\l_shipout_box_wd_dim
-    // {…}`) detonates. Gating the dispatch without the hugging fill splits the
-    // pair; no other rule rejoins it.
+    // A hugging fill keeps the forced group's opening beside the fallback
+    // head. This fixture relies on `\hbox_set_to_wd:Nnn` failing to consume
+    // `\l_shipout_box_wd_dim` as an `n` argument (`ltshipout.dtx`).
     ("expl_fallback_hug_head", "sty"),
-    // The mirror: an atom the author *abutted* onto a detonating block's
-    // closing brace (`}\@ehc`, latex2e's `latex-lab-block.dtx`) stays abutted.
-    // The old no-head-to-hug arm committed the line at the block, so the
-    // abutting sibling was stranded on a line of its own — a gap the source
-    // never had. Load-bearing: the `\@latex@error` body must genuinely wrap at
-    // width 80, or the block never detonates and the shape is already stable.
+    // The wrap inside `\@latex@error` must leave the following `\@ehc`
+    // glued to the closing brace (`latex-lab-block.dtx`).
     ("expl_fallback_abutting_sibling", "sty"),
     // In-region `BracketPolicy` audit: bracket re-attachment is
     // stable across passes because the formatter never creates or removes a
-    // *flush* junction before a `[` — flush-ness before an attached bracket is
+    // *flush* junction before a `[` - flush-ness before an attached bracket is
     // a preserved predicate, and space<->lone-newline conversion is invisible
-    // to every bracket gate. Four load-bearing shapes: a spaced attached `[…]`
+    // to every bracket gate. Four load-bearing shapes: a spaced attached `[...]`
     // that overflows (the fill breaks before the `[`; greedy attachment
     // crosses the newline and re-forms the same unit), a flush `[x]` on an
-    // expl3-named head (kept flush — the l3 leading-space respace does not
+    // expl3-named head (kept flush - the l3 leading-space respace does not
     // apply to an `OPTIONAL`), the issue-#55 nested shape (the outer `[` stays
     // a plain token only while the flush inner `[` claims the lone `]` in the
-    // reachability scan — the inner junction must stay flush), and a bare
+    // reachability scan - the inner junction must stay flush), and a bare
     // unattached `[` (its authored gap stands).
     ("expl_bracket_attachment", "sty"),
 ];
@@ -1701,11 +1589,6 @@ fn package_fixtures_match_expected() {
             .unwrap_or_else(|e| panic!("format {name}: {e}"));
         assert_eq!(formatted, expected, "fixture {name} output mismatch");
 
-        // The full invariant set — whitespace-only, idempotent, clean, lossless,
-        // and the trivia-convergence oracle. The expl3 `.sty` fixtures are
-        // exactly the K&R<->Allman family the oracle exists to catch, so they
-        // must run under it in CI, not only via the `.dtx` corpus and the
-        // manual external gate.
         if let Err(msg) = check_format_invariants(&input, style, LatexFlavor::Package.into()) {
             panic!("fixture {name}: {msg}");
         }
@@ -1719,7 +1602,7 @@ fn package_fixtures_match_expected() {
 /// safe here because the formatter declines it wherever the `%` margin would be
 /// escaped (see `lower_dtx_doc_paragraph`), in every wrap mode. The
 /// two-layer rules are pinned here: documentation margins (`%`) and docstrip
-/// guards (`%<…>`) stay byte-for-byte at column 0, a `macrocode` body formats as
+/// guards (`%<...>`) stay byte-for-byte at column 0, a `macrocode` body formats as
 /// code at a column-0 base, and a documentation-layer environment's frames are
 /// never reindented or split.
 const DTX_FIXTURES: &[&str] = &[
@@ -1763,22 +1646,19 @@ const DTX_FIXTURES: &[&str] = &[
     // second `%` that comments out each row (smoke-test issue #138, xcolor).
     "issue_138_dtx_doc_math_grid",
     "dtx_expl3_chunks",
-    // A statement-leading expl3 conditional inside a `macrocode` body lays out
-    // byte-identically to the same code under the `.sty`/`.tex` flavor
-    // (`expl_conditional_gold`): the margin frame's column-0 base composes with the
-    // in-region `hang_group`/branch-explode so there is no path divergence — the
-    // R4/R5 conditional break is flavor-independent.
+    // A leading expl3 conditional in `macrocode` uses the same branch
+    // layout as the package fixture `expl_conditional_gold`.
     "dtx_expl3_conditional",
     // An unmargined doc-part line (a stray `␣%` between chunks, issue #58) is
     // still documentation: an open expl3 region owns only `macrocode` bodies,
     // so the following `% \subsection` keeps its column-0 margin.
     "dtx_expl3_unmargined_doc_line",
-    // Doc-prose display math (`% \[…\]`) holding a matrix/array: the nested
+    // Doc-prose display math (`% \[...\]`) holding a matrix/array: the nested
     // environment must keep its `%` margins verbatim rather than being re-broken
     // off column 0 (issue #61, l3backend-draw.dtx / l3color.dtx). Covers both a
     // margin-framed `bmatrix` and a `\left\{\begin{array}` opened mid-line.
     "dtx_doc_margin_math",
-    // An expl3 code group whose body carries a docstrip guard (`%<…>`) or margin
+    // An expl3 code group whose body carries a docstrip guard (`%<...>`) or margin
     // must never flatten inline (issue #61, l3ldb.dtx): a guard off line-start
     // re-lexes as an ordinary `%` comment that swallows the closing brace,
     // unbalancing the enclosing group on the next parse. Forcing the broken form
@@ -1788,8 +1668,8 @@ const DTX_FIXTURES: &[&str] = &[
     // l3backend-basics.dtx's per-backend `.def` list). The command lays out its
     // attached arguments as a width fill (`Statements::Ignore`, source newlines
     // collapsed), so without pinning the guard would pack onto the previous line
-    // as a trailing `%<…>` comment — losing its docstrip meaning and re-lexing on
-    // the next pass as a comment that swallows the following `{…}` (a shape drift
+    // as a trailing `%<...>` comment - losing its docstrip meaning and re-lexing on
+    // the next pass as a comment that swallows the following `{...}` (a shape drift
     // that never reaches a fixed point). Each guard must open its own line at
     // column 0, its guarded argument following on the same line.
     "dtx_expl3_guarded_arguments",
@@ -1797,7 +1677,7 @@ const DTX_FIXTURES: &[&str] = &[
     // `%<latexrelease>`) is preserved verbatim, not block-relaid (issue #72,
     // latex2e `ltcmdhooks.dtx`): the guards pin every line to column 0, so
     // reflowing would strand a delimiter or wrapped token onto an unguarded line
-    // — a docstrip meaning change that also never reaches a fixed point. The
+    // - a docstrip meaning change that also never reaches a fixed point. The
     // surrounding *unguarded* expl3 code still formats (its `\cs_new` body
     // collapses and gains l3 brace spacing), proving the region subtraction is
     // surgical.
@@ -1811,7 +1691,7 @@ const DTX_FIXTURES: &[&str] = &[
     // latex-lab-block.dtx): `\DocInput` runs the documentation part under
     // `\MakePercentIgnore`, so a `%` there is catcode 9 at any column and the
     // frame opens a chunk exactly like the column-0 spelling. The formatter owns
-    // the margin, so it re-pins the frame at column 0 — a trivia-only change.
+    // the margin, so it re-pins the frame at column 0 - a trivia-only change.
     // An indented closer (issue #250) keeps the spaces before its delimiter,
     // which doc.sty captures as part of the code listing.
     "dtx_indented_macrocode_frame",
@@ -1821,10 +1701,10 @@ const DTX_FIXTURES: &[&str] = &[
     // [`Ir::Fill`] the very atoms that hugged mid-line would break instead
     // (latex3's `xo-place.dtx`). Load-bearing: the `\int_compare:nNnT` line must
     // be fallback (the `nNnT` shape does not consume `\c_one`), its
-    // greedily-attached `{…}` must detonate on a *guard* rather than width, and
+    // greedily-attached `{...}` must detonate on a *guard* rather than width, and
     // the statement must end in a trailing command carrying a block
-    // (`\bool_if:NT \g_xor_trial_failed_bool {…}`) — that is the arm that
-    // commits early. The mid-chunk `\cs_new_nopar:Npn … {` left open across the
+    // (`\bool_if:NT \g_xor_trial_failed_bool {...}`) - that is the arm that
+    // commits early. The mid-chunk `\cs_new_nopar:Npn ... {` left open across the
     // prose is the file's own shape, and what puts the closing `}` at the end.
     "dtx_expl3_fallback_head_fill",
 ];
@@ -1954,12 +1834,12 @@ const DTX_REFLOW_FIXTURES: &[(&str, usize, WidthBound)] = &[
     ("dtx_reflow_margin_blank_line", 80, WidthBound::Enforced),
     // A margin-framed `itemize` stays byte-identical (no item-line reflow).
     ("dtx_reflow_itemize", 50, WidthBound::Enforced),
-    // A `\title{^^A…}` block whose argument carries `%` margins, and a guarded
-    // `%<package>` line, both stay byte-identical — the block through the raw
-    // margined-block path, the guard through its column-0 line segment — while
+    // A `\title{^^A...}` block whose argument carries `%` margins, and a guarded
+    // `%<package>` line, both stay byte-identical - the block through the raw
+    // margined-block path, the guard through its column-0 line segment - while
     // the plain prose paragraph between them still rewraps.
     ("dtx_reflow_margin_escape", 50, WidthBound::Enforced),
-    // A margin-framed `\changes{…}` block amid long prose: the prose on both
+    // A margin-framed `\changes{...}` block amid long prose: the prose on both
     // sides rewraps under `% `, the block's interior lines stay byte-identical,
     // and its non-canonical `%   ` first-line margin normalizes to `% `.
     ("dtx_reflow_block_amid_prose", 50, WidthBound::Enforced),
@@ -1971,7 +1851,7 @@ const DTX_REFLOW_FIXTURES: &[(&str, usize, WidthBound)] = &[
     // byte-identical on the preserve path.
     ("dtx_reflow_block_escape_residual", 50, WidthBound::Enforced),
     // A glued macro-like documentation atom has no safe or useful prose break.
-    // Keep it intact—even over width—instead of splitting a nested `\textit`
+    // Keep it intact-even over width-instead of splitting a nested `\textit`
     // argument and synthesizing margins that change pass 2's lowering.
     ("issue_128_dtx_nested_group", 80, WidthBound::DeclinedBreak),
     // A root-level paragraph sharing doc prose with two `macrocode` chunks
@@ -2021,7 +1901,7 @@ fn dtx_reflow_fixtures_match_expected() {
         .unwrap_or_else(|error| panic!("fixture {name} broke an invariant: {error}"));
 
         // No reflowed line exceeds the width (a fill never overflows except an
-        // unbreakable atom wider than the line, which these fixtures avoid) —
+        // unbreakable atom wider than the line, which these fixtures avoid) -
         // unless the fixture exists to pin a break the formatter declines.
         if let WidthBound::Enforced = width_bound {
             for line in formatted.lines() {
@@ -2053,7 +1933,7 @@ fn dtx_reflow_fixtures_match_expected() {
 
 /// `.ins` (docstrip installation script) fixtures under
 /// `tests/fixtures/formatter/<name>/`, each an `input.ins` + `expected.ins` pair.
-/// A `.ins` is a driver TeX runs directly, so — unlike a `.dtx` — it is parsed as
+/// A `.ins` is a driver TeX runs directly, so - unlike a `.dtx` - it is parsed as
 /// plain `Document`-flavored LaTeX with the docstrip mode *off* (`dtx: false`):
 /// a leading `%` stays an ordinary comment (never a `DOC_MARGIN`), so commented-out
 /// driver lines are protected. It defaults to [`WrapMode::Preserve`] (it is code),
@@ -2861,7 +2741,7 @@ fn beamer_body_policy_requires_a_complete_wrapper_shape() {
 }
 
 /// Fixtures for the `math-wrap` knob (display-math break policy) and its `auto`
-/// derivation from the wrap mode. Scope: `\[…\]`, `$$…$$`, and non-grid math
+/// derivation from the wrap mode. Scope: `\[...\]`, `$$...$$`, and non-grid math
 /// environments; grids and inline math are untouched by the knob.
 const MATH_WRAP_FIXTURES: &[(&str, WrapMode, MathWrap, usize)] = &[
     // `Auto` under a Preserve wrap resolves to math preserve: authored line
@@ -4122,8 +4002,8 @@ fn sentence_wrap_language_and_user_abbreviations() {
     assert_eq!(user, "See foo. Then more here.\nDone.\n");
 }
 
-/// `WrapMode::Preserve` leaves authored intra-paragraph line breaks untouched —
-/// the pre-reflow behavior — while the default `Reflow` joins them. This pins the
+/// `WrapMode::Preserve` leaves authored intra-paragraph line breaks untouched -
+/// the pre-reflow behavior - while the default `Reflow` joins them. This pins the
 /// distinction and guards the fallback path the (not-yet-implemented) `Sentence`
 /// and `Semantic` modes also take.
 #[test]
@@ -4294,7 +4174,7 @@ The final short line remains a valid paragraph ending.\n";
 /// bound (modulo unbreakable long words), and losslessness of the output.
 #[test]
 fn stable_wrapping_is_idempotent_over_random_prose() {
-    // A tiny deterministic LCG (Numerical Recipes constants) — no dev-dep on a
+    // A tiny deterministic LCG (Numerical Recipes constants) - no dev-dep on a
     // PRNG crate, and reproducible across platforms/runs.
     struct Lcg(u64);
     impl Lcg {
@@ -4590,15 +4470,9 @@ fn identifier_layout_respects_signature_slots_and_overrides() {
     }
 }
 
-/// A multi-line brace group whose opener is glued to its first body token
-/// (`{\aaa`, no source whitespace) keeps that token on the opener's line rather
-/// than Allman-breaking after `{`. In normal catcodes an end-of-line after the
-/// non-control-word `{` reads as a space token (TeX reading state M), so the
-/// old unconditional break silently injected a space the author never wrote — a
-/// meaning change in horizontal mode (TODO's issue #57 review item). A whitespace
-/// boundary after `{` is TeX-identical to a newline, so it still breaks. Only the
-/// first line rides the opener; the interior still indents one step. The same
-/// safety rule keeps a source-glued closing brace on the body's final line.
+/// Preserve glued brace boundaries. Under normal catcodes a newline after
+/// the opening brace can produce a space token and alter horizontal output
+/// (issue #57). The group's remaining lines still indent normally.
 #[test]
 fn glued_brace_opener_keeps_first_body_token_on_its_line() {
     // `Preserve` keeps `\def\x{` on one line so the assertion isolates the
@@ -4628,7 +4502,7 @@ fn glued_brace_opener_keeps_first_body_token_on_its_line() {
 /// The `\begin` argument glue is driven by the scanned signature, not the name: the
 /// *same* `\begin{thm}\n{x}` glues only when the document defines `thm`'s arity.
 /// Without the definition `thm` is unknown to both the document and the built-in DB,
-/// so nothing claims `{x}` as an argument and it is body — indented with the body,
+/// so nothing claims `{x}` as an argument and it is body - indented with the body,
 /// not stranded at the `\begin` column.
 #[test]
 fn user_definition_drives_begin_argument_glue() {
@@ -4666,7 +4540,7 @@ fn user_verbatim_command_body_is_protected() {
 }
 
 /// A user-defined catcode-othering *environment* (`\@makeother\$` in its begin-code)
-/// makes its `\begin…\end` body a protected verbatim region: the formatter must leave
+/// makes its `\begin...\end` body a protected verbatim region: the formatter must leave
 /// the body's literal `$`, `_`, comment, and interior spacing exactly as authored, and
 /// the result must be idempotent. The environment analog of
 /// [`user_verbatim_command_body_is_protected`].
@@ -4752,8 +4626,8 @@ fn format_rejects_unparseable_input() {
 
 #[test]
 fn format_output_snapshot() {
-    // A deliberately messy document — trailing whitespace, runs of blank lines,
-    // and no final newline — snapshotted so future rule changes surface as a
+    // A deliberately messy document - trailing whitespace, runs of blank lines,
+    // and no final newline - snapshotted so future rule changes surface as a
     // visible diff. Under the default `Reflow`, the two short prose lines also
     // join into one.
     let input = "\\section{Intro}   \n\n\n\nSome text with trailing space   \nmore text.";
@@ -4762,7 +4636,7 @@ fn format_output_snapshot() {
 
 /// Range formatting lays out a single top-level block at its real (indent-0)
 /// context: the formatted fragment equals that block's source formatted
-/// standalone, and—being a mid-document fragment—it carries no forced trailing
+/// standalone, and-being a mid-document fragment-it carries no forced trailing
 /// newline.
 #[test]
 fn range_format_block_equals_standalone_without_trailing_newline() {
@@ -4861,7 +4735,7 @@ fn range_format_document_body_block_excludes_siblings() {
 // --- Line endings -----------------------------------------------------------
 //
 // The formatter's printer always builds output with `\n`; `LineEnding` decides
-// how those breaks — and any carried through from a protected region — are
+// how those breaks - and any carried through from a protected region - are
 // spelled. `Auto` (the default) keeps what the source used, so formatting never
 // rewrites a file's line endings behind the author's back.
 
@@ -4956,7 +4830,7 @@ fn crlf_output_is_idempotent() {
 }
 
 /// A range fragment is spliced into the surrounding document, so it must carry
-/// the document's endings — including when the selected block holds no line
+/// the document's endings - including when the selected block holds no line
 /// break of its own and could not answer on its own.
 #[test]
 fn range_format_fragment_follows_the_document_ending() {
@@ -5020,8 +4894,8 @@ const ALIAS_DOC: &str = concat!(
 
 #[test]
 fn env_alias_formats_like_the_spelled_out_environment() {
-    // The whole point of the feature: `\bea … \eea` must lay out exactly as
-    // `\begin{eqnarray} … \end{eqnarray}` does, delimiters aside.
+    // The whole point of the feature: `\bea ... \eea` must lay out exactly as
+    // `\begin{eqnarray} ... \end{eqnarray}` does, delimiters aside.
     let aliased = format(ALIAS_DOC).expect("formats");
     let spelled = format("\\begin{eqnarray} a&=&b \\\\ &=&c \\end{eqnarray}\n").expect("formats");
     let body = |s: &str| {
@@ -5126,7 +5000,7 @@ fn a_literal_begin_does_not_inherit_the_alias_target() {
     // An alias names a *command*. A literal `\begin{bi}` in a file that also
     // defines `\bi` as an alias for `itemize` is an unrelated environment that
     // happens to spell the same word, so it must lay out like any environment the
-    // signature DB cannot name — one paragraph, `\item`s left where they are.
+    // signature DB cannot name - one paragraph, `\item`s left where they are.
     let defs = "\\newcommand{\\bi}{\\begin{itemize}}\n\\newcommand{\\ei}{\\end{itemize}}\n";
     let literal = format(&format!(
         "{defs}\\begin{{bi}}\n\\item aaa\n\\item bbb\n\\end{{bi}}\n"
@@ -5155,7 +5029,7 @@ fn env_alias_resolves_with_no_external_signatures() {
 }
 
 // ---------------------------------------------------------------------------
-// Comment directives (`% badness-format …`, `% badness …`)
+// Comment directives (`% badness-format ...`, `% badness ...`)
 // ---------------------------------------------------------------------------
 
 /// A table the formatter demonstrably rewrites when left to itself, so every
@@ -5223,7 +5097,7 @@ fn suppression_does_not_leak_to_surrounding_content() {
     );
 }
 
-/// The bare `% badness` family suppresses layout too — it is the combined axis,
+/// The bare `% badness` family suppresses layout too - it is the combined axis,
 /// not a lint-only one.
 #[test]
 fn combined_family_suppresses_layout() {
@@ -5233,7 +5107,7 @@ fn combined_family_suppresses_layout() {
 }
 
 /// An unrecognized directive must format as the ordinary comment it is, never
-/// silently suppress — and the lint axis, including its retired spellings, must
+/// silently suppress - and the lint axis, including its retired spellings, must
 /// stay inert here in particular. Those two families still resolve; they simply
 /// resolve on the other axis, and nothing about that may reach layout.
 #[test]
@@ -5279,7 +5153,7 @@ fn suppressed_regions_converge_under_trivia_perturbation() {
 // --- declared environments (`badness.toml`) ----------------------------------
 
 /// Format `input` under a project's declarations, through the same engine entry
-/// the CLI's stdin path and the language server's fallback take — not a mirror
+/// the CLI's stdin path and the language server's fallback take - not a mirror
 /// of it, so the oracles below cannot pass on a pipeline nothing ships.
 fn format_declared(input: &str, decls: &ResolvedDeclarations) -> Result<String, FormatError> {
     format_with_declarations_sentence(
@@ -5291,7 +5165,7 @@ fn format_declared(input: &str, decls: &ResolvedDeclarations) -> Result<String, 
     )
 }
 
-/// Resolve a declaration block, written as JSON — the TOML surface belongs to
+/// Resolve a declaration block, written as JSON - the TOML surface belongs to
 /// the CLI crate, and the shapes are the same either way.
 fn declarations(json: &str) -> ResolvedDeclarations {
     serde_json::from_str::<Declarations>(json)
@@ -5300,8 +5174,8 @@ fn declarations(json: &str) -> ResolvedDeclarations {
         .expect("declarations resolve")
 }
 
-/// The full invariant suite — whitespace-only, comments, idempotence,
-/// losslessness, and the trivia-perturbation oracle — under a declaring config.
+/// The full invariant suite - whitespace-only, comments, idempotence,
+/// losslessness, and the trivia-perturbation oracle - under a declaring config.
 ///
 /// Worth running separately rather than trusting the blind sweep: a declaration
 /// changes the tree's *shape*, so it reaches lowerings (grid alignment, math
@@ -5357,8 +5231,8 @@ fn a_declared_align_like_environment_lays_out_like_its_target() {
     );
 
     // The grid, on a `&`-carrying body. Alignment alone would not prove the
-    // declaration did anything — the generic top-level-`&` arm aligns an
-    // unknown environment too — so the claim is the stronger one: the declared
+    // declaration did anything - the generic top-level-`&` arm aligns an
+    // unknown environment too - so the claim is the stronger one: the declared
     // environment lays out byte-for-byte as its target does.
     for body in [math_body, "a^2+b &= c \\\\ &= d\n"] {
         let declared = format_declared(&as_env("myenv", body), &decls).expect("formats");

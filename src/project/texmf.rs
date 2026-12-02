@@ -1,29 +1,11 @@
-//! A read-only index of the installed TEXMF tree, for **LSP-only** package
-//! resolution (document links, hover, go-to-definition, and installed-set
-//! completion).
+//! Index installed TEXMF files for editor navigation and completion.
+//! Keep this index out of formatter signature resolution so formatting
+//! stays independent of the local TeX installation.
 //!
-//! This is the one place badness looks past the document's own directory into the
-//! wider TeX installation. It is deliberately fenced off from the formatter: the
-//! index never feeds `scope_signatures`/`DiskPackageSource`, so `badness format`
-//! output depends only on the input and the shipped data, never on what is installed
-//! (the "deterministic, rule-based formatting" tenet — see `AGENTS.md`). Reading
-//! `.sty`/`.cls`/`.dtx` filenames off disk is not typesetting and runs no TeX engine.
-//!
-//! Two halves, per the design split:
-//! - **Root discovery is delegated.** Reproducing kpathsea's `texmf.cnf` resolution
-//!   is a fragile rabbit hole (and MiKTeX doesn't use it), so we ask the installed
-//!   tool: `kpsewhich -var-value=TEXMF{HOME,LOCAL,DIST,MAIN}`. When `kpsewhich` is
-//!   absent we fall back to default-path heuristics; when nothing resolves the index
-//!   is empty and resolution degrades to today's local-only behavior.
-//! - **Enumeration is ours.** Given the roots, a by-name lookup needs no kpathsea: we
-//!   read each root's `ls-R` filename database when present (TeX Live ships it) or
-//!   walk once, building a `filename -> path` map. This yields the whole installed
-//!   set (which `kpsewhich`, one file per call, cannot) for completion.
-//!
-//! The built index is cached to the OS cache dir keyed by a distro fingerprint (root
-//! paths + `ls-R`/root mtimes) and rebuilt when that changes, so the walk runs at most
-//! once per install. The process holds it in a [`OnceLock`]; the first config seen
-//! wins (TEXMF is session-stable environment state).
+//! Ask `kpsewhich` for roots so their lookup respects the distribution
+//! configuration. Enumerate `ls-R` or walk the roots because completion
+//! needs the full list and `kpsewhich` looks up one name at a time.
+//! Cache by root paths and modification times to avoid repeating the walk.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -33,16 +15,8 @@ use std::time::UNIX_EPOCH;
 
 use serde::{Deserialize, Serialize};
 
-/// The `texmf` editor settings: how the language server discovers the installed TeX
-/// tree for *LSP-only* package resolution (document links, hover, go-to-definition,
-/// and installed-set completion). This never feeds the formatter — `badness format`
-/// stays hermetic regardless of what is installed (see `AGENTS.md`).
-///
-/// Where an installation lives is a fact about the *machine*, not the project, so
-/// these settings come from the editor (`initializationOptions` or
-/// `workspace/didChangeConfiguration`, camelCase JSON), never from `badness.toml` —
-/// a committed project config can't point at paths that only exist on one
-/// contributor's system.
+/// TeX installation settings for the language server. These come from
+/// the editor because installation paths are specific to the machine.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct TexmfConfig {
@@ -52,7 +26,7 @@ pub struct TexmfConfig {
     /// Extra TEXMF root directories to index in addition to (and ahead of) the
     /// discovered ones. Useful for a non-standard install `kpsewhich` can't see.
     pub roots: Vec<PathBuf>,
-    /// Whether to shell out to `kpsewhich -var-value=…` to discover the tree roots.
+    /// Whether to shell out to `kpsewhich -var-value=...` to discover the tree roots.
     /// When `false`, discovery falls back to default-path heuristics only.
     pub use_kpsewhich: bool,
 }
@@ -81,9 +55,9 @@ const TEXMF_VARS: &[&str] = &["TEXMFHOME", "TEXMFLOCAL", "TEXMFDIST", "TEXMFMAIN
 pub struct TexmfIndex {
     /// `"amsmath.sty" -> /usr/share/texmf-dist/tex/latex/amsmath/amsmath.sty`.
     by_name: HashMap<String, PathBuf>,
-    /// Sorted, de-duplicated `.sty` stems (`amsmath`, `tikz`, …).
+    /// Sorted, de-duplicated `.sty` stems (`amsmath`, `tikz`, ...).
     sty_stems: Vec<String>,
-    /// Sorted, de-duplicated `.cls` stems (`article`, `beamer`, …).
+    /// Sorted, de-duplicated `.cls` stems (`article`, `beamer`, ...).
     cls_stems: Vec<String>,
 }
 
@@ -139,7 +113,7 @@ impl TexmfIndex {
     }
 
     /// Whether the index found nothing (no TeX install, or scanning disabled). Callers
-    /// treat an empty index the same as no index — resolution stays local-only.
+    /// treat an empty index the same as no index - resolution stays local-only.
     pub fn is_empty(&self) -> bool {
         self.by_name.is_empty()
     }
@@ -220,7 +194,7 @@ fn kpsewhich_var(var: &str) -> Option<PathBuf> {
 }
 
 /// Best-effort default TEXMF locations for when no `kpsewhich` is on `PATH`. Not
-/// exhaustive — the "pure mimic" tier; a real install almost always ships `kpsewhich`.
+/// exhaustive - the "pure mimic" tier; a real install almost always ships `kpsewhich`.
 fn heuristic_roots() -> Vec<PathBuf> {
     let mut out = Vec::new();
     if let Some(home) = dirs::home_dir() {
@@ -326,7 +300,7 @@ fn read_ls_r(root: &Path) -> Option<Vec<(String, PathBuf)>> {
 
 /// Walk `root` for indexed files, inserting each `filename -> path` (first-seen wins),
 /// used when a root has no `ls-R`. Standard ignore filters (`.gitignore`, hidden) are
-/// disabled — a TEXMF tree is not a source repo.
+/// disabled - a TEXMF tree is not a source repo.
 fn walk_root(root: &Path, by_name: &mut HashMap<String, PathBuf>) {
     if !root.is_dir() {
         return;

@@ -30,7 +30,7 @@ pub enum WrapMode {
     /// target ([`FormatStyle::stable_wrap_target`]). Aimed at keeping revision
     /// diffs small: a small prose edit perturbs the smallest possible region.
     Stable,
-    /// Wrap after each sentence (one sentence per line). Line width is ignored — a
+    /// Wrap after each sentence (one sentence per line). Line width is ignored - a
     /// long sentence stays on one line.
     Sentence,
     /// Semantic line breaks (<https://sembr.org/>): keep the author's soft line
@@ -43,9 +43,9 @@ pub enum WrapMode {
     Preserve,
 }
 
-/// How a single-formula *display-math* body (`\[…\]`, `$$…$$`, a non-grid
+/// How a single-formula *display-math* body (`\[...\]`, `$$...$$`, a non-grid
 /// `equation`) is line-broken. Grid environments (`align`, `gather`, matrices)
-/// and inline `$…$` are unaffected.
+/// and inline `$...$` are unaffected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[cfg_attr(
     feature = "serde",
@@ -89,15 +89,10 @@ impl MathWrap {
     }
 }
 
-/// The byte sequence the formatter's line breaks render as.
+/// The line ending used in the formatted document.
 ///
-/// The layout engine always builds output with `\n` (the printer is the sole
-/// authority on *where* breaks go); this only selects how those breaks, and the
-/// ones carried through from the source, are spelled in the final string. The
-/// conversion is document-wide — protected regions included, since a `verbatim`
-/// body whose line terminators disagreed with the rest of the file would be a
-/// mixed-ending document (see the invariant note in
-/// `docs/src/development/architecture.md`, § *The formatter*).
+/// The printer uses `\n` internally. Final conversion applies to the whole
+/// document so verbatim text and formatted text have consistent line endings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[cfg_attr(
     feature = "serde",
@@ -183,7 +178,7 @@ impl LineEnding {
 
 /// [`LineEnding::detect`] over a tree's text, chunk by chunk, so a whole-document
 /// `String` is never materialized just to look at the first line break. `\r\n` is
-/// a single `NEWLINE` token, so the pair cannot straddle a chunk boundary — the
+/// a single `NEWLINE` token, so the pair cannot straddle a chunk boundary - the
 /// `prev_cr` carry is belt-and-braces.
 pub(crate) fn detect_line_ending(text: &rowan::SyntaxText) -> LineEnding {
     let mut detected = LineEnding::Lf;
@@ -210,9 +205,9 @@ pub(crate) fn detect_line_ending(text: &rowan::SyntaxText) -> LineEnding {
 /// Rewrite `out`'s line terminators as `resolved` (already through
 /// [`LineEnding::resolve`], so `Auto`/`Native` render as LF).
 ///
-/// Only the `\r\n`/`\n` pair is converted; a lone `\r` — which the parser also
+/// Only the `\r\n`/`\n` pair is converted; a lone `\r` - which the parser also
 /// lexes as a line break, but which can only reach the output through a verbatim
-/// region — is left exactly as authored, keeping this transformation the
+/// region - is left exactly as authored, keeping this transformation the
 /// well-understood CRLF/LF one.
 pub(crate) fn apply_line_ending(out: &mut String, resolved: LineEnding) {
     let needs_work = match resolved {
@@ -268,7 +263,7 @@ impl Default for FormatStyle {
 /// Columns below `line_width` that [`WrapMode::Stable`] aims for as its soft
 /// equilibrium target. A larger offset widens the acceptable band
 /// `[target, line_width]`, so more authored breaks fall inside it and survive
-/// untouched — which is the whole point of the mode (minimize revision diffs).
+/// untouched - which is the whole point of the mode (minimize revision diffs).
 /// Deliberately *not* configurable yet: keeping the config surface minimal (see
 /// the maintainer discussion on the PR). Promote this to a `FormatStyle`/config
 /// field if a concrete user need for tuning it appears.
@@ -286,11 +281,9 @@ impl FormatStyle {
         }
     }
 
-    /// Soft equilibrium target for [`WrapMode::Stable`]: [`STABLE_WRAP_TARGET_OFFSET`]
-    /// columns below the hard `line_width`, clamped to at least one column. It can
-    /// never exceed a positive hard width, including for styles built directly
-    /// by API callers. Zero means unlimited width: stable wrapping then retains
-    /// authored breaks without balancing line lengths.
+    /// The soft line width for [`WrapMode::Stable`], a few columns below the
+    /// hard width and at least one column when the width is bounded.
+    /// Zero preserves authored breaks without balancing line lengths.
     pub fn stable_wrap_target(self) -> usize {
         if self.line_width == 0 {
             return 0;

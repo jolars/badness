@@ -1,22 +1,7 @@
-//! `missing-provides`: a `.sty`/`.cls` source that never identifies itself with
-//! `\ProvidesPackage`/`\ProvidesClass`.
-//!
-//! Every well-formed package/class declares its own identity so LaTeX can report
-//! it in the log and enforce `\@ifpackagelater` date checks: a `.sty` should call
-//! `\ProvidesPackage{name}[date version desc]`, a `.cls` `\ProvidesClass{…}`.
-//! A file that omits this still compiles, so this is a [`Severity::Warning`].
-//!
-//! The rule is **gated purely on the file extension** of the linted path — it
-//! fires only for `.sty` and `.cls`. A `.tex` document has nothing to provide; a
-//! `.dtx` literate source hides its `\ProvidesPackage` inside a guarded
-//! `macrocode` block that this file-level check would not see, so linting it would
-//! false-positive. One predicate covers both "absent" and "wrong kind": a `.sty`
-//! carrying only `\ProvidesClass` still lacks its *package* identifier.
-//!
-//! Caret: the identifier conventionally follows `\NeedsTeXFormat`, so the finding
-//! anchors on that declaration's range when present, else at the start of the file
-//! (byte `0`). **No autofix:** synthesizing a correct `\ProvidesPackage` line
-//! (placement, date, version) is judgment, not a mechanical correctness edit.
+//! Warn when a package or class source omits its matching identity command.
+//! LaTeX uses that declaration for logging and date checks. Restrict the
+//! check to `.sty` and `.cls` because `.dtx` files often hide the declaration
+//! inside guarded code. A fix would have to invent the intended metadata.
 
 use std::path::PathBuf;
 
@@ -34,7 +19,7 @@ const EXAMPLES: &[Example] = &[Example {
 pub struct MissingProvides;
 
 impl MissingProvides {
-    /// The `\Provides…` kind a file of this extension is expected to declare:
+    /// The `\Provides...` kind a file of this extension is expected to declare:
     /// `Package` for `.sty`, `Class` for `.cls`, and `None` (rule inert) for any
     /// other extension.
     fn expected_kind(path: &std::path::Path) -> Option<ProvidesKind> {
@@ -80,7 +65,7 @@ impl Rule for MissingProvides {
         let Some(expected) = Self::expected_kind(ctx.path) else {
             return;
         };
-        // Fire when there is no `\Provides…` of the expected kind: either none at
+        // Fire when there is no `\Provides...` of the expected kind: either none at
         // all, or one naming the wrong namespace.
         if ctx.model.provides().is_some_and(|p| p.kind == expected) {
             return;

@@ -1,14 +1,6 @@
-//! Fix application: turn a set of [`Fix`] edits into rewritten source text.
-//!
-//! Shared by `lint --fix` (CLI) and the LSP code-action path. Two entry points,
-//! both pure (they never read or write files):
-//!
-//! - [`apply_fixes`] rewrites a **single** source string. It is the fast path
-//!   for the overwhelmingly common single-file fix; a fix that reaches into
-//!   another file (any edit with [`Edit::path`] `Some`) is skipped here, since
-//!   one source cannot honor it.
-//! - [`apply_fixes_multi`] rewrites a **set** of files keyed by path, so a
-//!   cross-file fix lands atomically across all of them (or not at all).
+//! Apply diagnostic edits to in-memory source text. The CLI and language
+//! server share conflict handling so a fix either applies in full or is skipped.
+//! Use [`apply_fixes_multi`] for fixes that name files other than their origin.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -27,21 +19,13 @@ pub struct FixOutcome {
     pub skipped_conflicts: usize,
 }
 
-/// Apply `fixes` to `source`, returning the rewritten text.
+/// Rewrite one source string. Apply each accepted fix atomically in source
+/// order, skipping unsafe fixes unless requested. Invalid spans, overlapping
+/// edits, and cross-file targets count as skipped conflicts. Adjacent spans
+/// can both apply.
 ///
-/// `Unsafe` fixes are skipped unless `include_unsafe` is set. Remaining fixes
-/// are considered in source order (by their first edit) and applied
-/// **atomically**: a fix lands with all of its edits or not at all. A fix is
-/// dropped (counted in [`FixOutcome::skipped_conflicts`]) when it is malformed
-/// (no edits, a backwards or out-of-bounds span, or internally overlapping
-/// edits) or when any of its edits overlaps an edit of an already-accepted fix,
-/// so the output stays well-formed. Adjacent edits do not conflict. Accepted
-/// edits are spliced right-to-left so earlier byte offsets remain valid as
-/// later ones are rewritten.
-///
-/// A **cross-file** fix — any edit with [`Edit::path`] `Some` — is skipped here
-/// (counted in `skipped_conflicts`): a single source cannot honor it. Use
-/// [`apply_fixes_multi`] when the caller holds the whole file set.
+/// Splice accepted edits right to left to preserve earlier byte offsets.
+/// Use [`apply_fixes_multi`] for edits that name other files.
 pub fn apply_fixes(source: &str, fixes: &[Fix], include_unsafe: bool) -> FixOutcome {
     // Eligible fixes, sorted by their leading edit (then overall extent) so the
     // first-wins conflict policy is deterministic and position-ordered.
@@ -68,7 +52,7 @@ pub fn apply_fixes(source: &str, fixes: &[Fix], include_unsafe: bool) -> FixOutc
         // Drop malformed fixes defensively: empty, backwards or out-of-bounds
         // spans, or edits that overlap each other. A cross-file edit (one bound
         // to another file) can't apply against this lone source, so drop the
-        // whole fix here too — `apply_fixes_multi` is the path that honors it.
+        // whole fix here too - `apply_fixes_multi` is the path that honors it.
         let malformed = edits.is_empty()
             || edits.iter().any(|e| e.path.is_some())
             || edits
@@ -124,21 +108,13 @@ pub struct MultiFixOutcome {
     pub skipped_conflicts: usize,
 }
 
-/// Apply cross-file `fixes` to the file set `sources`, returning the rewritten
-/// text of every touched file.
+/// Apply fixes atomically across files and return the rewritten sources.
+/// In each fix, an edit without a path targets the origin file paired
+/// with that fix. Skip unsafe fixes unless requested. Missing files,
+/// invalid spans, and overlapping edits count as skipped conflicts.
 ///
-/// This is the multi-file generalization of [`apply_fixes`]. Each fix is paired
-/// with its **origin** path (the diagnostic's own file); an [`Edit`] with
-/// `path` `None` resolves to that origin, `Some(p)` to `p`. Fixes are applied
-/// **atomically across files**: a fix lands with all of its edits in all of
-/// their files, or not at all. A fix is dropped (counted in
-/// [`MultiFixOutcome::skipped_conflicts`]) when it is malformed (no edits, a
-/// backwards or out-of-bounds span, an edit whose resolved file is missing from
-/// `sources`, or two same-file edits that overlap each other) or when any of its
-/// edits overlaps an edit of an already-accepted fix in the same file. The
-/// first-wins order is deterministic: fixes sort by their lexicographically
-/// smallest resolved `(path, start, end)`. Accepted edits are spliced
-/// right-to-left within each file so earlier offsets stay valid.
+/// A fix's smallest resolved `(path, start, end)` determines its priority.
+/// Splice edits right to left within each file to preserve earlier offsets.
 pub fn apply_fixes_multi(
     sources: &HashMap<PathBuf, String>,
     fixes: &[(PathBuf, &Fix)],
@@ -299,7 +275,7 @@ mod tests {
     fn multi_edit_fix_is_atomic_on_conflict() {
         // The single-edit fix claims 0..2 first (it sorts earlier than the
         // multi-edit fix's leading edit at 1); the multi-edit fix's first edit
-        // then conflicts, so *neither* of its edits applies — not even the
+        // then conflicts, so *neither* of its edits applies - not even the
         // non-conflicting one at 6..8.
         let single = safe(0, 2, "Z");
         let multi = Fix::safe_edits(vec![Edit::new(1, 3, "X"), Edit::new(6, 8, "Y")], "pair");
@@ -394,7 +370,7 @@ mod tests {
     #[test]
     fn multi_cross_file_conflict_drops_whole_fix() {
         // First fix claims a.tex 0..1; a second fix whose *other-file* edit is
-        // fine but whose a.tex edit overlaps must drop entirely — atomicity spans
+        // fine but whose a.tex edit overlaps must drop entirely - atomicity spans
         // files, so b.tex is left untouched too.
         let a = PathBuf::from("a.tex");
         let b = PathBuf::from("b.tex");

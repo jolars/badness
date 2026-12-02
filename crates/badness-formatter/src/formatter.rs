@@ -1,9 +1,5 @@
-//! The formatter: parse → lower CST to a Wadler/Prettier [`Ir`](ir::Ir) → print.
-//!
-//! The MVP is an identity lowering (`format(x) == x`); see [`core`]. The IR
-//! engine (`ir`, `printer`, `style`, `context`) is a language-agnostic
-//! Wadler/Prettier layout engine; the LaTeX-specific part is the lowering in
-//! [`core`].
+//! The LaTeX formatter lowers a lossless CST to layout instructions in
+//! [`core`]. The language-independent printer renders those instructions.
 
 mod beamer;
 pub(crate) mod colspec;

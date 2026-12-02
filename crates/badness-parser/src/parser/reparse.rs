@@ -16,13 +16,13 @@
 //! # Design
 //!
 //! The tiers sit strictly **on top of** [`parse_with_declarations_resolved`] and
-//! [`lex_with`]. There is no incremental lexer, no token-stream reuse, no restarting
+//! `lex_with`. There is no incremental lexer, no token-stream reuse, no restarting
 //! the grammar at an offset:
 //!
 //! - the token tier relexes one leaf in isolation, proves the relex is a
 //!   single token of the same kind that joins to its neighbours the same way, and
-//!   splices with rowan's [`SyntaxToken::replace_with`], sharing every green node
-//!   off the leaf-to-root path — `O(depth)`, not `O(file)`;
+//!   splices with rowan's `SyntaxToken::replace_with`, sharing every green node
+//!   off the leaf-to-root path -- `O(depth)`, not `O(file)`;
 //! - the protected-body tier splices the same way, but proves it differently: a raw
 //!   capture cannot be relexed alone, so it relexes the leaf's whole enclosing node
 //!   with its delimiters and requires that to reproduce the tree's own tokens;
@@ -52,7 +52,7 @@ use crate::syntax::SyntaxNode;
 pub use crate::parser::edit::{Edit, apply_edits, diff_edit, try_apply_edits};
 
 /// Which tier produced a [`Reparsed`]. Surfaced for tests and benchmarks, which
-/// assert the tier a scenario reaches — a grammar change that silently downgrades
+/// assert the tier a scenario reaches -- a grammar change that silently downgrades
 /// one should fail loudly rather than quietly show up as a slower number.
 ///
 /// Ordered cheapest-first, so a chain can report the most expensive tier any of its
@@ -83,7 +83,7 @@ pub struct Reparsed {
 /// The previous parse a reparse splices against.
 ///
 /// `ctx` is the context the tree was parsed under, from
-/// [`parse_with_declarations_resolved`] — a tier that relexes a fragment must use
+/// [`parse_with_declarations_resolved`] -- a tier that relexes a fragment must use
 /// the same one, or a `\newcommand` the definition scan found makes the fragment's
 /// tokens disagree with the tree's. `config` and `declared` are the parse's other
 /// two inputs, needed to reproduce it exactly.
@@ -147,7 +147,7 @@ pub fn reparse(base: &ReparseBase<'_>, edit: &Edit, new_text: &str) -> Option<Re
 }
 
 /// [`reparse`] for a chain of edits, each expressed against the text its
-/// predecessors produced — the shape an LSP `didChange` batch arrives in.
+/// predecessors produced -- the shape an LSP `didChange` batch arrives in.
 ///
 /// Replaying the chain is not the same as collapsing it: a diff of scattered edits
 /// spans everything between them, which a cost guard declines outright, while the
@@ -202,10 +202,8 @@ pub fn reparse_edits(base: &ReparseBase<'_>, edits: &[Edit], new_text: &str) -> 
     })
 }
 
-/// The tier ladder for one already-validated edit, cheapest first.
-///
-/// Each tier lands here as an `.or_else` and returns through [`finish`], so none
-/// can skip the length check or the oracle.
+/// Try the tiers in increasing order of cost. Route every result through
+/// [`finish`] to check the length and verify equivalence in debug builds.
 fn reparse_one(base: &ReparseBase<'_>, edit: &Edit, new_text: &str) -> Option<Reparsed> {
     token::reparse_token(base, edit, new_text)
         .or_else(|| protected::reparse_protected(base, edit, new_text))
@@ -213,19 +211,8 @@ fn reparse_one(base: &ReparseBase<'_>, edit: &Edit, new_text: &str) -> Option<Re
         .or_else(|| region::reparse_region(base, edit, new_text))
 }
 
-/// The single exit for every tier.
-///
-/// Routing all of them through one function is deliberate: a tier cannot return a
-/// result without paying the every-build length check and the debug oracle, so
-/// "did the new tier remember to verify?" is not a question a reviewer has to ask.
-///
-/// The length check is the release-build backstop. The oracle below is
-/// `debug_assertions`-only because it costs a full parse, which would defeat the
-/// point in the build that ships — but that is also the build whose formatter
-/// rewrites the user's file, so *something* must hold there. A tree that does not
-/// span exactly its text is the cheap, `O(1)`, always-affordable half of the
-/// invariant, and it catches the whole class of offset-arithmetic bugs a splice can
-/// have. It *falls back* rather than panicking, per the refusal-first contract.
+/// Check the replacement's width in all builds. Re-run the full parser only
+/// in debug builds because its cost would defeat incremental parsing.
 fn finish(
     green: GreenNode,
     errors: Vec<SyntaxError>,
@@ -245,7 +232,7 @@ fn finish(
     Some(out)
 }
 
-/// Whether `green` spans exactly `text`. `O(1)` — rowan stores the width.
+/// Whether `green` spans exactly `text`. `O(1)` -- rowan stores the width.
 fn spans_its_text(green: &GreenNode, text: &str) -> bool {
     usize::from(green.text_len()) == text.len()
 }
@@ -274,12 +261,8 @@ pub fn fingerprint(node: &SyntaxNode) -> String {
     out
 }
 
-/// Assert the governing invariant on a result about to be returned.
-///
-/// **Every failure here is an incremental-parser bug whose fix is a new
-/// bail-to-full-parse condition, never a relaxation of this assert.** If a tier
-/// produces a tree a full parse would not, the tier does not understand the
-/// construct it just spliced, and the honest repair is to stop claiming it does.
+/// Check a splice against a full parse. If they differ, the tier needs a
+/// stronger locality check so it can fall back for this edit.
 #[cfg(debug_assertions)]
 fn assert_matches_full_parse(result: &Reparsed, base: &ReparseBase<'_>, new_text: &str) {
     let full = full_parse(base, new_text);

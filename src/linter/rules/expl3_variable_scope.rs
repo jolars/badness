@@ -1,4 +1,5 @@
-//! Report local assignments to global variables and global assignments to local variables in recognized nested expl3 code.
+//! Check assignment scope in nested expl3 code, where local and global
+//! assignments can give the variable different lifetimes.
 
 use crate::linter::diagnostic::Diagnostic;
 use crate::linter::expl3::VariableFinding;

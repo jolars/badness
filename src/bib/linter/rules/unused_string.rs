@@ -1,15 +1,6 @@
-//! `unused-string`: an `@string{ name = … }` macro never referenced by any field
-//! value in the file.
-//!
-//! Built on [`Model::unused_string_defs`](crate::bib::semantic::Model::unused_string_defs).
-//! A [`Severity::Warning`]; report-only (deleting the definition is a meaning-level
-//! edit we leave to the author).
-//!
-//! **Single-file caveat:** in a multi-file bibliography a `@string` defined here may
-//! be referenced from another `.bib`, so this can false-positive across files. The
-//! cross-file gate (like `undefined-ref`) lands with project-level bib resolution in
-//! Phase 4; until then the rule is sound for the common self-contained `.bib`, which
-//! is exactly where an unused macro is worth surfacing.
+//! Warn about string definitions with no reference in the same
+//! bibliography. The macro may still be used by another file, so leave
+//! the decision to remove it to the author.
 
 use std::path::PathBuf;
 

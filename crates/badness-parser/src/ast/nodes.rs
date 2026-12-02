@@ -13,7 +13,7 @@ use crate::syntax::{SyntaxKind, SyntaxNode};
 /// Declares a newtype wrapper over a `SyntaxNode` of exactly one `SyntaxKind`,
 /// implementing [`AstNode`]. Only the *identity* (`can_cast`/`cast`/`syntax`) is
 /// generated; every accessor is hand-written in a separate `impl` block. This is
-/// ordinary in-tree Rust, not codegen — no build step, no generated artifacts.
+/// ordinary in-tree Rust, not codegen -- no build step, no generated artifacts.
 macro_rules! ast_node {
     ($(#[$meta:meta])* $name:ident, $kind:ident) => {
         $(#[$meta])*
@@ -43,11 +43,11 @@ ast_node!(
     Command, COMMAND
 );
 ast_node!(
-    /// A `{ … }` group — an argument, or a nested brace group.
+    /// A `{ ... }` group -- an argument, or a nested brace group.
     Group, GROUP
 );
 ast_node!(
-    /// A `[ … ]` optional argument.
+    /// A `[ ... ]` optional argument.
     Optional, OPTIONAL
 );
 ast_node!(
@@ -63,11 +63,11 @@ ast_node!(
     End, END
 );
 ast_node!(
-    /// A `\begin{…} … \end{…}` environment.
+    /// A `\begin{...} ... \end{...}` environment.
     Environment, ENVIRONMENT
 );
 ast_node!(
-    /// An `\if… … \else … \or … \fi` conditional the shape gate paired.
+    /// An `\if... ... \else ... \or ... \fi` conditional the shape gate paired.
     Conditional, CONDITIONAL
 );
 ast_node!(
@@ -101,7 +101,7 @@ impl Command {
     }
 
     /// The `n`-th `GROUP` argument, if present. Filters `GROUP` only, so `OPTIONAL`
-    /// arguments do *not* shift brace indexing (`\cmd[o]{a}` → `nth_group(0)` is
+    /// arguments do *not* shift brace indexing (`\cmd[o]{a}` -> `nth_group(0)` is
     /// `{a}`).
     pub fn nth_group(&self, n: usize) -> Option<Group> {
         self.groups().nth(n)
@@ -119,23 +119,23 @@ impl Command {
 
     /// The literal text inside the `n`-th `GROUP` argument, braces dropped. Returns
     /// `None` when there is no `n`-th group or it holds non-token content (a nested
-    /// command — not a flat literal). See [`Group::inner_text`].
+    /// command -- not a flat literal). See [`Group::inner_text`].
     pub fn nth_group_text(&self, n: usize) -> Option<SmolStr> {
         self.nth_group(n)?.inner_text()
     }
 
     /// The byte range of the content *inside* the `n`-th `GROUP` argument together
-    /// with that inner text — the location-aware counterpart to
+    /// with that inner text -- the location-aware counterpart to
     /// [`Command::nth_group_text`]. See [`Group::inner`].
     pub fn nth_group_inner(&self, n: usize) -> Option<(TextRange, SmolStr)> {
         self.nth_group(n)?.inner()
     }
 
     /// The byte range of this command spanning its control word through the end of
-    /// its *first* `{…}` group — e.g. `\label{key}` up to the closing brace of
+    /// its *first* `{...}` group -- e.g. `\label{key}` up to the closing brace of
     /// `{key}`. Deliberately not [`SyntaxNode::text_range`], which the greedy parser
     /// may stretch over a *second* group it attached without knowing arity
-    /// (`\label{a}\n{…}`; decision #8). Falls back to the full command range when the
+    /// (`\label{a}\n{...}`). Falls back to the full command range when the
     /// first group is absent.
     pub fn first_group_range(&self) -> TextRange {
         match self.nth_group(0) {
@@ -150,17 +150,17 @@ impl Command {
 
 impl Group {
     /// The literal text inside this group, with the enclosing braces dropped.
-    /// Concatenates the inner token text so content split across `WORD`/`.`/`/`/…
+    /// Concatenates the inner token text so content split across `WORD`/`.`/`/`/...
     /// tokens (e.g. `chapters/my_file`, `sec:intro`) reassembles. Returns `None` when
-    /// the group holds non-token content (a nested command — not a flat literal) or a
-    /// parameter token (`\ref{#1}`, `\eqref{##1}` — a macro-parameter template whose
+    /// the group holds non-token content (a nested command -- not a flat literal) or a
+    /// parameter token (`\ref{#1}`, `\eqref{##1}` -- a macro-parameter template whose
     /// literal value exists only at expansion time).
     pub fn inner_text(&self) -> Option<SmolStr> {
         Some(flat_inner(&self.syntax)?.text)
     }
 
     /// The byte range of the content *inside* this group (the span between the
-    /// braces) together with that inner text — the location-aware counterpart to
+    /// braces) together with that inner text -- the location-aware counterpart to
     /// [`Group::inner_text`]. The inner range runs from the first inner token's start
     /// to the last inner token's end; an empty group (`{}`) yields a zero-width range
     /// just after the `{`. Returns `None` under the same conditions as
@@ -175,7 +175,7 @@ impl Group {
     }
 
     /// The raw inner source of this group with its outer braces dropped, but *all*
-    /// interior text preserved — nested `{…}` braces included. Unlike
+    /// interior text preserved -- nested `{...}` braces included. Unlike
     /// [`Group::inner_text`], which bails on nested nodes, this reconstructs the
     /// verbatim content needed for an xparse argument spec like `{m O{0} m}` (whose
     /// `{0}` default parses as a nested `GROUP`). Trivia is kept verbatim; the caller
@@ -198,7 +198,7 @@ impl Group {
 }
 
 impl Optional {
-    /// The byte range and literal text inside a closed `[…]` argument.
+    /// The byte range and literal text inside a closed `[...]` argument.
     /// Like [`Group::inner`], rejects nested nodes and parameter tokens.
     pub fn inner(&self) -> Option<(TextRange, SmolStr)> {
         if self.syntax.last_child_or_token()?.kind() != SyntaxKind::R_BRACKET {
@@ -209,11 +209,10 @@ impl Optional {
 }
 
 /// The shared body of [`Group::inner_source`], kept kind-agnostic so the
-/// free-function shim can call it on any node — an xparse default like `O{0}` parses
+/// free-function shim can call it on any node -- an xparse default like `O{0}` parses
 /// its `{0}` as a nested group but a top-level default body may be an `OPTIONAL`
 /// rather than a `GROUP`. Concatenates all descendant token text, then drops a single
-/// leading `{` and trailing `}` if present (a bracket-delimited `OPTIONAL` keeps its
-/// brackets, matching the pre-wrapper behavior).
+/// leading `{` and trailing `}` if present. An `OPTIONAL` keeps its brackets.
 pub(crate) fn inner_source_of(node: &SyntaxNode) -> String {
     let mut text = String::new();
     for element in node.descendants_with_tokens() {
@@ -226,14 +225,14 @@ pub(crate) fn inner_source_of(node: &SyntaxNode) -> String {
 }
 
 impl NameGroup {
-    /// The environment name — the literal text of this `NAME_GROUP`, braces dropped.
+    /// The environment name -- the literal text of this `NAME_GROUP`, braces dropped.
     /// Returns `None` when it holds non-token content or a parameter token.
     pub fn text(&self) -> Option<String> {
         Some(flat_inner(&self.syntax)?.text.to_string())
     }
 
     /// The byte range of the name *inside* this `NAME_GROUP` (the span between the
-    /// braces) — the location-aware counterpart to [`NameGroup::text`]. Returns
+    /// braces) -- the location-aware counterpart to [`NameGroup::text`]. Returns
     /// `None` when it holds a nested node or parameter token, or the name is empty
     /// (`\begin{}`, nothing to highlight).
     pub fn range(&self) -> Option<TextRange> {
@@ -319,10 +318,8 @@ impl Begin {
     /// The environment name (braces dropped), or `None` for a malformed `\begin`.
     ///
     /// A `BEGIN` opened by an *environment alias* (`\bea`, issue #109) carries no
-    /// `NAME_GROUP` at all — the whole node is the bare control word — so the name
-    /// falls back to that word with its `\` stripped. Positional and meaning-free,
-    /// per decision #10: it reads the name from wherever the tree puts it and looks
-    /// nothing up. `Signatures::environment` is what maps `bea` on to the target's
+    /// `NAME_GROUP` at all -- the whole node is the bare control word -- so the name
+    /// falls back to that word with its `\` stripped. Reads only the spelling in the CST. `Signatures::environment` is what maps `bea` on to the target's
     /// curated behavior.
     ///
     /// The fallback is guarded on the head *not* being `\begin`, so the malformed
@@ -335,8 +332,8 @@ impl Begin {
         }
     }
 
-    /// Whether this `BEGIN` is an *environment-alias* delimiter — a bare control
-    /// word standing in for `\begin{X}` — rather than a spelled-out `\begin{X}`.
+    /// Whether this `BEGIN` is an *environment-alias* delimiter -- a bare control
+    /// word standing in for `\begin{X}` -- rather than a spelled-out `\begin{X}`.
     ///
     /// Purely structural (no `NAME_GROUP`, head is not `\begin`), like every other
     /// accessor here. It exists because [`name`](Self::name) makes the two shapes
@@ -372,12 +369,12 @@ impl End {
 }
 
 impl Environment {
-    /// The `\begin{…}` node, replacing the raw `children().find(==BEGIN)` idiom.
+    /// The `\begin{...}` node, replacing the raw `children().find(==BEGIN)` idiom.
     pub fn begin(&self) -> Option<Begin> {
         child::<Begin>(&self.syntax)
     }
 
-    /// The `\end{…}` node.
+    /// The `\end{...}` node.
     pub fn end(&self) -> Option<End> {
         child::<End>(&self.syntax)
     }
@@ -389,7 +386,7 @@ impl Environment {
 }
 
 impl Conditional {
-    /// The branches, in source order — at least one, since the grammar opens a
+    /// The branches, in source order -- at least one, since the grammar opens a
     /// branch before the opener.
     pub fn branches(&self) -> impl Iterator<Item = ConditionalBranch> {
         children::<ConditionalBranch>(&self.syntax)
@@ -398,7 +395,7 @@ impl Conditional {
     /// The closing `\fi`, read *positionally* as the last child node rather than
     /// by matching the name: which control word closes a conditional is the
     /// grammar's call, and re-deciding it here would be the same meaning check
-    /// twice (decision #10). `None` only if the gate's guarantee is ever broken,
+    /// twice. `None` only if the gate's guarantee is ever broken,
     /// which callers must tolerate rather than assume away.
     pub fn closer(&self) -> Option<Command> {
         self.syntax.last_child().and_then(Command::cast)
@@ -406,7 +403,7 @@ impl Conditional {
 }
 
 impl ConditionalBranch {
-    /// The leading `\if…`/`\else`/`\or` control word of this branch, if it opens
+    /// The leading `\if...`/`\else`/`\or` control word of this branch, if it opens
     /// with one. Positional: the first child node, cast to a `COMMAND`.
     pub fn head(&self) -> Option<Command> {
         self.syntax.first_child().and_then(Command::cast)

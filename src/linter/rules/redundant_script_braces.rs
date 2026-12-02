@@ -120,7 +120,7 @@ fn strippable_script_arg(group: &SyntaxNode, ctx: &RuleContext<'_>) -> bool {
         )
     });
     let Some(only) = inner.next() else {
-        return false; // empty `{}` — nothing to strip
+        return false; // empty `{}` - nothing to strip
     };
     if inner.next().is_some() {
         return false; // more than one token between the braces

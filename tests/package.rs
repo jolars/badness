@@ -125,7 +125,7 @@ fn scope_signatures_document_definition_wins() {
 #[test]
 fn scope_signatures_falls_back_to_dtx_source() {
     // `\usepackage{mypkg}` has no generated `mypkg.sty`, only the `.dtx` literate
-    // source — resolution falls back to it and scans the def in its `macrocode`.
+    // source - resolution falls back to it and scans the def in its `macrocode`.
     let mut db = IncrementalDatabase::default();
     let main = db.upsert_file(
         Path::new("/proj/main.tex"),
@@ -147,7 +147,7 @@ fn scope_signatures_falls_back_to_dtx_source() {
 
 #[test]
 fn scope_signatures_prefers_sty_over_dtx() {
-    // Both a generated `mypkg.sty` and its `mypkg.dtx` are members — the generated
+    // Both a generated `mypkg.sty` and its `mypkg.dtx` are members - the generated
     // file wins, so the document sees the `.sty`'s 1-arg \myfoo.
     let mut db = IncrementalDatabase::default();
     let main = db.upsert_file(

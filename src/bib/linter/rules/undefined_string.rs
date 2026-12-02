@@ -1,16 +1,6 @@
-//! `undefined-string`: an `@string` *use* that matches no definition in the file
-//! (nor a predefined month macro `jan`..`dec`).
-//!
-//! Built on [`Model::undefined_string_uses`](crate::bib::semantic::Model::undefined_string_uses),
-//! which the resolve pass already computes against in-file `@string` defs plus the
-//! twelve month macros. A [`Severity::Warning`]; report-only (the fix is to define
-//! the macro or correct the name, a meaning-level edit left to the author).
-//!
-//! **Single-file caveat:** in a multi-file bibliography the macro may be defined in
-//! another `.bib`, so this can false-positive across files — the same trade-off
-//! [`unused-string`](super::unused_string) carries. It is sound for the common
-//! self-contained `.bib`, which is where a typo'd or undefined macro is worth
-//! surfacing. A cross-file `@string` resolver is out of scope for this slice.
+//! Warn when a string macro has no definition in this file and is not one
+//! of the predefined month macros. Definitions in other bibliography
+//! files are outside this check, so a valid cross-file use can still warn.
 
 use std::path::PathBuf;
 

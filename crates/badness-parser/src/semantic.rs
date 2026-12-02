@@ -55,13 +55,13 @@ pub struct SemanticModel {
     pub(crate) labels: Vec<LabelDef>,
     pub(crate) refs: Vec<LabelRef>,
     pub(crate) citations: Vec<CitationRef>,
-    /// Glossary/acronym key definitions (`\newglossaryentry`, `\newacronym`, …).
+    /// Glossary/acronym key definitions (`\newglossaryentry`, `\newacronym`, ...).
     pub(crate) glossary_defs: Vec<GlossaryDef>,
     /// Color-name definitions (`\definecolor`, `\providecolor`, `\colorlet`),
     /// offered by color-name completion alongside the built-in list.
     pub(crate) color_defs: Vec<ColorDef>,
     /// Whether the file contains a `\nocite{*}` wildcard, which pulls every entry
-    /// of the bibliography into the document — so `undefined-citation` cannot flag
+    /// of the bibliography into the document -- so `undefined-citation` cannot flag
     /// anything in its namespace.
     pub(crate) nocite_all: bool,
     /// The file's own `\ProvidesPackage`/`\ProvidesClass`/`\ProvidesFile` (or expl3
@@ -102,13 +102,13 @@ impl SemanticModel {
         &self.refs
     }
 
-    /// The citation uses (`\cite`/`\parencite`/… keys) in this file.
+    /// The citation uses (`\cite`/`\parencite`/... keys) in this file.
     pub fn citations(&self) -> &[CitationRef] {
         &self.citations
     }
 
     /// Whether `name` is a command whose arguments hold opaque keys rather than
-    /// typeset text — a curated one ([`builder::key_argument_command`]) or a
+    /// typeset text -- a curated one ([`builder::key_argument_command`]) or a
     /// project-declared alias of one.
     ///
     /// Answered by *name*, not by the ranges collected into [`refs`](Self::refs)
@@ -119,7 +119,7 @@ impl SemanticModel {
         builder::key_argument_command(name) || self.declared_key_commands.contains(name)
     }
 
-    /// The glossary/acronym key definitions (`\newglossaryentry`/`\newacronym`/…)
+    /// The glossary/acronym key definitions (`\newglossaryentry`/`\newacronym`/...)
     /// in this file.
     pub fn glossary_defs(&self) -> &[GlossaryDef] {
         &self.glossary_defs

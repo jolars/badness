@@ -1,24 +1,7 @@
-//! `undefined-ref`: a `\ref`-family key that matches no label definition in its
-//! document's label namespace.
-//!
-//! This is the one cross-file rule that needs a soundness gate. Flagging "defined
-//! nowhere" is only safe when the analyzed namespace is **complete**: adding a
-//! file can only *define* more keys, so a false positive arises exactly when a
-//! defining file is missing. Two gates close that gap (both from
-//! [`ResolvedLabels`]):
-//!
-//! - **closed** — every include in the namespace resolves to an analyzed member
-//!   (no dynamic `\input{#1}`, no `\input` of a file outside the set), so no
-//!   opaque file could hold the label.
-//! - **rooted** — the namespace contains a document root (`\documentclass` /
-//!   `\begin{document}`). A bare chapter fragment opened on its own, whose labels
-//!   live in the main document, is therefore never flagged.
-//!
-//! Inert when no [`ResolvedLabels`] is available (stdin, or the language server
-//! today). Labels defined by packages/classes are still out of reach and remain a
-//! known false-positive source; `Severity::Warning` keeps that conservative.
-//!
-//! [`ResolvedLabels`]: crate::project::ResolvedLabels
+//! Report unresolved reference keys only in a rooted namespace with all
+//! source includes resolved. A chapter opened on its own may refer to labels
+//! in the unseen main document. Labels produced by package or class code can
+//! remain invisible to static analysis, so the finding is a warning.
 
 use std::path::PathBuf;
 

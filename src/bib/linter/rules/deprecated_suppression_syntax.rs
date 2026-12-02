@@ -1,9 +1,5 @@
-//! `deprecated-suppression-syntax`: retired BibTeX suppression directives.
-//!
-//! The suppression pass retains the parsed directive and its family-name range.
-//! This whole-file rule reports that fact and safely replaces only the retired
-//! family name and verb, leaving the enclosing entry, selector, and reason
-//! untouched.
+//! Use the parsed directive range to update retired spellings without
+//! changing the directive's target or reason.
 
 use std::path::PathBuf;
 

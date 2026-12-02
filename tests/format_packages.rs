@@ -1,7 +1,7 @@
 //! End-to-end test that the CLI formatter pulls a local package's signatures into
 //! scope: a package-defined environment's arity changes how its `\begin` arguments
-//! are laid out. Exercises `format_file_with_packages` → `DiskPackageSource` →
-//! `collect_package_signatures` → the formatter's environment-arity lowering.
+//! are laid out. Exercises `format_file_with_packages` -> `DiskPackageSource` ->
+//! `collect_package_signatures` -> the formatter's environment-arity lowering.
 
 use std::fs;
 
@@ -39,7 +39,7 @@ fn local_package_environment_arity_glues_begin_argument() {
     );
 
     // Without the package on disk, `myenv` is unknown (arity 0), so the argument is
-    // not glued — the two outputs differ, proving the package drove the change.
+    // not glued - the two outputs differ, proving the package drove the change.
     let without_pkg =
         format_with_style_flavored(DOC, FormatStyle::default(), LatexFlavor::Document)
             .expect("formats cleanly");
@@ -52,7 +52,7 @@ fn format_never_reads_the_aux_file() {
     // Hermeticism guard (the `.aux` analog of the TEXMF guard in
     // `semantic::load`): the compile's `.aux` feeds LSP label hover and document
     // symbols only. `badness format` output must be byte-identical whether or not
-    // a sibling `.aux` exists — otherwise formatting would depend on whether the
+    // a sibling `.aux` exists - otherwise formatting would depend on whether the
     // user last compiled, breaking the deterministic-formatting tenet.
     let dir = tempfile::tempdir().unwrap();
     let main = dir.path().join("main.tex");

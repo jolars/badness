@@ -1,20 +1,10 @@
-//! `duplicate-label`: a label key defined more than once in the same label
-//! namespace—within one file, or across files that share a document (the
-//! cross-file branch, when a [`ResolvedLabels`] is available).
+//! Warn when a label is repeated within one document namespace. A cross-file
+//! duplicate is conclusive even if some includes are unresolved, since both
+//! definitions are already known.
 //!
-//! LaTeX itself only *warns* on multiply-defined labels (and silently uses the
-//! last), so this is a [`Severity::Warning`], not an error. The cross-file branch
-//! needs no closed/rooted gate: a key defined in two analyzed files is a true
-//! duplicate regardless of any unanalyzed includes (adding files only reveals
-//! *more* duplicates).
-//!
-//! **Conditional certainty (intra-file).** A definition is flagged only when
-//! a prior definition has an identical or enclosing conditional path, according
-//! to the shared [`crate::linter::conditional`] pre-pass. The related location
-//! points at the first such guaranteed prior. Unrelated conditional paths stay
-//! quiet. Cross-file resolution retains its name-only namespace policy.
-//!
-//! [`ResolvedLabels`]: crate::project::ResolvedLabels
+//! Within a file, require an earlier definition on the same or an enclosing
+//! conditional path. The earlier definition must execute whenever the later
+//! one does. Cross-file resolution tracks names and files only.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -75,8 +65,6 @@ impl Rule for DuplicateLabel {
             let (message, related) = match guaranteed {
                 Some(first) => (
                     Some(format!("label `{}` is defined more than once", label.name)),
-                    // The secondary points at the first guaranteed prior definition,
-                    // in this file.
                     vec![RelatedInfo {
                         path: ctx.path.to_path_buf(),
                         start: usize::from(first.start()),
@@ -109,16 +97,9 @@ impl Rule for DuplicateLabel {
     }
 }
 
-/// The cross-file finding when `name` is defined in another file of `ctx.path`'s
-/// namespace: an "also defined in …" message plus one file-level [`RelatedInfo`]
-/// per other definer. `None` when `name` is unique across files. Other definers
-/// are sorted (from [`ResolvedLabels`]) so both message and related list are
-/// deterministic.
-///
-/// The related locations are **file-level** (a `0..0` range pointing at the
-/// file's start): [`ResolvedLabels`] tracks which files define a label, not the
-/// definition's byte range, and it stays that way deliberately (the name-only
-/// `file_labels` firewall keeps cross-file resolution stable under prose edits).
+/// Report each other defining file in deterministic order. Use file-level
+/// related locations because tracking label names without byte ranges
+/// lets prose edits reuse the cross-file resolution.
 fn cross_file_finding(
     ctx: &RuleContext<'_>,
     resolution: &crate::project::ResolvedLabels,
@@ -235,7 +216,7 @@ mod tests {
         assert_eq!(findings("\\label{a}\\label{a}\\label{a}\n").len(), 2);
     }
 
-    // --- Conditional branch exclusivity -------------------------------------
+    // Conditional branches.
 
     #[test]
     fn if_else_branches_are_not_flagged() {
@@ -311,7 +292,7 @@ mod tests {
         );
     }
 
-    // --- Cross-file branch (needs a `ResolvedLabels`) -----------------------
+    // Cross-file label resolution.
 
     use crate::project::ResolvedLabels;
     use crate::project::graph::{FileFacts, IncludeGraph};

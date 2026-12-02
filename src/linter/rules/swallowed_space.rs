@@ -1,38 +1,10 @@
-//! `swallowed-space`: a text-producing control word directly followed by a
-//! space that TeX eats, gluing the macro's output to the next word
-//! (`\LaTeX is` renders "LaTeXis") (ChkTeX 1).
+//! TeX consumes the space after a control word, so `\LaTeX is` joins the
+//! words in print (ChkTeX 1). Inserting an empty group preserves the
+//! interword space. The fix is unsafe because it changes typeset output.
 //!
-//! When TeX tokenizes a *control word* (a backslash plus letters) it discards
-//! any spaces that follow, so the space in `\LaTeX is` never reaches the output
-//! and the two run together. The fix inserts `{}` right after the control word
-//! (`\LaTeX{} is`): the empty group ends the control word, and the following
-//! space is then an ordinary interword space.
-//!
-//! Scope is deliberately narrow: only a curated set of **argument-less,
-//! text-producing** macros (the TeX-family logos) is flagged. For those, a
-//! swallowed space before a following word is essentially always a mistake. A
-//! macro that takes an argument is a different shape (`\foo bar` grabs `b` as the
-//! argument, not "a swallowed space before text"), and we would need meaning we
-//! do not model to tell the two apart, so those stay out of scope (a false
-//! negative, which tenet-style conservatism prefers to a false positive). The
-//! rule also fires only in text mode — in math the inter-token space is
-//! insignificant, so nothing visible changes.
-//!
-//! The following token must be a word beginning with an alphanumeric character:
-//! only then does the glue produce visibly wrong output. A following punctuation
-//! mark (`\LaTeX .` -> "LaTeX.") is exactly what the author wanted, so it is left
-//! alone.
-//!
-//! The fix is `Unsafe` (like the sibling spacing rules `missing-nonbreaking-space`
-//! and `math-operator-name`): inserting `{}` changes the typeset output — that is
-//! the whole point — so `--fix` leaves it alone while `--unsafe-fixes` and the
-//! editor code action apply it. It is still correct by construction (tenet 1): an
-//! empty `{}` is valid wherever a control word ends, so the result re-parses and
-//! stays lossless.
-//!
-//! The macro table lives here, not in `data/signatures.json`: "this logo swallows
-//! a following space" is a lint judgment, not the structural arity/verbatim fact
-//! the signature DB carries (AGENTS.md core decision #2).
+//! Limit the check to argumentless logos followed by an alphanumeric word.
+//! A command that takes an argument may consume the next token, and a
+//! following punctuation mark generally belongs against the logo.
 
 use std::path::PathBuf;
 
@@ -111,16 +83,16 @@ impl Rule for SwallowedSpace {
             return;
         }
         // The `CONTROL_WORD` token is the command's first token; the token
-        // directly after it must be a same-line space. Anything else — a `{`
-        // (already `\LaTeX{}`), a `\ ` control symbol, a `~`, or a newline —
+        // directly after it must be a same-line space. Anything else - a `{`
+        // (already `\LaTeX{}`), a `\ ` control symbol, a `~`, or a newline -
         // means the space is not swallowed, so we skip.
         let Some(control_word) = child_token::<ControlWord>(command) else {
             return;
         };
         // A logo glued to a preceding word with no space (`Con\TeX t`) is the
         // compound-logo idiom: the author appends the leading run to the logo and
-        // *wants* the trailing space swallowed to attach the tail. Flagging it — and
-        // the `\TeX{} t` fix, which typesets a visible "ConTeX t" — is a false
+        // *wants* the trailing space swallowed to attach the tail. Flagging it - and
+        // the `\TeX{} t` fix, which typesets a visible "ConTeX t" - is a false
         // positive, so a left-abutting `WORD` gates the rule out.
         if control_word
             .syntax()
@@ -153,11 +125,8 @@ impl Rule for SwallowedSpace {
         let range = space.text_range();
         let start = usize::from(range.start());
         let end = usize::from(range.end());
-        // Insert `{}` at the control word's end (== the space's start): a
-        // zero-width splice ending the macro name so the following space becomes
-        // an ordinary interword space. Correct by construction (tenet 1): an empty
-        // group is valid here, so the result re-parses and stays lossless. Unsafe
-        // because it changes the typeset output.
+        // The empty group gives the following space a token boundary so TeX
+        // keeps it as an interword space.
         let fix = Fix::unsafe_(
             start,
             start,
@@ -249,7 +218,7 @@ mod tests {
 
     #[test]
     fn following_punctuation_is_clean() {
-        // `\LaTeX .` renders "LaTeX." — the swallowed space is what the author
+        // `\LaTeX .` renders "LaTeX." - the swallowed space is what the author
         // wanted, so do not flag.
         assert!(findings("\\LaTeX .\n").is_empty());
     }
@@ -277,7 +246,7 @@ mod tests {
     fn compound_logo_with_left_abutting_word_is_clean() {
         // `Con\TeX t` is the ConTeXt-logo idiom: the leading `Con` is glued to the
         // logo with no space, and the trailing ` t` is *deliberately* swallowed to
-        // append "t" — flagging it (and the unsafe `\TeX{} t` fix, which prints a
+        // append "t" - flagging it (and the unsafe `\TeX{} t` fix, which prints a
         // visible "ConTeX t") is a false positive.
         assert!(findings("Con\\TeX t\n").is_empty());
         assert!(findings("The Con\\TeX t format\n").is_empty());

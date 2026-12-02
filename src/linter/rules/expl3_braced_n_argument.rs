@@ -1,4 +1,6 @@
-//! Report braced operands in literal expl3 N slots.
+//! An expl3 `N` slot expects a bare token. Report a braced argument
+//! without editing it because stripping the group can change what TeX
+//! supplies to the call.
 
 use crate::ast::{AstNode, Command};
 use crate::linter::diagnostic::Diagnostic;

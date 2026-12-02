@@ -1,16 +1,5 @@
-//! `textDocument/selectionRange` computation: a pure single-file CST walk producing,
-//! for each cursor position, the nested "expand selection" chain that grows outward
-//! through the syntax hierarchy (token -> group -> argument -> command -> environment
-//! -> ... -> root). No semantic model and no workspace lookup, so it runs straight on
-//! the read pool like the folding outline.
-//!
-//! The chain is exactly the CST ancestor stack: the leaf token at the cursor, then
-//! every enclosing node up to and including `ROOT`. Because the enclosing-environment
-//! stack is a subsequence of those ancestors, this subsumes texlab's `findEnvironments`
-//! command for free (AGENTS.md / TODO.md). We add no kind filtering—the tree's own
-//! nesting is the intended granularity—and only collapse consecutive equal ranges
-//! (a `COMMAND` and its sole `ARGUMENT` often share a span) so each step strictly
-//! widens, as clients expect.
+//! Use the CST ancestor chain for expand selection. A parent can share its
+//! child's span, so collapse equal ranges to ensure every step widens.
 
 use lsp_types::{Position, Range, SelectionRange};
 use rowan::{TextRange, TextSize, TokenAtOffset};
@@ -32,9 +21,6 @@ pub(crate) fn selection_ranges(
         .collect()
 }
 
-/// The single expand-selection chain at `pos`: the leaf token's range followed by
-/// every ancestor's range up to `ROOT`, deduplicated to strictly-widening steps and
-/// folded into a `SelectionRange` linked from innermost to outermost.
 fn selection_range_at(root: &SyntaxNode, idx: &LineIndex, pos: Position) -> SelectionRange {
     let offset = idx.offset_at(pos.line, pos.character);
     let at = TextSize::new(offset.min(u32::MAX as usize) as u32);
@@ -74,7 +60,6 @@ fn selection_range_at(root: &SyntaxNode, idx: &LineIndex, pos: Position) -> Sele
     *current.expect("chain always contains the root range")
 }
 
-/// Push `tok`'s range, then every ancestor's range up to and including `ROOT`.
 fn push_token_chain(tok: &SyntaxToken, ranges: &mut Vec<TextRange>) {
     ranges.push(tok.text_range());
     ranges.extend(tok.parent_ancestors().map(|n| n.text_range()));
@@ -138,17 +123,15 @@ mod tests {
 
     #[test]
     fn command_argument_expands_group_to_command_to_root() {
-        // \section{Intro}\n — cursor on the 'n' of Intro (byte 10).
+        // \section{Intro}\n -- cursor on the 'n' of Intro (byte 10).
         let src = "\\section{Intro}\n";
         let c = chain(src, 0, 10);
         assert_strictly_nested(&c);
-        // Innermost is the WORD "Intro" (chars 9..14).
         assert_eq!(
             c[0],
             ((0, 9), (0, 14)),
             "innermost is the title word: {c:?}"
         );
-        // A GROUP {Intro} (8..15) and the whole \section command (0..15) sit between.
         assert!(
             c.contains(&((0, 8), (0, 15))),
             "the {{Intro}} group is a level: {c:?}"
@@ -157,7 +140,6 @@ mod tests {
             c.contains(&((0, 0), (0, 15))),
             "the \\section command is a level: {c:?}"
         );
-        // Outermost is the whole document (through the trailing newline).
         assert_eq!(
             *c.last().unwrap(),
             ((0, 0), (1, 0)),
@@ -186,7 +168,7 @@ mod tests {
 
     #[test]
     fn math_script_expands_outward() {
-        // $x^2$ — cursor on the script '2'. Just assert a well-formed widening chain
+        // $x^2$ -- cursor on the script '2'. Just assert a well-formed widening chain
         // ending at the document root; the exact math node kinds are the parser's.
         let src = "$x^2$\n";
         let c = chain(src, 0, 3);

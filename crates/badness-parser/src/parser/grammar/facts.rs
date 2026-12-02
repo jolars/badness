@@ -3,14 +3,14 @@
 //! Each set is closed and hand-maintained. Entries describe text-falsifiable
 //! surface syntax rather than command behavior. Unknown names use the generic path.
 
-/// How [`Parser::attach_arguments`] treats a trailing `[…]` (issue #43).
+/// How [`Parser::attach_arguments`] treats a trailing `[...]` (issue #43).
 /// `[`/`]` are not real grouping in TeX, so bracket attachment is a heuristic;
 /// the policy is the caller's shape knowledge about the construct being
-/// attached to. The in-math gates apply on top of it — see
+/// attached to. The in-math gates apply on top of it -- see
 /// [`Parser::attach_arguments`].
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum BracketPolicy {
-    /// Attach across intervening trivia (decision #8's default).
+    /// Attach across intervening trivia.
     Greedy,
     /// Attach only a directly-abutting `[` (a curated math environment's
     /// `\begin`: its math body starts right after, so a detached `[` is
@@ -21,11 +21,10 @@ pub(super) enum BracketPolicy {
     Forbid,
 }
 
-/// The delimiter-size commands (`\big`…`\Bigg` and their `l`/`m`/`r` variants).
+/// The delimiter-size commands (`\big`...`\Bigg` and their `l`/`m`/`r` variants).
 /// A closed, curated set of TeX/amsmath primitives whose sole "argument" is the
-/// delimiter token that follows (`\Big[`, `\bigl(`, `\Bigg|`), so a `[…]` after
-/// one is never an optional argument (issue #43). The static-fact posture
-/// mirrors `\left`/`\right` (`AGENTS.md`, decision #1).
+/// delimiter token that follows (`\Big[`, `\bigl(`, `\Bigg|`), so a `[...]` after
+/// one is never an optional argument (issue #43).
 pub(super) fn is_big_delimiter_command(text: &str) -> bool {
     let Some(name) = text.strip_prefix('\\') else {
         return false;
@@ -51,10 +50,10 @@ pub(super) fn is_big_delimiter_command(text: &str) -> bool {
 /// - The LaTeX2e document/package hooks (`\AtBeginDocument` family): the code
 ///   argument runs at a different point in the document, so it balances
 ///   against that context, not within its own group
-///   (`\AtBeginDocument{\begin{page}}` … `\AtEndDocument{\end{page}}`).
+///   (`\AtBeginDocument{\begin{page}}` ... `\AtEndDocument{\end{page}}`).
 ///
 /// Inside those bodies `\begin`/`\end` parse as plain commands (see
-/// [`Parser::in_def_body`]). A closed, curated set read as a static fact — the
+/// [`Parser::in_def_body`]). A closed, curated set read as a static fact -- the
 /// bodies are never executed, mirroring [`is_big_delimiter_command`].
 pub(crate) fn is_definition_body_command(text: &str) -> bool {
     matches!(
@@ -93,12 +92,12 @@ pub(super) fn is_command_definition_command(text: &str) -> bool {
 
 /// The TeX `\def`-family primitives, whose next token is always the control
 /// sequence being (re)defined. A control-*symbol* name would otherwise be
-/// misparsed as live syntax — `\def\[{…}`/`\def\]{…}` (a document class
+/// misparsed as live syntax -- `\def\[{...}`/`\def\]{...}` (a document class
 /// restyling display math, stacks-project issue #65) reads as a math opener,
-/// `\def\\{…}` as a line break — so [`Parser::command`] consumes it as a plain
+/// `\def\\{...}` as a line break -- so `Parser::command` consumes it as a plain
 /// token inside the `\def`'s node. A control-*word* name already parses
 /// benignly as a generic command and keeps its current shape. A closed,
-/// curated set read as a static fact, mirroring [`is_definition_body_command`];
+/// curated set read as a static fact, mirroring `is_definition_body_command`;
 /// the definition is never executed.
 ///
 /// Also read by the formatter's expl3 region gate (in the `badness-formatter` crate): a toggle

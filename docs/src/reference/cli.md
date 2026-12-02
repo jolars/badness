@@ -8,7 +8,7 @@ A formatter, linter, and language server for LaTeX
 
 - **`--config <PATH>`**
 
-  Path to a `badness.toml` to use instead of discovering one. Applies to `format` and `lint`; ignored by `parse`, `lsp`, and `init`
+  Use this `badness.toml` for `format`, `lint`, `parse`, or `debug format` instead of discovering one
 
 - **`--no-config`**
 
@@ -54,7 +54,7 @@ Supported extensions are `.tex`, `.sty`, `.cls`, `.dtx`, `.ins`, `.tikz`, `.pgf`
 
 - **`--stdin-filepath <PATH>`**
 
-  Name the stdin buffer so its language is dispatched by extension (`.bib` → BibTeX, anything else → LaTeX). No file is read or written; only the extension is used. Ignored when paths are given
+  Treat stdin as BibTeX if this path ends in `.bib`, or LaTeX otherwise. This path only selects the language for stdin
 
 - **`--line-width <LINE_WIDTH>`**
 
@@ -92,7 +92,7 @@ Supported extensions are `.tex`, `.sty`, `.cls`, `.dtx`, `.ins`, `.tikz`, `.pgf`
 
   Possible values:
 
-  - `auto`: Derive from the effective wrap mode: preserve → preserve, else break (default)
+  - `auto`: Preserve math breaks in preserve mode and wrap them in other modes (default)
   - `preserve`: Keep authored line breaks inside display-math bodies
   - `single-line`: Never insert breaks; a long body overflows the line width
   - `break`: Break a too-long body before its top-level operators (amsmath style)
@@ -144,7 +144,7 @@ Supported extensions are `.tex`, `.sty`, `.cls`, `.dtx`, `.ins`, `.tikz`, `.pgf`
 
 - **`--stdin-filepath <PATH>`**
 
-  Name the stdin buffer so its language is dispatched by extension (`.bib` → BibTeX, anything else → LaTeX). No file is read or written; only the extension is used. Ignored when paths are given
+  Treat stdin as BibTeX if this path ends in `.bib`, or LaTeX otherwise. This path only selects the language for stdin
 
 - **`--exclude <PATTERN>`**
 
@@ -206,7 +206,7 @@ Run the language server over stdio
 
 Answer a PDF viewer's inverse (backward) search.
 
-Point your viewer's inverse-search command here — for zathura, `--synctex-editor-command "badness inverse-search --input %{input} --line %{line}"`. The position is handed to a running badness language server, which reveals it in your editor via `window/showDocument`, so the file must belong to a workspace some editor currently has open.
+In Zathura, set the inverse-search command with `--synctex-editor-command "badness inverse-search --input %{input} --line %{line}"`. The position is handed to a running badness language server, which reveals it in your editor via `window/showDocument`, so the file must belong to a workspace some editor currently has open.
 
 **Usage:** `badness inverse-search [OPTIONS] --input <PATH>`
 
@@ -218,9 +218,9 @@ Point your viewer's inverse-search command here — for zathura, `--synctex-edit
 
 - **`-l`, `--line <LINE>`**
 
-  Line number, counting from 1 — what SyncTeX-aware viewers emit.
+  One-based line number, as emitted by SyncTeX-aware viewers.
 
-  Required unless `--line0` is given. Deliberately not enforced by clap, whose message for that would name only `--line` and so send a `--line0` user the wrong way.
+  Supply either this option or `--line0`.
 
 - **`--line0 <LINE>`**
 

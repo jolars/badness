@@ -4,7 +4,7 @@
 //! trivia predicates the formatter itself preserves. The unsafe predicate is
 //! "gap is a lone newline vs. a space": the formatter converts freely in both
 //! directions, so any layout decision keyed on it makes pass 1 silently edit
-//! pass 2's input — the root of the K&R↔Allman idempotency bug family.
+//! pass 2's input - the root of the K&R<->Allman idempotency bug family.
 //!
 //! This module perturbs that predicate directly: generate TeX-identical trivia
 //! perturbations of the input (swap a lone newline for a space and back
@@ -14,10 +14,10 @@
 //! - **Convergence** ([`check_trivia_convergence`]): every
 //!   perturbed variant must format to a *fixed point* whose output upholds the
 //!   whitespace-only and losslessness invariants. This hunts exactly the
-//!   idempotency-hybrid family (K&R↔Allman): plain idempotence only ever
+//!   idempotency-hybrid family (K&R<->Allman): plain idempotence only ever
 //!   exercises the single trivia configuration `fmt` itself produces, so a
 //!   hybrid needs a corpus file to land on exactly the right column
-//!   arithmetic — the perturbations synthesize those configurations directly.
+//!   arithmetic - the perturbations synthesize those configurations directly.
 //!   Deliberate authored-break preservation passes when it reaches a fixed point.
 //! - **Strict invariance** ([`check_trivia_invariance`]):
 //!   `fmt(perturbed) == fmt(original)`. This is the full trivia-invariant
@@ -56,7 +56,7 @@ pub struct TriviaPerturbations {
     /// Variants dropped by post-hoc verification (the perturbed text parsed
     /// with errors, or its non-trivia content or CST skeleton changed). A
     /// nonzero count means a parser shape gate is newline-sensitive at one of
-    /// the swapped gaps — a parser finding, not a layout finding, but worth
+    /// the swapped gaps - a parser finding, not a layout finding, but worth
     /// triage on its own.
     pub dropped_unsafe: usize,
 }
@@ -73,9 +73,9 @@ pub struct TriviaReport {
 ///
 /// [`check_trivia_invariance`] returns on the first violation, which is the
 /// right shape for a gate but the wrong one for a survey: the two *bulk*
-/// variants are generated before the localized `flip@…` samples
+/// variants are generated before the localized `flip@...` samples
 /// ([`trivia_perturbations`]), so on an input with several violations the early
-/// return almost always hands back `all-newlines-to-spaces` — a whole-file
+/// return almost always hands back `all-newlines-to-spaces` - a whole-file
 /// mega-line with no localization at all. Collecting lets the caller prefer a
 /// localized reproducer, which is the difference between a finding one can act
 /// on and a diff one cannot read.
@@ -84,12 +84,12 @@ pub struct TriviaSurvey {
     pub variants_checked: usize,
     pub dropped_unsafe: usize,
     /// Every variant whose formatting differed from the original's, in
-    /// generation order (bulk variants first, then `flip@…` samples).
+    /// generation order (bulk variants first, then `flip@...` samples).
     pub violations: Vec<TriviaFailure>,
 }
 
 impl TriviaSurvey {
-    /// The violation best suited to triage: the first localized (`flip@…`)
+    /// The violation best suited to triage: the first localized (`flip@...`)
     /// one if any variant of that kind failed, else the first violation at all.
     /// A localized reproducer names the offending gap by byte offset, so it
     /// points at the construct instead of at the whole file.
@@ -101,16 +101,16 @@ impl TriviaSurvey {
     }
 }
 
-/// A perturbation that formatted differently from the original — a layout
+/// A perturbation that formatted differently from the original - a layout
 /// decision keyed on the unsafe lone-newline-vs-space predicate.
 #[derive(Debug, Clone)]
 pub struct TriviaFailure {
     /// The [`PerturbedVariant::label`] of the offending variant.
     pub label: String,
-    /// The perturbed input — the reproducer.
+    /// The perturbed input - the reproducer.
     pub perturbed_input: String,
     pub formatted_original: String,
-    /// The perturbed input's formatting, or `<format error: …>` when the
+    /// The perturbed input's formatting, or `<format error: ...>` when the
     /// formatter refused an input whose parse the generator verified clean.
     pub formatted_perturbed: String,
 }
@@ -122,7 +122,7 @@ pub struct TriviaFailure {
 pub struct ConvergenceFailure {
     /// The [`PerturbedVariant::label`] of the offending variant.
     pub label: String,
-    /// The perturbed input — the reproducer.
+    /// The perturbed input - the reproducer.
     pub perturbed_input: String,
     /// Which invariant broke.
     pub reason: String,
@@ -153,7 +153,7 @@ pub enum ConvergenceError {
 }
 
 /// Concatenated text of every non-trivia token of `text` parsed under
-/// `config` — the "whitespace-only formatter" oracle's view of content
+/// `config` - the "whitespace-only formatter" oracle's view of content
 /// (comments, `.dtx` margins, and guards are trivia here; see
 /// `tests/format.rs`). Comparing concatenated *text* rather than token
 /// boundaries tolerates math whitespace re-grouping a coalesced `WORD` run.
@@ -162,13 +162,13 @@ pub fn nontrivia_content(text: &str, config: impl Into<LexConfig>) -> String {
 }
 
 /// The default number of localized single-flip variants an oracle run samples
-/// per input, on top of the two bulk variants — shared by the CLI trivia check
+/// per input, on top of the two bulk variants - shared by the CLI trivia check
 /// and the invariant tests so the two gates cannot drift.
 pub const DEFAULT_SINGLE_FLIP_SAMPLES: usize = 8;
 
 /// Generate the verified, TeX-identical trivia perturbations of `input`:
-/// two bulk variants (every eligible lone newline → space; every eligible
-/// single space → newline) plus up to `single_flip_samples` deterministic
+/// two bulk variants (every eligible lone newline -> space; every eligible
+/// single space -> newline) plus up to `single_flip_samples` deterministic
 /// single-gap variants. Returns no variants when `input` does not parse
 /// cleanly.
 pub fn trivia_perturbations(
@@ -199,7 +199,7 @@ pub fn trivia_perturbations(
 
     // Post-hoc safety net: a swap is meaning-preserving by construction at the
     // TeX-token level (a lone newline and a space are the same space token),
-    // but a parser *shape* gate may still read the physical line — verify the
+    // but a parser *shape* gate may still read the physical line - verify the
     // perturbed text parses cleanly to the same skeleton and content, and drop
     // (counting) the variant otherwise.
     let push = |label: String, text: String, out: &mut TriviaPerturbations| {
@@ -262,7 +262,7 @@ pub fn trivia_perturbations(
 /// cleanly, round-trips losslessly, and carries the same non-trivia content.
 /// The caller supplies the formatting closure (tests pass `format_with_style`;
 /// the CLI passes its package-aware pipeline), so the oracle loop exists
-/// exactly once. Valid under every wrap mode — Tier-2 modes owe convergence
+/// exactly once. Valid under every wrap mode - Tier-2 modes owe convergence
 /// too; this empirically validates their fixed-point arguments.
 pub fn check_trivia_convergence(
     input: &str,
@@ -295,7 +295,7 @@ pub fn check_trivia_convergence(
         // The perturbed side gets a guaranteed final newline before comparing:
         // the formatter's "exactly one trailing newline" rule is a defined
         // trivia normalization, and for a degenerate trailing-`\` input it
-        // folds that newline into a `\<newline>` control symbol — the
+        // folds that newline into a `\<newline>` control symbol - the
         // final-newline rule at work, not a content rewrite.
         let once_parsed = parse_with_flavor(&once, config);
         let once_root = once_parsed.syntax();
@@ -394,10 +394,10 @@ pub fn check_trivia_invariance(
 /// collects the violations instead of returning on the first.
 ///
 /// `Err` carries the formatter's message when the **original** refuses to
-/// format, mirroring [`TriviaError::Original`] — the oracle cannot run at all
+/// format, mirroring [`TriviaError::Original`] - the oracle cannot run at all
 /// then. A per-variant refusal is not an error: the generator already verified
 /// the variant parses cleanly, so a refusal there is itself a divergence, and
-/// it is recorded as one via the `<format error: …>` sentinel.
+/// it is recorded as one via the `<format error: ...>` sentinel.
 pub fn survey_trivia_invariance(
     input: &str,
     config: impl Into<LexConfig>,
@@ -446,7 +446,7 @@ struct Gap {
     direction: Direction,
 }
 
-/// The trivia kinds both content and skeleton comparisons ignore — the same
+/// The trivia kinds both content and skeleton comparisons ignore - the same
 /// set the parser treats as trivia (`WHITESPACE`/`NEWLINE`/`COMMENT`/
 /// `DOC_MARGIN`/`GUARD`).
 fn is_ignored_trivia(kind: SyntaxKind) -> bool {
@@ -460,7 +460,7 @@ fn is_ignored_trivia(kind: SyntaxKind) -> bool {
     )
 }
 
-/// The rewritable trivia kinds — mirrors the lowering's
+/// The rewritable trivia kinds - mirrors the lowering's
 /// `is_collapsible_trivia`.
 fn is_collapsible(kind: SyntaxKind) -> bool {
     matches!(kind, SyntaxKind::WHITESPACE | SyntaxKind::NEWLINE)
@@ -489,7 +489,7 @@ fn node_nontrivia_content(root: &SyntaxNode) -> String {
         .collect()
 }
 
-/// The preorder kinds of every node and non-trivia token — a trivia-blind
+/// The preorder kinds of every node and non-trivia token - a trivia-blind
 /// parse-shape fingerprint. A perturbation that changes it hit a
 /// newline-sensitive parser gate and is dropped rather than reported as a
 /// layout finding.
@@ -507,7 +507,7 @@ fn skeleton(root: &SyntaxNode) -> Vec<SyntaxKind> {
 /// `.dtx` `DOC_MARGIN` or `GUARD` token. Margins and guards are recognized at
 /// column 0 only, so a swap anywhere on such a line either splits it (leaving
 /// an unmargined continuation the doc layer does not own) or pulls a code
-/// line's content onto it — both rewrite the doc/code layering, not just a
+/// line's content onto it - both rewrite the doc/code layering, not just a
 /// gap. Empty outside the `.dtx` lexer mode.
 fn margined_line_ranges(root: &SyntaxNode) -> Vec<TextRange> {
     let mut ranges = Vec::new();
@@ -539,9 +539,9 @@ fn margined_line_ranges(root: &SyntaxNode) -> Vec<TextRange> {
 /// run of collapsible trivia with non-trivia neighbors on both sides (no
 /// BOF/EOF runs), neither neighbor excluded, not touching a margined/guarded
 /// line, and admitting exactly one swap direction: a lone-newline run (blank
-/// lines are `\par` — never touched) or a lone single-space token (multi-space
+/// lines are `\par` - never touched) or a lone single-space token (multi-space
 /// runs and tabs are not TeX-identical to a newline). Eligibility encodes
-/// only *meaning* safety — layout ownership is not consulted, since the
+/// only *meaning* safety - layout ownership is not consulted, since the
 /// convergence oracle is valid over every gap.
 fn collect_gaps(root: &SyntaxNode, margined: &[TextRange]) -> Vec<Gap> {
     let mut gaps = Vec::new();
@@ -618,7 +618,7 @@ fn splice(input: &str, gaps: &[&Gap]) -> String {
 }
 
 /// A deterministic LCG (the same Numerical Recipes constants the stable-wrap
-/// fuzz test uses; a copy, not shared code — both are tiny and test-only).
+/// fuzz test uses; a copy, not shared code - both are tiny and test-only).
 struct Lcg(u64);
 
 impl Lcg {
@@ -635,7 +635,7 @@ impl Lcg {
     }
 }
 
-/// FNV-1a over the input bytes — a stable, platform-independent seed.
+/// FNV-1a over the input bytes - a stable, platform-independent seed.
 fn fnv1a(text: &str) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325u64;
     for byte in text.bytes() {
@@ -756,8 +756,8 @@ mod tests {
     fn strict_oracle_accepts_structural_expl3_statements() {
         // Two expl3 statements plus the region toggles, every head with
         // derivable arity (the toggles are recognized zero-arity units). Under
-        // structural boundaries a lone newline↔space swap anywhere in the
-        // stream must format back to the identical bytes — the exact gap that
+        // structural boundaries a lone newline<->space swap anywhere in the
+        // stream must format back to the identical bytes - the exact gap that
         // was the `SplitAtNewlines` violation before. This is the first shape
         // for which the *strict* (end-state) oracle holds, not just the
         // convergence oracle.
@@ -774,8 +774,8 @@ mod tests {
     fn strict_oracle_accepts_structural_expl3_definition() {
         // The flagship shape: an `Npn` definition (single-token slot, shape-scanned
         // parameter text, peeled body group) is one structural call unit, so
-        // swapping the authored break before its body for a space — or any other
-        // lone-newline↔space perturbation — formats back byte-identically.
+        // swapping the authored break before its body for a space - or any other
+        // lone-newline<->space perturbation - formats back byte-identically.
         let input = "\\ExplSyntaxOn\n\\cs_new:Npn \\demo_foo:n #1\n  { \\demo_use:n {#1} }\n\\cs_new:Nn \\demo_bar:n { \\demo_use:n { x } }\n\\ExplSyntaxOff\n";
         let report = check_trivia_invariance(input, LatexFlavor::Document, 8, |s| {
             format_with_style(s, FormatStyle::default()).map_err(|e| e.to_string())
@@ -801,7 +801,7 @@ mod tests {
     /// command-only-line rule keeps the authored break between two top-level
     /// un-signatured commands, so strict invariance fails on it. That makes it
     /// the fixture for the surveying form. (Curated block commands like
-    /// `\usepackage` no longer qualify — they are intercepted as block-level
+    /// `\usepackage` no longer qualify - they are intercepted as block-level
     /// statements via `CommandSig::block` and lay out the same either way.)
     const STRICT_VIOLATOR: &str = "\\zzalpha{a}\n\\zzbeta{b}\nalpha\nbeta gamma\n";
 
@@ -823,7 +823,7 @@ mod tests {
     fn survey_prefers_a_localized_reproducer() {
         // Generation order puts the two whole-file bulk variants first, so the
         // early-returning oracle hands back a mega-line. The survey must reach
-        // past them to a `flip@…` gap the reader can act on.
+        // past them to a `flip@...` gap the reader can act on.
         let survey = survey_trivia_invariance(STRICT_VIOLATOR, LatexFlavor::Document, 8, |s| {
             format_with_style(s, FormatStyle::default()).map_err(|e| e.to_string())
         })

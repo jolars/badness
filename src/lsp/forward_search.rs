@@ -1,32 +1,8 @@
 //! Forward search: reveal the cursor's source position in the compiled PDF.
 //!
-//! Badness never typesets, and it never reads a `.synctex.gz`. It resolves three
-//! facts — the cursor's `.tex` file, the root document's PDF, and the 1-based
-//! line — substitutes them into a user-configured viewer command, and spawns it.
-//! Every SyncTeX-aware viewer (zathura, Okular, SumatraPDF, Skim) links
-//! libsynctex and performs the actual mapping itself, which is why none of them
-//! accepts a page or a coordinate: they all want a file and a line.
-//!
-//! The wire surface is deliberately texlab-compatible — same method name, same
-//! params, same status codes, same `%f`/`%p`/`%l` placeholder semantics — so a
-//! viewer recipe written for texlab works against badness unchanged. That is the
-//! same compatibility argument as the `texlab.changeEnvironment` command alias.
-//!
-//! # The backend seam
-//!
-//! [`SearchTarget`] in, [`ForwardSearchStatus`] out. The *locating* half (which
-//! file is the root, where is its PDF) lives in `lsp.rs`'s `run_forward_search`;
-//! everything past the `SearchTarget` is a backend, and [`spawn_viewer`] is
-//! currently the only one. A native `.synctex.gz` reader — worth building only to
-//! drive page-only viewers (qpdfview, a browser) or to report honestly that a
-//! line produces no output — would add a sibling backend, extra `%pg`/`%x`/`%y`
-//! placeholders, and a setting selecting between them. It would change neither
-//! the LSP method, nor the result shape, nor [`pdf_path`], nor any `[build]` key.
-//!
-//! There is deliberately **no** `trait ForwardSearchBackend` yet: a trait with a
-//! single implementor is the premature re-modelling `AGENTS.md` pushes back on,
-//! and promoting this free function to a trait method later is a one-line change
-//! at one call site.
+//! SyncTeX-aware viewers map the source file and line to a PDF position.
+//! Badness supplies those inputs and the root document's PDF. The request,
+//! status codes, and placeholders match texlab so existing viewer recipes work.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -48,15 +24,12 @@ impl lsp_types::request::Request for ForwardSearchRequest {
     const METHOD: &'static str = "textDocument/forwardSearch";
 }
 
-/// The response body: `{"status": n}`, a bare integer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct ForwardSearchResult {
     pub status: u8,
 }
 
-/// How a forward search turned out. The numeric values are texlab's wire
-/// contract; a plain `#[repr(u8)]` plus [`code`](Self::code) keeps them exact
-/// without a `serde_repr` dependency.
+/// Numeric status values match texlab's wire contract.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub(crate) enum ForwardSearchStatus {
@@ -83,31 +56,22 @@ impl ForwardSearchStatus {
     }
 }
 
-/// Where a forward search should land, in *source* space.
-///
-/// The backend seam (see the module docs): everything a viewer — or a future
-/// native SyncTeX backend — needs, and nothing about how it is delivered.
+/// The source position and root PDF passed to the viewer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SearchTarget {
-    /// `%f` — the *cursor's* file. SyncTeX indexes per input file, so this is
+    /// `%f` -- the *cursor's* file. SyncTeX indexes per input file, so this is
     /// the child, not the root.
     pub tex: PathBuf,
-    /// `%p` — the *root document's* PDF. A `\input`ed child has no PDF of its
+    /// `%p` -- the *root document's* PDF. A `\input`ed child has no PDF of its
     /// own.
     pub pdf: PathBuf,
-    /// `%l` — 1-based, LSP's 0-based line plus one.
+    /// `%l` -- 1-based, LSP's 0-based line plus one.
     pub line: u32,
 }
 
-/// The compiled PDF for the document root `root`.
-///
-/// `pdf-dir` names the directory (relative → joined onto `root`'s own directory,
-/// absolute → used as-is, mirroring [`aux_data_for`]'s rule); `pdf-filename`, or
-/// `<root-stem>.pdf`, names the file inside it. A `pdf-filename` carrying no
-/// extension gains `.pdf`, so `pdf-filename = "thesis"` does what it looks like.
-///
-/// Pure path algebra — no filesystem access — so the existence check stays with
-/// the caller, where the `Failure` status is decided.
+/// Resolve the root document's PDF using the same build directory rules as
+/// [`aux_data_for`]. A configured filename without an extension gains `.pdf`.
+/// The caller checks that the resulting path exists.
 ///
 /// [`aux_data_for`]: crate::project::aux::aux_data_for
 pub(crate) fn pdf_path(root: &Path, build: &BuildConfig) -> Option<PathBuf> {
@@ -132,10 +96,10 @@ pub(crate) fn pdf_path(root: &Path, build: &BuildConfig) -> Option<PathBuf> {
 /// texlab-compatible down to the corner cases, deliberately:
 ///
 /// - an argument wrapped **entirely** in `"` passes through with the quotes
-///   stripped and *no* substitution — the escape hatch for a literal `%f`;
-/// - `%f` → `tex`, `%p` → `pdf`, `%l` → `line`;
-/// - `%` followed by anything else emits that character *alone*, so `%%f` → `%f`
-///   is the documented escape and `%z` → `z` drops the percent. The dropped
+///   stripped and *no* substitution -- the escape hatch for a literal `%f`;
+/// - `%f` -> `tex`, `%p` -> `pdf`, `%l` -> `line`;
+/// - `%` followed by anything else emits that character *alone*, so `%%f` -> `%f`
+///   is the documented escape and `%z` -> `z` drops the percent. The dropped
 ///   percent is surprising, but matching it is what keeps existing viewer
 ///   recipes portable;
 /// - a trailing lone `%` emits `%`.
@@ -161,11 +125,6 @@ fn substitute(arg: &str, tex: &str, pdf: &str, line: u32) -> String {
     out
 }
 
-/// [`substitute`] over every configured argument.
-///
-/// Paths go through [`Path::to_string_lossy`] rather than `Display`: a viewer
-/// argument is data we hand to another process, so the lossy-but-defined
-/// conversion is the right one for a non-UTF-8 path.
 pub(crate) fn viewer_args(args: &[String], target: &SearchTarget) -> Vec<String> {
     let tex = target.tex.to_string_lossy();
     let pdf = target.pdf.to_string_lossy();
@@ -176,25 +135,12 @@ pub(crate) fn viewer_args(args: &[String], target: &SearchTarget) -> Vec<String>
 
 /// Launch the configured viewer at `target`.
 ///
-/// Best-effort in the shape of [`kpsewhich_var`]: every failure funnels into one
-/// status, and nothing is fed back into the formatter or linter.
+/// Reap the child on a detached thread so opening a viewer cannot stall the
+/// read pool. The result reports whether the launch succeeded. A viewer may
+/// return a nonzero exit status even when a remote-control invocation works.
 ///
-/// Two deliberate divergences from texlab, which spawns with a blocking
-/// `.status()`:
-///
-/// - we [`spawn`](Command::spawn) and reap on a short detached thread. The read
-///   pool can be a single thread wide, so waiting on a viewer that lives for
-///   hours would stall diagnostics and formatting behind it — and the client
-///   wants to know the *launch* succeeded, not that the user eventually closed
-///   the window. Reaping still happens (no zombies; on Windows `wait` is also
-///   what closes the process handle);
-/// - the exit status is ignored either way. Viewers routinely return non-zero
-///   from a remote-control invocation that worked.
-///
-/// `executable` is spawned directly, never through a shell, so it must be a
-/// program name and not a command line.
-///
-/// [`kpsewhich_var`]: crate::project::texmf
+/// The executable is passed directly to [`Command::spawn`] and takes a program
+/// name.
 pub(crate) fn spawn_viewer(
     executable: &str,
     args: &[String],

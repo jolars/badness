@@ -1,12 +1,6 @@
-//! `encoding-hints`: opt-in non-ASCII checks for legacy bibliography toolchains.
-//!
-//! A `.bib` file may serve a website, Biber, or another Unicode-aware consumer.
-//! Modern pdfLaTeX also defaults to UTF-8 input. Non-ASCII text alone therefore
-//! does not establish an encoding problem, and this rule is disabled by default.
-//! For legacy BibTeX compatibility checks, it surfaces each non-ASCII run as a
-//! [`Severity::Hint`]. Report-only: the right fix depends on the consumer.
-//!
-//! Only field *values* are scanned; one hint is emitted per maximal non-ASCII run.
+//! Opt-in hints for non-ASCII runs in field values used by legacy
+//! bibliography tools. Biber and other UTF-8 consumers accept these
+//! characters, so only the author can decide whether to recode them.
 
 use std::path::PathBuf;
 
@@ -144,9 +138,8 @@ mod tests {
 
     #[test]
     fn coalesces_adjacent_non_ascii() {
-        // Two adjacent non-ASCII chars are one run, not two findings.
         let out = findings("@article{k, title = {Café — bar}}\n");
-        // "é" then later "—": two separate runs.
+        // The space separates the accented letter and the dash into two runs.
         assert_eq!(out.len(), 2);
     }
 

@@ -1,27 +1,10 @@
-//! `textDocument/signatureHelp` computation: the signature of the command or
-//! environment whose `{…}`/`[…]` argument the cursor is typing in, with the
-//! active argument highlighted.
+//! Show the signature and active parameter for the argument under the cursor.
+//! Argument slots use numbered TeX placeholders because signatures carry kinds
+//! and requiredness but no names.
 //!
-//! The signature DB carries no argument names ([`ArgSpec`] is
-//! `{required, kind, content}`), so the label uses TeX-idiomatic `#n`
-//! placeholders — `\frac{#1}{#2}`, `\sqrt[#1]{#2}`, `\begin{tabular}[#1]{#2}` —
-//! with each delimited chunk (`[#1]`, `{#2}`) as one parameter, so the client's
-//! highlight shows the delimiter kind. The lookup tiers scope-first then
-//! built-in then CWL, like hover.
-//!
-//! **Active parameter.** The parser attaches trailing groups greedily
-//! (AGENTS.md decision #8), and authored optionals may be omitted, so the
-//! cursor's argument node is *aligned* against the signature's slots rather
-//! than counted: each source `GROUP`/`OPTIONAL` consumes the next slot of its
-//! own bracket kind, skipping over omitted optional slots but never over a
-//! pending required one. An argument that matches no slot (a group beyond the
-//! declared arity, a `[…]` where a `{…}` is required) suppresses the help
-//! entirely — never a clamped index, which would highlight a wrong parameter
-//! (clients render a missing `activeParameter` as 0).
-//!
-//! Like hover, the read runs off the snapshot's cached parse when the tracked
-//! buffer still matches `text`, else a fresh parse, all wrapped in
-//! [`salsa::Cancelled::catch`].
+//! The parser greedily attaches trailing groups, and optional arguments can be
+//! omitted. Match the authored delimiters against the signature to avoid
+//! highlighting a slot that the argument does not fill.
 
 use super::*;
 use crate::ast::{command_name, environment_name};
@@ -63,8 +46,6 @@ pub(crate) fn compute_signature_help(
     result.ok().flatten()
 }
 
-/// The shared body: find the argument node under the cursor, look up its owner's
-/// signature, align the argument to a slot, and render.
 fn signature_help_at(
     root: &SyntaxNode,
     scope: &SignatureDb,
@@ -96,14 +77,11 @@ fn signature_help_at(
     Some(render_help(&prefix, &args, provenance, active, enc))
 }
 
-/// Whose argument the cursor is in: a `COMMAND`'s or a `\begin`'s.
 enum OwnerKind {
     Command,
     Environment,
 }
 
-/// The argument node the cursor is typing in: the owning `COMMAND`/`BEGIN` node
-/// and the `GROUP`/`OPTIONAL` child holding the cursor.
 struct ArgTarget {
     owner: SyntaxNode,
     kind: OwnerKind,
@@ -170,7 +148,7 @@ fn enclosing_argument(token: &SyntaxToken) -> Option<SyntaxNode> {
 
 /// Whether `at` sits strictly inside `group`'s brackets: past the opener, and
 /// before the closer when the group is closed. An *unclosed* group (mid-typing
-/// `\frac{` — the parser keeps it in the tree to EOF/recovery) admits its end
+/// `\frac{` -- the parser keeps it in the tree to EOF/recovery) admits its end
 /// offset, so help shows right after the `{` is typed. Sitting exactly *between*
 /// two arguments (`\frac{a}|{b}`) is inside neither, dismissing the popup.
 fn cursor_inside(group: &SyntaxNode, at: TextSize) -> bool {
@@ -195,7 +173,7 @@ fn cursor_inside(group: &SyntaxNode, at: TextSize) -> bool {
 
 /// Align `owner`'s source arguments against the signature's `specs` and return
 /// the slot index of the `cursor` argument, or `None` when it matches no slot
-/// (suppress — see the module docs). Each source `GROUP`/`OPTIONAL` consumes the
+/// (suppress -- see the module docs). Each source `GROUP`/`OPTIONAL` consumes the
 /// next spec of its bracket kind, skipping omitted *optional* slots of the other
 /// kind; a mismatch against a pending *required* slot leaves that slot unconsumed
 /// so a spurious argument never shifts its successors.
@@ -269,7 +247,6 @@ mod tests {
     use super::*;
     use crate::incremental::IncrementalDatabase;
 
-    /// Signature help with the cursor `delta` bytes past the start of `needle`.
     fn help_at(src: &str, needle: &str, delta: usize) -> Option<SignatureHelp> {
         let offset = src.find(needle).expect("needle present") + delta;
         help_at_offset(src, offset)
@@ -291,7 +268,6 @@ mod tests {
         )
     }
 
-    /// The rendered label and active parameter, for the common assertions.
     fn active_at(src: &str, needle: &str, delta: usize) -> Option<(String, u32)> {
         let help = help_at(src, needle, delta)?;
         let sig = help.signatures.first().expect("one signature");
@@ -382,7 +358,7 @@ mod tests {
     #[test]
     fn spurious_optional_suppresses_without_shifting_braces() {
         // `\frac` has no bracket slot: `[x]` matches nothing, but it must not
-        // consume the pending required slot — `{a}` is still slot 0.
+        // consume the pending required slot -- `{a}` is still slot 0.
         let src = "\\frac[x]{a}{b}\n";
         assert_eq!(active_at(src, "[x", 2), None);
         assert_eq!(active_at(src, "{a", 2).expect("help").1, 0);

@@ -12,17 +12,17 @@ pub enum ColAlign {
     Right,
 }
 
-/// Parse a LaTeX column specification (the `{…}` argument of `\begin{tabular}{…}`)
+/// Parse a LaTeX column specification (the `{...}` argument of `\begin{tabular}{...}`)
 /// into one [`ColAlign`] per produced column. Returns `None` when the spec contains
 /// any token we do not model.
 ///
 /// Recognized:
-/// - `l`/`c`/`r` — one Left/Center/Right column each.
-/// - `p{…}`/`m{…}`/`b{…}` — one Left column (a fixed-width paragraph box).
-/// - `>{…}`/`<{…}`/`@{…}`/`!{…}` — inserts material between columns; produces no
+/// - `l`/`c`/`r` - one Left/Center/Right column each.
+/// - `p{...}`/`m{...}`/`b{...}` - one Left column (a fixed-width paragraph box).
+/// - `>{...}`/`<{...}`/`@{...}`/`!{...}` - inserts material between columns; produces no
 ///   column, its brace group is consumed.
-/// - `*{n}{sub}` — repeats `sub` `n` times.
-/// - `|`, `:`, and whitespace — ignored.
+/// - `*{n}{sub}` - repeats `sub` `n` times.
+/// - `|`, `:`, and whitespace - ignored.
 pub fn parse_column_spec(spec: &str) -> Option<Vec<ColAlign>> {
     let chars: Vec<char> = spec.chars().collect();
     let mut out = Vec::new();
@@ -31,12 +31,8 @@ pub fn parse_column_spec(spec: &str) -> Option<Vec<ColAlign>> {
     Some(out)
 }
 
-/// Count the columns produced by a statically understood column specification.
-///
-/// This is the layout-independent projection used by diagnostics that compare a
-/// table row with its preamble. It deliberately inherits
-/// [`parse_column_spec`]'s conservative `None` for custom or malformed column
-/// types.
+/// Count columns for diagnostics that compare a row with its preamble.
+/// Return `None` if the specification includes a custom or malformed type.
 pub fn column_count(spec: &str) -> Option<usize> {
     parse_column_spec(spec).map(|columns| columns.len())
 }
@@ -56,20 +52,17 @@ fn parse_into(chars: &[char], i: &mut usize, out: &mut Vec<ColAlign>) -> Option<
                 out.push(ColAlign::Right);
                 *i += 1;
             }
-            // A paragraph-style column (`p{3cm}`/`m{…}`/`b{…}`) is a fixed-width box;
+            // A paragraph-style column (`p{3cm}`/`m{...}`/`b{...}`) is a fixed-width box;
             // its content reads as left-aligned for our purposes.
             'p' | 'm' | 'b' => {
                 *i += 1;
                 group_text(chars, i)?;
                 out.push(ColAlign::Left);
             }
-            // Injected material (`>{…}`/`<{…}`/`@{…}`/`!{…}`): consume the group, add
-            // no column.
             '>' | '<' | '@' | '!' => {
                 *i += 1;
                 group_text(chars, i)?;
             }
-            // `*{n}{sub}`: repeat the sub-spec `n` times.
             '*' => {
                 *i += 1;
                 let count: usize = group_text(chars, i)?.trim().parse().ok()?;
@@ -91,7 +84,7 @@ fn parse_into(chars: &[char], i: &mut usize, out: &mut Vec<ColAlign>) -> Option<
     Some(())
 }
 
-/// Consume a `{…}` group starting at (or after leading whitespace from) `*i`,
+/// Consume a `{...}` group starting at (or after leading whitespace from) `*i`,
 /// returning its inner text with the outer braces dropped. Balances nested braces.
 /// Returns `None` when the next token is not a group or the group is unbalanced.
 fn group_text(chars: &[char], i: &mut usize) -> Option<String> {

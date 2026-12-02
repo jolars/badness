@@ -1,6 +1,5 @@
-//! Tests for the `semantic_model` salsa query (`incremental.rs`): memoization,
-//! revision-driven re-runs, and the value-stability that the (deferred)
-//! cross-file resolver's backdating firewall will rely on.
+//! Test when Salsa reuses, reruns, or preserves the value of the semantic
+//! model across file edits.
 
 use badness::incremental::{IncrementalDatabase, QueryKind, SourceFile};
 use badness::semantic::{RefCommand, SemanticModel};
@@ -13,7 +12,7 @@ fn model_count(db: &IncrementalDatabase) -> usize {
         .count()
 }
 
-/// An owned, comparable projection of the model — used to assert value
+/// An owned, comparable projection of the model - used to assert value
 /// stability across an edit without holding a salsa reference across a write.
 fn snapshot(db: &IncrementalDatabase, file: SourceFile) -> Snapshot {
     project(db.semantic_model(file))
@@ -71,11 +70,8 @@ fn editing_labels_rebuilds_model() {
 
 #[test]
 fn whitespace_edit_yields_equal_model() {
-    // Value-stability stand-in for backdating: an edit that touches no
-    // `\label`/`\ref` leaves the model `==` its prior value. That equality is
-    // exactly the precondition that makes salsa backdate once a downstream
-    // consumer exists — observing the actual no-rebuild firewall is deferred to
-    // the slice adding the cross-file label resolver.
+    // Downstream queries can reuse their label and reference facts when the
+    // semantic model preserves those facts after a whitespace edit.
     let mut db = IncrementalDatabase::default();
     let file = db.add_file("\\label{a}\\ref{a}\n");
 

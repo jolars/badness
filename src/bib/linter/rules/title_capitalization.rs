@@ -1,29 +1,11 @@
-//! `title-capitalization`: an unprotected acronym (or mid-word capital) in a
-//! title-like field.
+//! Many bibliography styles lowercase unprotected title text. Warn about
+//! runs of ASCII capitals such as `DNA` and interior capitals in words
+//! that begin with lowercase, such as `iPhone` and `pH`.
 //!
-//! Many bibliography styles lowercase title text that is not brace-protected, so an
-//! acronym like `DNA` renders as `dna` unless written `{DNA}`. This rule flags
-//! capitals that such a style would clobber. A [`Severity::Warning`]; report-only
-//! (wrapping in braces is a meaning-preserving edit, but choosing *what* to protect
-//! is the author's call).
-//!
-//! **Acronym heuristic (not strict).** Only capitals likely to be acronyms are
-//! flagged, to stay quiet on ordinary Title-Cased databases:
-//! - a run of **two or more** consecutive capitals (`DNA`, any `[A-Z]{2,}` run), or
-//! - a **single** capital in the *middle* of a **lowercase-initial** word — the
-//!   camelCase brand pattern (`iPhone`'s `P`, `eBay`'s `B`, `pH`'s `H`).
-//!
-//! A lone capital *starting* a word (`The`, `Quick`) is left alone. So is a single
-//! interior capital in a word that **already contains a capital**: that is the
-//! surname-particle pattern (`McDonald`, `DeForest`, `MacArthur`) or a mixed-case
-//! token (`LaTeX`), where the interior capital is a proper name or style choice, not
-//! a clobbered acronym. Distinguishing these from a real acronym without a word list
-//! is impossible in general, so the rule stays quiet on the capital-initial shape and
-//! accepts the occasional miss (e.g. a cell line like `HeLa`).
-//!
-//! Only text at brace depth 0 inside the value is considered — content already inside
-//! a nested `{…}` group is protected and skipped. Bare `LITERAL` pieces
-//! (macros/numbers) are not scanned.
+//! An isolated interior capital in a capital-initial word is often part
+//! of a name such as `McDonald`. Skip that shape to avoid noisy warnings,
+//! even though this misses examples such as `HeLa`. Nested brace groups
+//! already protect case. Leave any new brace protection to the author.
 
 use std::path::PathBuf;
 
@@ -108,7 +90,7 @@ impl BibRule for TitleCapitalization {
                     Some(parts) => parts,
                     None => continue,
                 },
-                // Bare LITERAL pieces are macros/numbers, not title prose.
+                // Bare pieces can be macros or numbers, so they have no title text to inspect.
                 _ => continue,
             };
             for (start, end, run) in unprotected_acronyms(&inner) {
@@ -130,9 +112,8 @@ impl BibRule for TitleCapitalization {
     }
 }
 
-/// The inner text of a delimited piece (between `open` and `close`) and the byte
-/// offset of that inner text in the document. Returns `None` for a piece missing
-/// its closing delimiter (a recovery artifact) so a partial group is not scanned.
+/// Return the interior and its byte offset only when the piece has both
+/// delimiters. Parser recovery can leave a partial group.
 fn inner_of(node: &SyntaxNode, open: char, close: char) -> Option<(String, usize)> {
     let text = node.to_string();
     let stripped = text.strip_prefix(open)?.strip_suffix(close)?;
@@ -140,16 +121,13 @@ fn inner_of(node: &SyntaxNode, open: char, close: char) -> Option<(String, usize
     Some((stripped.to_string(), base))
 }
 
-/// Find the byte ranges (relative to the start of `text`) of acronym-like capital
-/// runs at brace depth 0, with the matched substring. See the module docs for the
-/// heuristic.
+/// Return byte ranges relative to the value for capitals that a style
+/// might lowercase.
 fn unprotected_acronyms(text: &str) -> Vec<(usize, usize, String)> {
     let mut hits = Vec::new();
     let mut depth: i32 = 0;
-    // State tracked across the current word (a maximal run of alphabetic chars at
-    // depth 0): whether the previous char was a letter (to detect a mid-word capital)
-    // and whether this word has already contained a capital (to tell the camelCase
-    // brand pattern `iPhone` apart from a surname particle like `McDonald`).
+    // Track earlier capitals to distinguish the first capital in `iPhone`
+    // from the second in `McDonald`.
     let mut prev_alpha = false;
     let mut word_has_upper = false;
     let chars: Vec<(usize, char)> = text.char_indices().collect();
@@ -174,10 +152,9 @@ fn unprotected_acronyms(text: &str) -> Vec<(usize, usize, String)> {
             _ => {}
         }
         if depth == 0 && ch.is_ascii_uppercase() {
-            // Extend a maximal run of consecutive ASCII capitals at this depth.
             let run_start = off;
-            // A single interior capital counts only when it is the *first* capital of
-            // a lowercase-initial word; a later capital is a name/style token.
+            // An isolated capital is a candidate only after a letter in a word that
+            // has no earlier capital.
             let midword_single = prev_alpha && !word_has_upper;
             let mut j = i;
             while j < chars.len() && chars[j].1.is_ascii_uppercase() {
@@ -195,7 +172,6 @@ fn unprotected_acronyms(text: &str) -> Vec<(usize, usize, String)> {
         }
         let alpha = depth == 0 && ch.is_alphabetic();
         if !alpha {
-            // Word boundary: reset the per-word capital flag.
             word_has_upper = false;
         }
         prev_alpha = alpha;
@@ -256,7 +232,6 @@ mod tests {
 
     #[test]
     fn flags_lowercase_initial_camelcase() {
-        // The brand pattern: lowercase-initial word, first capital mid-word.
         assert_eq!(
             findings("@article{k, title = {The eBay auction}}\n").len(),
             1
@@ -269,8 +244,6 @@ mod tests {
 
     #[test]
     fn ignores_camelcase_surname() {
-        // A single interior capital in a capital-initial word is a name particle,
-        // not a clobbered acronym: the word already starts with a capital.
         assert!(findings("@article{k, title = {The McDonald study}}\n").is_empty());
         assert!(findings("@article{k, title = {On DeForest triodes}}\n").is_empty());
         assert!(findings("@article{k, title = {The MacArthur grant}}\n").is_empty());
@@ -278,13 +251,11 @@ mod tests {
 
     #[test]
     fn ignores_mixed_case_style_token() {
-        // `LaTeX`: capital-initial, so the interior `T`/`X` are style, not acronyms.
         assert!(findings("@article{k, title = {Typesetting with LaTeX}}\n").is_empty());
     }
 
     #[test]
     fn still_flags_uppercase_run_in_capital_initial_word() {
-        // A 2+ capital run stays flagged even when the word is capital-initial.
         let out = findings("@article{k, title = {The QChem package}}\n");
         assert_eq!(out.len(), 1);
         assert!(out[0].message.contains("QC"));

@@ -1,7 +1,5 @@
-//! Compatibility wrapper over the BibTeX pipeline, split across the workspace:
-//! parsing and semantics live in `badness-parser`, the formatter in
-//! `badness-formatter`, and the CLI-side layers (linter and LSP integration)
-//! here.
+//! BibTeX completion, document links, outline, and linting. Re-exports the
+//! parser and formatter so callers can access the pipeline from one module.
 
 pub use badness_formatter::bib::*;
 

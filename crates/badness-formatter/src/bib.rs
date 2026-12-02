@@ -1,5 +1,4 @@
-//! The BibTeX side of the formatter: `badness-parser`'s bib pipeline
-//! re-exported at the old paths, plus the `.bib` formatter itself.
+//! BibTeX syntax, semantics, and formatting.
 
 pub use badness_parser::bib::*;
 

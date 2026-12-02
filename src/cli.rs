@@ -1,10 +1,8 @@
 //! The `badness` command-line surface.
 //!
-//! Kept as a self-contained module (referencing only `std` and `clap`) so that
-//! `build.rs` can `#[path = "src/cli.rs"]`-include it to generate man pages,
-//! shell completions, and the markdown CLI reference, exactly as arity does.
-//! Conversions to library types (e.g. [`WrapArg`] → `formatter::WrapMode`) live
-//! in `main.rs`, never here, so the file compiles inside the build script too.
+//! This module depends only on the standard library and Clap so the
+//! build script can generate completions, man pages, and the CLI reference.
+//! The binary converts the options to library types.
 
 use std::path::PathBuf;
 
@@ -70,7 +68,7 @@ pub enum LintOutput {
 /// here for the same reason as [`WrapArg`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum MathWrapArg {
-    /// Derive from the effective wrap mode: preserve → preserve, else break
+    /// Preserve math breaks in preserve mode and wrap them in other modes
     /// (default).
     Auto,
     /// Keep authored line breaks inside display-math bodies.
@@ -104,8 +102,8 @@ pub enum LineEndingArg {
 pub struct Cli {
     #[command(subcommand)]
     pub command: Command,
-    /// Path to a `badness.toml` to use instead of discovering one. Applies to
-    /// `format` and `lint`; ignored by `parse`, `lsp`, and `init`.
+    /// Use this `badness.toml` for `format`, `lint`, `parse`, or `debug format`
+    /// instead of discovering one.
     #[arg(long, value_name = "PATH", global = true, conflicts_with = "no_config")]
     pub config: Option<PathBuf>,
     /// Ignore any `badness.toml` (project, `$BADNESS_CONFIG`, or global) and
@@ -140,9 +138,8 @@ pub enum Command {
         /// is no file on disk to report on when reading stdin.
         #[arg(long)]
         check: bool,
-        /// Name the stdin buffer so its language is dispatched by extension
-        /// (`.bib` → BibTeX, anything else → LaTeX). No file is read or written;
-        /// only the extension is used. Ignored when paths are given.
+        /// Treat stdin as BibTeX if this path ends in `.bib`, or LaTeX otherwise.
+        /// This path only selects the language for stdin.
         #[arg(long, value_name = "PATH")]
         stdin_filepath: Option<PathBuf>,
         /// Maximum line width before the formatter breaks a line; 0 disables
@@ -193,9 +190,8 @@ pub enum Command {
         /// Also apply fixes that may change typeset output (requires `--fix`).
         #[arg(long)]
         unsafe_fixes: bool,
-        /// Name the stdin buffer so its language is dispatched by extension
-        /// (`.bib` → BibTeX, anything else → LaTeX). No file is read or written;
-        /// only the extension is used. Ignored when paths are given.
+        /// Treat stdin as BibTeX if this path ends in `.bib`, or LaTeX otherwise.
+        /// This path only selects the language for stdin.
         #[arg(long, value_name = "PATH")]
         stdin_filepath: Option<PathBuf>,
         /// Gitignore-style pattern to skip during directory discovery (repeatable).
@@ -243,7 +239,7 @@ pub enum Command {
     Lsp,
     /// Answer a PDF viewer's inverse (backward) search.
     ///
-    /// Point your viewer's inverse-search command here — for zathura,
+    /// In Zathura, set the inverse-search command with
     /// `--synctex-editor-command "badness inverse-search --input %{input} --line
     /// %{line}"`. The position is handed to a running badness language server,
     /// which reveals it in your editor via `window/showDocument`, so the file must
@@ -252,11 +248,9 @@ pub enum Command {
         /// The `.tex` file the viewer resolved.
         #[arg(long, short, value_name = "PATH")]
         input: PathBuf,
-        /// Line number, counting from 1 — what SyncTeX-aware viewers emit.
+        /// One-based line number, as emitted by SyncTeX-aware viewers.
         ///
-        /// Required unless `--line0` is given. Deliberately not enforced by
-        /// clap, whose message for that would name only `--line` and so send a
-        /// `--line0` user the wrong way.
+        /// Supply either this option or `--line0`.
         #[arg(
             long,
             short,
@@ -361,19 +355,12 @@ pub enum DebugChecksArg {
     Idempotency,
     /// Only the parser round-trip check: `reconstruct(x) == x`.
     Losslessness,
-    /// Only the trivia-convergence oracle: every TeX-identical
-    /// newline<->space perturbation of the input must format to a fixed
-    /// point (`fmt(fmt(p)) == fmt(p)`) upholding the invariants. Wrap is
-    /// pinned to `reflow` (`--wrap` ignored); `.bib` files are skipped.
-    /// Deliberately *not* part of `all` — the smoke-test workflow's failure
-    /// classes stay as they are.
+    /// Check whether equivalent newline and space variants format to a
+    /// fixed point. Uses reflow regardless of `--wrap` and skips BibTeX.
     Trivia,
-    /// Only the strict trivia-invariance oracle: `fmt(perturbed) ==
-    /// fmt(original)` for every perturbation. This is the *end-state*
-    /// contract, so it still fails wherever the formatter deliberately
-    /// preserves an authored break — it is a survey for finding layout
-    /// decisions that read the lone-newline predicate, not a gate. Same wrap
-    /// pin and `.bib` skip as `trivia`, and likewise not part of `all`.
+    /// Check whether equivalent newline and space variants produce identical
+    /// output. This can flag preserved author breaks. Uses reflow regardless
+    /// of `--wrap` and skips BibTeX.
     TriviaStrict,
     /// Losslessness and idempotency (default). Does not include either trivia
     /// check.

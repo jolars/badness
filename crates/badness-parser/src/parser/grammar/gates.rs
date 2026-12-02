@@ -399,19 +399,15 @@ impl Parser<'_> {
 
     /// True if the `[` at token index `open` is closed by a `]` before the
     /// current macrocode chunk's frame terminator. Depth-tracks only the braces
-    /// that really form groups (chunk-matched ones — [`Self::plain_braces`] are
-    /// plain tokens), and gives up at a *blank line* — the same paragraph-break
+    /// that really form groups (chunk-matched ones -- [`Self::plain_braces`] are
+    /// plain tokens), and gives up at a *blank line* -- the same paragraph-break
     /// bail as [`Self::optional`], so an optional the formatter has re-wrapped
     /// over several lines still attaches on the second pass. Keeps a code
     /// bracket (`\@tempcnta[` with no `]` in the chunk) an ordinary token
     /// instead of an optional that would swallow the frame.
     ///
-    /// Runs on the shared batch driver as [`MacrocodeBracketGate`] (`TODO.md`,
-    /// container stack C2.5), which carries the chunk frame as its bound and
-    /// adds the C0 last-`]` bound the hand-written scan never had. It is the one
-    /// bracket gate the batch cannot make linear: single-entry by policy, so a
-    /// chunk of `\cmd[` atoms whose only `]` sits outside it still scans to the
-    /// frame per opener.
+    /// The gate settles one opener at a time because each macrocode chunk
+    /// has its own frame boundary.
     pub(super) fn bracket_closes_before_macrocode_end(&self, open: usize) -> bool {
         // Total in `open` for a caller outside a chunk, where the frame that
         // bounds this gate does not exist and every `[` passes.
@@ -426,27 +422,27 @@ impl Parser<'_> {
     /// anchors (an unbalanced `}`, `\begin`/`\end`, a paragraph break, EOF) and
     /// adds the delimited math closers (`\]`, `\)`), which `optional` cannot
     /// stop at in text mode (`\item[$x$]` is legit) but which inside math mean
-    /// the `[` is not an argument at all — e.g. the open-interval notation
-    /// `$]0;\num{0.5}[$`. A `]` counts only outside `{…}` nesting, matching how
-    /// `optional` consumes whole groups via `element` — and only past the `]`s
+    /// the `[` is not an argument at all -- e.g. the open-interval notation
+    /// `$]0;\num{0.5}[$`. A `]` counts only outside `{...}` nesting, matching how
+    /// `optional` consumes whole groups via `element` -- and only past the `]`s
     /// owed to intervening *command-abutting* `[`s: such a `[` is itself
     /// argument-shaped (or a `\left`/`\Big` delimiter) and will claim the next
     /// `]` when parsed, so that `]` cannot also satisfy the outer `[`
-    /// (`\P[\gamma[0, \infty) \cap A = \emptyset]`, issue #55 — the lone `]`
+    /// (`\P[\gamma[0, \infty) \cap A = \emptyset]`, issue #55 -- the lone `]`
     /// belongs to `\gamma[`, so `\P[` stays an ordinary atom). A `[` abutting
     /// anything else (`x[i]`, the interval `[0, \infty)`) parses as an ordinary
     /// atom and claims nothing, so it adds no nesting here either.
     ///
     /// How a `$` at brace depth 0 is read depends on the *innermost enclosing
     /// math's flavor* ([`Self::math_dollar`]):
-    /// - **Enclosing `\[…\]`/`\(…\)` (or a math environment).** A `$` opens a
-    ///   genuine nested inline region, so a balanced `$…$` pair inside the
+    /// - **Enclosing `\[...\]`/`\(...\)` (or a math environment).** A `$` opens a
+    ///   genuine nested inline region, so a balanced `$...$` pair inside the
     ///   bracket is *transparent*: the `$` toggles an inline region rather than
     ///   ending the search, and `]`/`[` inside it are math content, ignored
-    ///   (`\[ \inferrule*[right=$\Pi$-eq]{A}{B} \]` — the `$\Pi$` label sits
+    ///   (`\[ \inferrule*[right=$\Pi$-eq]{A}{B} \]` -- the `$\Pi$` label sits
     ///   inside the optional). An *unbalanced* `$` leaves the region open, no
     ///   `]` is ever accepted, and the scan falls through to `false`.
-    /// - **Enclosing `$…$`/`$$…$$`.** TeX cannot nest a `$` inside dollar math,
+    /// - **Enclosing `$...$`/`$$...$$`.** TeX cannot nest a `$` inside dollar math,
     ///   so the first depth-0 `$` is this math's *closer*: a `]` beyond it lives
     ///   in a later math and cannot be this bracket's, so bail like `\]`/`\)`.
     ///   Without this a stray `[` in dollar math (`$\mathcal{N}[\mathcal{S}$`,
@@ -454,12 +450,9 @@ impl Parser<'_> {
     ///   `$` into following math and wrongly attach an optional that swallows
     ///   it. Does not consume.
     ///
-    /// Runs on the shared batch driver as [`MathBracketGate`] (`TODO.md`,
-    /// container stack C2.5), where the transparent `$…$` region, the flavor
-    /// that decides it, and the gate's two preserved strictnesses (a
-    /// `\begin`/`\end` anchors inside macro code too, and a chunk-unmatched
-    /// brace is group structure) are named policies. The enclosing flavor is
-    /// walk state, so it rides the batch's memo key ([`WalkKey`]).
+    /// Batch reuse depends on the enclosing math flavor. In math, both
+    /// `\begin` and `\end` are boundaries even in macro code, and braces
+    /// still affect depth when unmatched within the chunk.
     pub(super) fn bracket_closes_before_math_end(&self, open: usize) -> bool {
         let gate = MathBracketGate {
             enclosing_is_dollar: self.enclosing_math_is_dollar(),
@@ -471,26 +464,21 @@ impl Parser<'_> {
     /// True if the `[` at token index `open` is closed by a `]` before a token
     /// that would make [`Self::optional`] bail in text mode. `[`/`]` are not
     /// real grouping in TeX, and macro code tests for and re-emits lone
-    /// brackets (`\@ifnextchar [\@xmpar\@ympar`, `\def\@xfloat#1[#2]{…}`
-    /// re-implementations — issue #60) at least as often as prose writes real
-    /// optionals, so — like the `$` shape gate ([`Self::dollar_closes`]) — a
+    /// brackets (`\@ifnextchar [\@xmpar\@ympar`, `\def\@xfloat#1[#2]{...}`
+    /// re-implementations -- issue #60) at least as often as prose writes real
+    /// optionals, so -- like the `$` shape gate ([`Self::dollar_closes`]) -- a
     /// bracket attaches only when it *reads* as an argument: its closer must be
     /// reachable. Mirrors `optional`'s bail anchors (an unbalanced `}`,
     /// `\begin`/`\end` outside a definition body, a paragraph break, EOF). A
-    /// `]` counts only outside `{…}` nesting (matching how `optional` consumes
+    /// `]` counts only outside `{...}` nesting (matching how `optional` consumes
     /// whole groups via `element`) and only past the `]`s owed to intervening
     /// *command-abutting* `[`s, exactly as in
     /// [`Self::bracket_closes_before_math_end`] (issue #55). A gated bracket
     /// stays an ordinary token with **no diagnostic**: in code the shape is
     /// routine, so it is not statically an error. Does not consume.
     ///
-    /// Runs on the shared batch driver as [`TextBracketGate`] (`TODO.md`,
-    /// container stack C2.5). The claim countdown above *is* the driver's
-    /// nested-opener stack — closer matching is LIFO either way — so one scan
-    /// now settles every command-abutting `[` in the seed's own brace frame,
-    /// where a refused bracket used to leave the walk to ask the next one from
-    /// scratch. The C0 bound (the last `]` in the file) rides
-    /// [`GatePolicy::last_closer`].
+    /// The batch's opener stack tracks which nested `[` can claim each `]`,
+    /// so one scan can settle all candidates in the same brace frame.
     pub(super) fn bracket_closes_in_text(&self, open: usize) -> bool {
         self.gated_closer(open, &TextBracketGate, &self.text_bracket_batch)
             .is_some()
@@ -507,27 +495,20 @@ impl Parser<'_> {
     /// matching delimiter before a token that would end the math. `$`/`$$` are
     /// data in macro code at least as often as they are math delimiters (a
     /// tabular preamble's `>{$}`, an expl3 token list's `{ $ }`, catcode
-    /// comparisons in `\def` bodies), so — like `[…]` attachment (issue #43) —
+    /// comparisons in `\def` bodies), so -- like `[...]` attachment (issue #43)--
     /// a dollar opens math only when it *reads* as math: a closer must be
     /// reachable. Mirrors [`Self::dollar_math`]'s recovery anchors (an
     /// unbalanced `}`, an `\end` not owed to an intervening `\begin`, a
     /// paragraph break, EOF, the macrocode chunk end). A closing `$` counts
-    /// only outside `{…}` nesting — [`Self::math_group`] consumes a nested
-    /// dollar as an ordinary atom, never as the closer — and for `$$` a lone
+    /// only outside `{...}` nesting -- [`Self::math_group`] consumes a nested
+    /// dollar as an ordinary atom, never as the closer -- and for `$$` a lone
     /// `$` is skipped exactly as `dollar_math` skips it (malformed but
     /// consumed). Likewise a paragraph break blocks only at the math body's
     /// own level. Inside a definition body `\begin`/`\end` are plain commands
     /// (issue #45), so neither anchors nor nests there. Does not consume.
     ///
-    /// Runs on the shared batch driver as [`DollarGate`] (`TODO.md`, container
-    /// stack C2.3) — for the uniformity, not for speed: the gate is
-    /// single-entry, so its "batch" is one verdict, and its residual adversarial
-    /// shape (a `${` per line: depth ratchets upward, so the level-gated
-    /// paragraph anchor never fires and no depth-0 `$` ever appears) is one only
-    /// a precomputed map could reach.
-    ///
     /// A display opener is two tokens and its scan starts past both, so the seed
-    /// handed to the driver — which scans from `seed + 1` — is the *second* `$`.
+    /// handed to the driver -- which scans from `seed + 1` -- is the *second* `$`.
     pub(super) fn dollar_closes(&self, open: usize, display: bool) -> bool {
         let seed = if display { open + 1 } else { open };
         self.gate_verdict(seed, &DollarGate { display }).is_some()
@@ -535,46 +516,37 @@ impl Parser<'_> {
 
     /// The delimited-math twin of [`Self::dollar_closes`]: `\[`/`\(` opens
     /// math only when its `\]`/`\)` is reachable. Macro code passes the
-    /// delimiters around as data tokens — stacks-project feeds `\[` to a
-    /// splitter (`\expandafter\@tempa\[\@nil`, issue #65) — so an opener with
+    /// delimiters around as data tokens -- stacks-project feeds `\[` to a
+    /// splitter (`\expandafter\@tempa\[\@nil`, issue #65) -- so an opener with
     /// no reachable closer is an ordinary token, no math, **no diagnostic**
     /// (the shape is routine in code, so it is not statically an error; a
     /// likely-typo unclosed `\[` in prose is linter territory, exactly as for
     /// `$`). Same blockers as `dollar_closes`, mirroring
     /// [`Self::delim_math`]'s recovery anchors: an unbalanced `}`, an `\end`
     /// not owed to an intervening `\begin`, a paragraph break, the macrocode
-    /// chunk end, EOF. The closer counts only outside `{…}` nesting, and a
+    /// chunk end, EOF. The closer counts only outside `{...}` nesting, and a
     /// paragraph break blocks only at the math body's own level.
     ///
-    /// Runs on the shared batch driver as [`DelimMathGate`] (`TODO.md`,
-    /// container stack C2.3), which carries the C0 bound — the last `\]`/`\)` in
-    /// the file — as [`GatePolicy::last_closer`]. The gate is single-entry: a
-    /// `\[` whose closer is reachable swallows every opener up to it, so there
-    /// is never a same-frame neighbor left to settle, and it was measured linear
-    /// before the migration. It joins the driver for the one copy of the
-    /// bookkeeping, not for speed.
+    /// One verdict suffices because a paired region consumes every opener
+    /// before its closer.
     pub(super) fn delim_math_closes(&self, open: usize, closer: &'static str) -> bool {
         self.gate_verdict(open, &DelimMathGate { closer }).is_some()
     }
 
-    /// The `\left…\right` twin of [`Self::delim_math_closes`]: whether the
+    /// The `\left...\right` twin of [`Self::delim_math_closes`]: whether the
     /// `\left` at token index `open` has a matching `\right` reachable before a
     /// token that would end its body. `\left`/`\right` pair by *count* (nested
-    /// pairs recurse in [`Self::left_right`]), so — unlike `$`/`\[` which are
-    /// often data in code — an unclosed `\left` is genuinely malformed math, but
+    /// pairs recurse in [`Self::left_right`]), so -- unlike `$`/`\[` which are
+    /// often data in code -- an unclosed `\left` is genuinely malformed math, but
     /// it is still a *likely-typo* the linter should flag, never a parser error
     /// that blocks the whole file for the formatter (issue #77's
-    /// `\left(1 …) …\left(…\right)` and `\left\bra …` with no `\right`). So it
+    /// `\left(1 ...) ...\left(...\right)` and `\left\bra ...` with no `\right`). So it
     /// gets the same shape gate as `\[`: a `\left` whose `\right` is unreachable
     /// stays an ordinary command, **no diagnostic**. Mirrors [`Self::left_right`]'s
-    /// recovery anchors — an unbalanced `}`, a closing `$`/`\]`/`\)`, an `\end`
-    /// not owed to an intervening `\begin`, a paragraph break, EOF — with `\right`
+    /// recovery anchors -- an unbalanced `}`, a closing `$`/`\]`/`\)`, an `\end`
+    /// not owed to an intervening `\begin`, a paragraph break, EOF -- with `\right`
     /// and the anchors counting only at the `\left`'s own brace/env/pair level.
     /// Does not consume.
-    ///
-    /// Runs on the shared batch driver as [`LeftRightGate`] (`TODO.md`,
-    /// container stack C2.4), which is where those anchors and the deliberate
-    /// `in_macro_code` blind spot now live as policy.
     pub(super) fn left_right_closes(&self, open: usize) -> bool {
         self.gated_closer(open, &LeftRightGate, &self.left_right_batch)
             .is_some()
@@ -585,15 +557,15 @@ impl Parser<'_> {
     /// *inside*, with no `\end` of its own reachable first.
     ///
     /// Brace groups are catcode-level structure while `\begin`/`\end` are only
-    /// macros, so a `}` closing a group opened before the `\begin` always wins —
+    /// macros, so a `}` closing a group opened before the `\begin` always wins--
     /// the environment cannot span it. Package code leans on this constantly:
     /// the two halves sit in sibling groups
-    /// (`\newcolumntype{w}[2]{>{\begin{lrbox}…}c<{\end{lrbox}…}}`, array.sty),
-    /// in sibling macros (`\newcommand\BeginExample{…\begin{VerbatimOut}…}`
+    /// (`\newcolumntype{w}[2]{>{\begin{lrbox}...}c<{\end{lrbox}...}}`, array.sty),
+    /// in sibling macros (`\newcommand\BeginExample{...\begin{VerbatimOut}...}`
     /// paired with `\EndExample`, rotex.tex), or the `\begin` is prose in a
     /// message argument that never runs as structure
-    /// (`\PackageError{amstex}{\string\begin{split} is not allowed…}`,
-    /// amstex.sty — all issue #71). In each the `\begin` is an ordinary token:
+    /// (`\PackageError{amstex}{\string\begin{split} is not allowed...}`,
+    /// amstex.sty -- all issue #71). In each the `\begin` is an ordinary token:
     /// it opens no `ENVIRONMENT` and draws **no diagnostic**, the same shape
     /// gate `\[` already gets from [`Self::delim_math_closes`]. Without it the
     /// environment swallows the `}` and cascades into unmatched-brace noise
@@ -607,7 +579,7 @@ impl Parser<'_> {
     pub(super) fn environment_escapes_group(&self, open: usize) -> bool {
         // Only a group the `\begin` is *actually* inside can cut it short. At
         // the outer level there is no such brace, and a later unbalanced `}`
-        // is somebody else's business — notably a `.dtx` doc-line
+        // is somebody else's business -- notably a `.dtx` doc-line
         // `\begin{macro}`, whose intervening `macrocode` chunks split
         // definitions across braces on purpose ([`Self::plain_braces`], only
         // populated once that chunk is entered). Without this guard the scan
@@ -619,8 +591,8 @@ impl Parser<'_> {
         // expl3 carve-out ([`Self::expl_toggles`]): `\begin{macro}` and friends
         // are the *documentation* layer and must keep pairing across the
         // macrocode chunks between them. Those bodies routinely span code that
-        // leaves a brace open on purpose — a `\iffalse}\fi` editor-balance
-        // hack, a `` \char`} `` constant, a catcode-swapped region — which
+        // leaves a brace open on purpose -- a `\iffalse}\fi` editor-balance
+        // hack, a `` \char`} `` constant, a catcode-swapped region -- which
         // leaves a group open for the rest of the file and would
         // otherwise unnest the whole doc layer behind it. (A paragraph-break
         // bound cannot stand in here: a blank `.dtx` doc line is still a `%`
@@ -629,7 +601,7 @@ impl Parser<'_> {
         // The exemption is about *stranded* braces, so it lifts when the
         // enclosing group opened on a doc-margin line too: that `{` is the
         // documentation layer's own, locally visible, and the `\begin` really is
-        // inside it. `% \def\deflist#1{\begin{list}…}` paired with
+        // inside it. `% \def\deflist#1{\begin{list}...}` paired with
         // `% \def\enddeflist{\end{list}}` (theorem.dtx, issue #71) is the split
         // environment definition the gate exists for, merely written as doc
         // prose.
@@ -640,94 +612,30 @@ impl Parser<'_> {
         // batch: a `\begin` they reject never consults it, and the batch stores
         // only what the *scan* decided.
         //
-        // The `{name}` group of the `\begin` itself nests and unnests inside the
-        // scan, so it resumes at the environment's own level. The only escape is
-        // a `}` at that level, so the last `}` in the file bounds the scan
-        // ([`Self::last_r_brace`]) — sound, but rarely effective, since a
-        // `\begin{…}` opener's own name group carries one and pushes the index
-        // toward EOF. That is why this gate needed the batch
-        // ([`EnvGate`], `TODO.md` container stack C2.2): the bound alone left it
-        // quadratic in the number of openers.
+        // A `}` can end the scan only at the environment's own depth. The last
+        // brace in the file is a weak bound since each name has its own brace
+        // group. Sharing the scan across openers avoids quadratic work.
         self.gated_closer(open, &EnvGate, &self.env_batch).is_some()
     }
 
-    /// The conditional twin of [`Self::delim_math_closes`]: whether the live
-    /// opener at token `open` ([`Self::conditional_openers`]) has its own `\fi`
-    /// reachable before a token that would end it.
+    /// Find a reachable `\fi` for the live opener at `open`. Unpaired openers
+    /// stay ordinary commands because macro code can assemble them separately.
     ///
-    /// `\if…\else…\or…\fi` is not a construct the surface syntax guarantees. A
-    /// `\fi` is routinely assembled elsewhere — `\def\stopit{\fi}`,
-    /// `\expandafter\fi`, an `\iffalse…\fi` used to comment a region out — so
-    /// after subtracting the `\newif` and `\ifthenelse` families 268 of 6205
-    /// corpus files still have unbalanced opener/`\fi` counts. An opener that
-    /// does not pair is therefore ordinary macro code: it stays a plain
-    /// `COMMAND` with **no diagnostic**, exactly as a gated `$`/`\[`/`\begin`
-    /// does (`AGENTS.md` decision #1). Does not consume.
+    /// The search stops at a paragraph break, macrocode chunk boundary, EOF, or
+    /// an unmatched brace or environment closer. Only boundaries at the
+    /// opener's own nesting level and `\fi` tokens outside nested math count.
     ///
-    /// The anchors mirror the math gates — an unbalanced `}`, an `\end` not owed
-    /// to an intervening `\begin`, a paragraph break, the macrocode chunk end,
-    /// EOF — with two deliberate differences from
-    /// [`Self::environment_escapes_group`]:
+    /// The returned index bounds the grammar walk. The walk can stop earlier
+    /// if a nested opener fails its own gate and leaves its `\fi` available.
+    /// See `conditional_walk_may_close_before_the_located_fi` in the parser tests.
     ///
-    /// - **EOF does not pair.** The environment gate keeps a run-out-of-file
-    ///   `\begin` so `finish_environment` can still report an unclosed
-    ///   environment. A conditional has no diagnostic to preserve, and an
-    ///   unpaired `\if` is routine, so running out of file just demotes.
-    /// - **No `.dtx` doc-margin exemption.** That exemption exists so the
-    ///   documentation layer keeps pairing `\begin{macro}` across the macrocode
-    ///   chunks between them. A conditional has no such split-across-chunks
-    ///   story, and bounding the scan at `macrocode_end` is precisely what makes
-    ///   the `\iffalse}\fi` editor-balance hack demote instead of swallowing the
-    ///   chunk.
-    ///
-    /// A paragraph break anchors at the construct's own level only, so the ~11%
-    /// of corpus conditionals that span a blank line demote and keep their
-    /// pre-node layout. That keeps
-    /// `CONDITIONAL` a within-paragraph construct: it can never straddle a
-    /// `PARAGRAPH` boundary, so no paragraph nests inside one.
-    ///
-    /// The closer must be reachable at the opener's **own level of every nesting
-    /// the parse itself recognizes** — braces, environments, and math alike — not
-    /// just braces. A token scan that counts a `\fi` the parse will consume inside
-    /// some other construct promises a pairing the walk cannot honor, and
-    /// [`Self::conditional`] then runs past it looking for a closer that is gone:
-    /// `ltboxes.dtx`'s `\else\@pboxswtrue $\vcenter \fi\fi\fi … \if@pboxsw
-    /// \m@th$\fi` puts all three `\fi`s inside a `$…$`, and the construct ran over
-    /// 160 lines and every `macrocode` chunk in between. Hence the `envs == 0`
-    /// requirement on the closer and the math anchor.
-    ///
-    /// The guarantee this buys is **one-directional, and that is the direction
-    /// that matters**: the walk never runs *past* the index returned here (it is
-    /// bounded by it outright). The walk may still stop *earlier*, because this
-    /// scan counts nested openers by name while the walk re-gates each one and may
-    /// demote it — and a demoted opener's `\fi` is then a closer the walk reaches
-    /// first. `\ifA \begin{center} \ifB \end{center} \fi \fi` is the shape: the
-    /// scan counts `\ifB` as nested and picks the second `\fi`, while the walk
-    /// demotes `\ifB` (whose own scan meets an unowed `\end`) and closes at the
-    /// first, leaving the second a plain `COMMAND`. Lossless, and the node is still
-    /// well formed — but it is why [`crate::ast::Conditional::closer`] is fallible
-    /// and why nothing downstream may assume the two indices agree
-    /// (`conditional_walk_may_close_before_the_located_fi`, `tests/parser.rs`).
-    ///
-    /// **Cost.** Verdicts are computed in *batches* (`TODO.md`, container-stack
-    /// C1): one forward scan seeded at the queried opener settles every
-    /// same-frame opener it passes ([`Self::gate_batch`] under
-    /// [`ConditionalGate`]), and the batch is memoized against the walk state
-    /// it read
-    /// ([`Self::conditional_batch`]) — so a run of top-level openers costs one
-    /// O(n) pass where it used to cost one scan each. The scan stays bounded
-    /// by the last `\fi`-flavored word in the file ([`Self::last_fi`], C0), so
-    /// a file with none refuses without scanning at all. Openers the batch did
-    /// not settle (they sat behind a brace at batch time) and queries under a
-    /// changed walk state re-batch; every ordinary anchor still cuts a scan
-    /// short, which is why real conditional-heavy packages (`biblatex.sty`,
-    /// `latexrelease.sty`, `memoir.cls`) were within noise of the pre-node
-    /// parser even before the batch.
+    /// One scan settles the openers in the current brace frame. The batch is
+    /// reusable while the walk state matches, and the last `\fi` bounds scanning.
     pub(super) fn conditional_closer(&self, open: usize) -> Option<usize> {
         self.gated_closer(open, &ConditionalGate, &self.conditional_batch)
     }
 
-    /// The walk state a gate batch's scan reads — see [`WalkKey`].
+    /// The walk state a gate batch's scan reads -- see [`WalkKey`].
     fn walk_key(&self) -> WalkKey {
         WalkKey {
             macrocode_end: self.macrocode_end,
@@ -745,12 +653,8 @@ impl Parser<'_> {
         self.math_dollar.last().copied().unwrap_or(false)
     }
 
-    /// Whether the token at `i` is a `[` that **directly abuts** a command, and
-    /// so claims the next `]` for itself when parsed — the bracket family's
-    /// nested opener ([`TextBracketGate`]). The pre-batch scans derived this
-    /// from a running `abuts_command` flag that every token kind but a control
-    /// word or symbol cleared, trivia included, which is this test one token
-    /// back.
+    /// A `[` abutting a command claims its own `]` during parsing, so the
+    /// enclosing bracket gate must count it as a nested opener.
     fn bracket_abuts_command(&self, i: usize) -> bool {
         self.tokens[i].kind == SyntaxKind::L_BRACKET
             && i > 0
@@ -768,7 +672,7 @@ impl Parser<'_> {
     /// One slot per gate is all the reuse there is *for verdicts*: the walk
     /// queries each opener once, in ascending order, under a state that is
     /// stable between re-batches. The slot's **storage** is reused further
-    /// than that — a miss takes the stale map, clears it, and refills it, so a
+    /// than that -- a miss takes the stale map, clears it, and refills it, so a
     /// gate allocates about once per parse instead of once per re-batch. A
     /// cleared `HashMap` keeps its capacity, and the batches of one gate over
     /// one file are all much of a size.
@@ -778,8 +682,7 @@ impl Parser<'_> {
         policy: &P,
         memo: &std::cell::RefCell<Option<GateBatch>>,
     ) -> Option<usize> {
-        // The C0 bound as an early-out: a file with no closer of this gate's
-        // shape refuses without scanning at all.
+        // With no possible closer, there is nothing to scan for.
         policy.last_closer(self)?;
         let key = self.walk_key();
         if let Some(batch) = memo.borrow().as_ref()
@@ -805,22 +708,10 @@ impl Parser<'_> {
         verdict.flatten()
     }
 
-    /// The unmemoized front, for a **single-entry** gate ([`DelimMathGate`],
-    /// [`DollarGate`]): one that opens no nested entry, so its batch settles the
-    /// seed and nothing else and there is no neighbor to save.
-    ///
-    /// A memo slot would not merely be idle here, it would be a hazard. The one
-    /// re-query these gates see is a demoted `$$` whose second `$` re-enters
-    /// [`Self::element`] as a fresh opener: same token index, same walk state,
-    /// but `display: false` — a *different question*, which a slot keyed on the
-    /// walk state alone would answer from the display verdict.
-    ///
-    /// With nothing to memoize and nothing but the seed to settle, the batch
-    /// collects into a [`SeedVerdict`] rather than a map: these are the gates
-    /// the walk queries most (`$` and `\[` are everywhere), and a per-query
-    /// allocation for a single verdict is the whole cost of asking.
+    /// Scan a single-entry gate without allocating a verdict map. A demoted
+    /// `$$` can be queried again at the same index as a single `$`, so the
+    /// walk state alone cannot key a cached verdict.
     fn gate_verdict<P: GatePolicy>(&self, open: usize, policy: &P) -> Option<usize> {
-        // The C0 bound as an early-out, as in [`Self::gated_closer`].
         policy.last_closer(self)?;
         let mut sink = SeedVerdict {
             seed: open,
@@ -831,49 +722,19 @@ impl Parser<'_> {
         sink.verdict.flatten()
     }
 
-    /// The batched walk behind every shape gate: one forward scan seeded at
-    /// `open` that also settles, as a by-product, every opener it passes in
-    /// the seed's own brace frame — the exact verdict each one's own scan
-    /// would have computed under the current walk state. Settled verdicts go
-    /// to `verdicts`, whose two implementations decide how many are kept
-    /// ([`VerdictSink`]); the scan itself never reads them back.
+    /// Settle all candidate openers in the seed's brace frame during one
+    /// forward scan. Since the candidates share a brace depth, an entry can
+    /// track its environment depth relative to the value at its opening.
     ///
-    /// The transform from a per-opener scan is possible because such a scan
-    /// counts nested openers only at `depth == 0`: every opener this scan
-    /// passes shares the seed's brace frame exactly, so `depth` is common to
-    /// all of them, an entry's environment count relative to itself is
-    /// `envs - envs_at_push`, and its nested-opener count is the number of
-    /// stack entries above it — closer matching is pure LIFO.
-    ///
-    /// The one non-obvious rule: a refuted entry is **settled, never
-    /// removed**. A per-opener scan counts nested openers *by name*
-    /// ([`GatePolicy::opens_at`] membership) and never un-counts one, so a
-    /// later closer must still be consumed by the refuted entry's slot. In
+    /// A refuted entry stays on the stack to claim its closer. In
     /// `\ifA \begin{center} \ifB \end{center} \fi \fi`, the unowed `\end`
-    /// refutes `\ifB` — but `\ifA`'s own scan still counts `\ifB` as nested
-    /// and pairs with the *second* `\fi`. Popping `\ifB` at the `\end` would
-    /// hand the first `\fi` to `\ifA`: a different verdict, a different tree.
-    /// A closer that pops an already-settled entry records nothing. Every gate
-    /// that joins this driver has the same never-un-counted countdown, so the
-    /// rule is the driver's, not the conditional gate's.
+    /// refutes `\ifB`, but a scan for `\ifA` still counts that nested opener
+    /// and needs the second `\fi`.
     ///
-    /// Per anchor, mirroring the pre-batch conditional scan token for token:
-    /// - a closer at depth 0 pops the top entry; if it was still live, its
-    ///   verdict is `Some` iff no `\begin`-opened environment stands in the
-    ///   way (`envs == envs_at_push`, the old `envs == 0` restated — waived by
-    ///   [`GatePolicy::CLOSER_NEEDS_ENV_BALANCE`]) and [`GatePolicy::pairs`]
-    ///   accepts it;
-    /// - a paragraph break (for a gate that anchors on one) or an unowed
-    ///   `\end` refutes exactly the live
-    ///   entries at their own level (`envs_at_push == envs`) — a contiguous
-    ///   top suffix of the live stack, whose `envs_at_push` values are
-    ///   non-decreasing and capped at `envs` by construction — and the `\end`
-    ///   then decrements `envs` for the survivors;
-    /// - math, an unbalanced `}` (under an enclosing group, or anywhere for a
-    ///   gate reading [`StrayBrace::RefutesAlways`]), a `macrocode` frame, and
-    ///   the end bound refute everything still live.
-    ///
-    /// The scan ends as soon as no live entry remains.
+    /// Closers pop entries at brace depth zero. An unowed `\end` or a
+    /// paragraph anchor refutes live entries at that environment depth.
+    /// Math, a stray closing brace, the macrocode boundary, and the scan
+    /// limit refute all remaining entries when the gate's policy allows.
     fn gate_batch<P: GatePolicy, S: VerdictSink>(&self, open: usize, policy: &P, verdicts: &mut S) {
         struct Entry {
             opener: usize,
@@ -901,7 +762,7 @@ impl Parser<'_> {
         /// The [`Nesting::Interleaved`] twin of [`settle_level`]: settle the one
         /// entry that owns the innermost frame, and only when no environment
         /// stands inside it. The entries below are shielded by that frame and
-        /// keep scanning — a settled entry keeps its frame, so a later closer
+        /// keep scanning -- a settled entry keeps its frame, so a later closer
         /// still consumes it.
         fn settle_innermost<S: VerdictSink>(
             pending: &mut [Entry],
@@ -934,7 +795,7 @@ impl Parser<'_> {
         let mut depth = 0usize;
         let mut envs = 0usize;
         let mut newlines = 0;
-        // Inside a `$…$` region the entries read *through*: their openers and
+        // Inside a `$...$` region the entries read *through*: their openers and
         // closers stop counting until the matching `$`. Only
         // [`DollarAnchor::Transparent`] ever sets it.
         let mut transparent = false;
@@ -954,8 +815,8 @@ impl Parser<'_> {
                     // `depth == 0 && envs == envs_at_push`. Deeper than that it
                     // is ordinary body trivia, and a gate stricter than the
                     // parse it guards drops the node: a display equation built
-                    // out of `tikzpicture` cells (`\[ \begin{array}…
-                    // \begin{tikzpicture}<blank line>… \]`, issue #70) lost its
+                    // out of `tikzpicture` cells (`\[ \begin{array}...
+                    // \begin{tikzpicture}<blank line>... \]`, issue #70) lost its
                     // math node and reported its own `\]` as unmatched. The
                     // bracket family is the exception, and for the same reason:
                     // `optional` bails at a break wherever the cursor stands
@@ -989,8 +850,8 @@ impl Parser<'_> {
                     i += 1;
                     continue;
                 }
-                // A `.dtx` doc margin floats like whitespace — it is one byte of
-                // layout, not content — so a margin-only line `%\n%\n` still reads
+                // A `.dtx` doc margin floats like whitespace -- it is one byte of
+                // layout, not content -- so a margin-only line `%\n%\n` still reads
                 // as the blank line its two `NEWLINE`s make it.
                 SyntaxKind::WHITESPACE | SyntaxKind::DOC_MARGIN => {
                     i += 1;
@@ -1001,7 +862,7 @@ impl Parser<'_> {
                 // two lines does not part them (issue #71): it breaks the newline
                 // run without being a newline. That is
                 // [`TriviaScan::saw_blank_line_outside_guards`], the considered
-                // model, and every gate reads it — see the type-level note on
+                // model, and every gate reads it -- see the type-level note on
                 // [`GatePolicy`].
                 SyntaxKind::GUARD => {
                     newlines = 0;
@@ -1016,7 +877,7 @@ impl Parser<'_> {
                 // false negative, per the parser's standing preference for them.
                 // The demotion gate reverses the direction and a gate that lives
                 // *inside* math reverses the side ([`MathAnchor`]). A `$` is both
-                // sides at once, so it anchors for either — unless it opens a
+                // sides at once, so it anchors for either -- unless it opens a
                 // region the gate reads *through* ([`DollarAnchor`]).
                 SyntaxKind::DOLLAR
                     if depth == 0 && policy.dollar_anchor() == DollarAnchor::Refutes =>
@@ -1071,7 +932,7 @@ impl Parser<'_> {
                     if !transparent && depth == 0 && policy.opens_at(self, i) {
                         // A gate whose openers are `\begin`s counts this one
                         // before pushing, so the entry's own environment is not
-                        // in its `envs_at_push` — its per-opener scan starts one
+                        // in its `envs_at_push` -- its per-opener scan starts one
                         // token past the `\begin` and never saw it either.
                         if P::OPENER_IS_ENV_BEGIN {
                             envs += 1;
@@ -1088,7 +949,7 @@ impl Parser<'_> {
                             .expect("a live entry remains, so pending is non-empty");
                         // Under interleaved nesting the closer pops the
                         // *innermost frame*, so an environment opened since this
-                        // entry is a frame mismatch — and one every outer entry
+                        // entry is a frame mismatch -- and one every outer entry
                         // sees too, since this entry's frame is their innermost
                         // one. It refuses the whole scan rather than one entry
                         // ([`Nesting`]). This entry is out of `pending` already,
@@ -1107,7 +968,7 @@ impl Parser<'_> {
                             // `depth == 0`: a closer inside an environment the
                             // construct opened is consumed by that
                             // environment's body, so it is not a closer the
-                            // walk can reach — unless the closer is a *math
+                            // walk can reach -- unless the closer is a *math
                             // delimiter*, which ends the body wherever it sits
                             // ([`GatePolicy::CLOSER_NEEDS_ENV_BALANCE`]).
                             let balanced =
@@ -1122,19 +983,16 @@ impl Parser<'_> {
                         && (depth == 0 || P::ANCHORS_AT_ANY_DEPTH)
                         && (P::ENV_ANCHOR_IN_MACRO_CODE || !self.in_macro_code(i))
                     {
-                        // In a definition body or an expl3 region `\begin`/`\end`
-                        // are plain commands that need not pair, so neither
-                        // anchors nor nests there (issues #45/#60) — bar the one
-                        // gate whose pre-batch scan never carried the filter
-                        // ([`GatePolicy::ENV_ANCHOR_IN_MACRO_CODE`]).
+                        // Most gates ignore environment delimiters in macro code
+                        // because commands can carry them as data (issues #45 and #60).
                         if self.env_begin_at(i) {
                             // A `macrocode` chunk is a hard boundary in both
                             // directions: docstrip is line-oriented, so the code
                             // layer and the documentation layer around it are
                             // different files as far as TeX is concerned. Nothing
                             // is gained by pairing across one, and a `.dtx` doc
-                            // layer that does — `%<latexrelease>` guarded
-                            // `\if#1b\vbox \else…` blocks in `ltboxes.dtx` — runs
+                            // layer that does -- `%<latexrelease>` guarded
+                            // `\if#1b\vbox \else...` blocks in `ltboxes.dtx` -- runs
                             // the construct over every chunk in between, stranding
                             // the cursor past `macrocode_end` for every
                             // chunk-bounded scan downstream. (The other direction
@@ -1221,42 +1079,20 @@ impl Parser<'_> {
             newlines = 0;
             i += 1;
         }
-        // Global refusals — math, an unbalanced `}`, a `macrocode` frame, the
+        // Global refusals -- math, an unbalanced `}`, a `macrocode` frame, the
         // end bound: everything still live demotes.
         for &idx in &live {
             verdicts.insert(pending[idx].opener, None);
         }
     }
 
-    /// The token index closing the environment-alias opener at `open`, or `None`
-    /// when it does not pair — in which case the opener stays a plain `COMMAND`
-    /// with **no diagnostic**, like a gated `$`/`\[`/`\begin`.
+    /// Find a closer before treating a bare control word as an environment
+    /// alias. An unmatched alias stays a command because its spelling alone
+    /// does not establish an environment invocation.
     ///
-    /// This is a **positive** gate, transcribed from [`Self::conditional_closer`]
-    /// rather than from [`Self::environment_escapes_group`]. The `\begin` gate is a
-    /// *demotion* gate on a construct that pairs by default and carries an
-    /// unclosed-environment diagnostic worth preserving. An alias opener is a bare
-    /// control word with no `{name}` corroborating it and no diagnostic to keep, so
-    /// "pair unless refuted" would be far too optimistic: it must be refused unless
-    /// its closer is positively located, and the walk is then bounded by that index.
-    ///
-    /// Requirements the driver ([`Self::gate_batch`]) carries for it, shared
-    /// with the sibling gates:
-    ///
-    /// - **Brace level.** A `}` closing a group opened before the opener always
-    ///   wins — braces are catcode structure, an alias is only a macro (issue #71).
-    /// - **`envs == 0`.** A closer inside an environment the alias opened is
-    ///   consumed by that environment's body, so the walk cannot reach it.
-    /// - **Math refuses.** The scan does not model the `$`/`\[`/`\(` shape gates,
-    ///   so rather than re-derive them it declines behind one.
-    /// - **`macrocode` bounds it both ways**, as for conditionals.
-    ///
-    /// What is this gate's own is in [`AliasGate`]: no paragraph anchor, and a
-    /// closer that must name the opener's target.
-    ///
-    /// Batched and memoized like the conditional gate — and here the memo was
-    /// load-bearing before the batch existed, since the caller asks twice
-    /// ([`Self::alias_batch`]).
+    /// The closer must name the same environment and sit in the same brace
+    /// frame, outside nested environments and math. Macrocode boundaries
+    /// end the scan. A paragraph break can be part of the environment body.
     pub(super) fn alias_closer(&self, open: usize) -> Option<usize> {
         // Total in `open`: [`Self::starts_block_env`] asks about any index, and
         // the driver would otherwise seed an entry for a token that opens

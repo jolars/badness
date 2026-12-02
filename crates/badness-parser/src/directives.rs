@@ -14,7 +14,7 @@
 //!
 //! ```text
 //! skip        the next construct
-//! off … on    everything between the two
+//! off ... on    everything between the two
 //! skip-file   the whole file, wherever the directive sits
 //! ```
 //!
@@ -25,13 +25,13 @@
 //! ## The retired `% badness-ignore` family
 //!
 //! ```text
-//! % badness-ignore <rule>: <reason>        → % badness-lint skip <rule>: <reason>
-//! % badness-ignore-file <rule>: <reason>   → % badness-lint skip-file <rule>: <reason>
-//! % badness-ignore-file: <reason>          → % badness-lint skip-file: <reason>
+//! % badness-ignore <rule>: <reason>        -> % badness-lint skip <rule>: <reason>
+//! % badness-ignore-file <rule>: <reason>   -> % badness-lint skip-file <rule>: <reason>
+//! % badness-ignore-file: <reason>          -> % badness-lint skip-file: <reason>
 //! ```
 //!
 //! Still recognized, and resolved through exactly the same path as their
-//! replacements — the deprecation is in the documentation, never in the
+//! replacements -- the deprecation is in the documentation, never in the
 //! behavior. A directive spelling is user-facing API; breaking one silently
 //! would be worse than carrying it. [`Directive::deprecated`] marks them, so a
 //! lint rule reporting the retired spelling can reuse the parsed fact.
@@ -58,11 +58,11 @@ use crate::syntax::{SyntaxKind, SyntaxNode, SyntaxToken};
 /// Which subsystem a directive turns off.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Axis {
-    /// `% badness-format …` — layout only. Lint findings are still reported.
+    /// `% badness-format ...` -- layout only. Lint findings are still reported.
     Format,
-    /// `% badness-lint …` — linting only, for one rule or all of them.
+    /// `% badness-lint ...` -- linting only, for one rule or all of them.
     Lint,
-    /// `% badness …` — layout *and* every lint rule.
+    /// `% badness ...` -- layout *and* every lint rule.
     Both,
 }
 
@@ -81,17 +81,17 @@ impl Axis {
 /// The scope a directive applies to. The verb *is* the scope.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verb {
-    /// `skip` — the next meaningful sibling. When the directive comment binds
+    /// `skip` -- the next meaningful sibling. When the directive comment binds
     /// forward into a `DOC_COMMENT` (parser trivia rule), the target is the
     /// whole construct that owns it, which is the shape an author writing a
     /// directive above `\begin{tikzpicture}` means.
     Skip,
-    /// `off` — from the next meaningful thing (as [`Verb::Skip`] resolves it) to
+    /// `off` -- from the next meaningful thing (as [`Verb::Skip`] resolves it) to
     /// the matching `on`, or to end of file.
     Off,
-    /// `on` — closes an open `off` with the same axis and rule. Inert without one.
+    /// `on` -- closes an open `off` with the same axis and rule. Inert without one.
     On,
-    /// `skip-file` — the whole file, wherever in it the directive sits.
+    /// `skip-file` -- the whole file, wherever in it the directive sits.
     SkipFile,
 }
 
@@ -102,12 +102,12 @@ pub struct Directive {
     pub axis: Axis,
     pub verb: Verb,
     /// The rule the directive selects; `None` means every rule. Only ever `Some`
-    /// on [`Axis::Lint`] — the other two axes have nothing to select.
+    /// on [`Axis::Lint`] -- the other two axes have nothing to select.
     pub rule: Option<String>,
     /// Whether the optional `: <reason>` tail contains non-whitespace text.
     /// The explanation does not affect suppression resolution.
     pub has_reason: bool,
-    /// Written in the retired `% badness-ignore` spelling. Behaves identically —
+    /// Written in the retired `% badness-ignore` spelling. Behaves identically--
     /// this exists so a lint rule can report the retired spelling and offer the
     /// rewrite, without having to re-parse the comment.
     pub deprecated: bool,
@@ -154,7 +154,7 @@ pub fn parse_directive(comment: &str) -> Option<Directive> {
     // Longest family name first, or a shorter one swallows a longer one's prefix
     // and the word-boundary check below rejects it for the wrong reason.
     if let Some(rest) = body.strip_prefix("badness-ignore-file") {
-        // `…-file:` or a bare `…-file` is every rule; `…-file <rule>` is one.
+        // `...-file:` or a bare `...-file` is every rule; `...-file <rule>` is one.
         return Some(Directive {
             axis: Axis::Lint,
             verb: Verb::SkipFile,
@@ -261,7 +261,7 @@ impl Suppressions {
     /// A `skip-file` becomes a range covering the whole document rather than a
     /// flag, so every consumer keeps one code path: whole-file suppression is
     /// just the widest region. (The document-level trailing-edge normalization
-    /// and the `line_ending` post-pass still run over the result — the same
+    /// and the `line_ending` post-pass still run over the result -- the same
     /// carve-out protected regions already live under.)
     ///
     /// An `off` with no matching `on` runs to end of file, as it does in every
@@ -276,7 +276,7 @@ impl Suppressions {
         // speaks for a strictly narrower thing.
         let mut open: Vec<OpenRegion> = Vec::new();
         // End of the most recent directive comment. A region anchor may never
-        // reach back past it — see the `Verb::Off` arm.
+        // reach back past it -- see the `Verb::Off` arm.
         let mut prev_directive_end = TextSize::new(0);
 
         for element in root.descendants_with_tokens() {
@@ -331,26 +331,9 @@ impl Suppressions {
                         directives[directive_index].outcome = DirectiveOutcome::DanglingSkip;
                     }
                 }
-                // A region opens at the same place a `skip` would target: the
-                // next meaningful thing. Anchoring to the raw byte after the
-                // comment instead looks simpler and is wrong — an own-line `%`
-                // binds *forward* into the following construct's `DOC_COMMENT`
-                // (parser decision #9), so that construct begins at the comment,
-                // ahead of the region, and a consumer testing containment would
-                // find the very block the author meant to cover sticking out of
-                // it. Resolving through the tree also picks up a preceding
-                // comment run bound into the same `DOC_COMMENT`, which a byte
-                // offset cannot see at all. Falls back to the byte after the
-                // comment when nothing meaningful follows (a directive at EOF).
-                //
-                // Clamped so the anchor never reaches back past the previous
-                // directive: consecutive own-line comments bind into *one*
-                // `DOC_COMMENT`, so in `on` / `off` / `\b` the reopening `off`
-                // resolves to a construct starting at the `on` — and the region
-                // it opens would then swallow the very directive that closed the
-                // one before it, fusing two deliberately separate regions into
-                // one. The clamp is against directives only, so an ordinary
-                // comment run above the directive is still covered.
+                // Start at the next construct's range, since it can include a
+                // bound comment containing this directive. Clamp to the previous
+                // directive so an adjacent `on` and `off` cannot merge regions.
                 Verb::Off => {
                     let start = skip_target(&token)
                         .map(|r| r.start())
@@ -414,7 +397,7 @@ impl Suppressions {
         }
     }
 
-    /// Whether the document carries no effective suppression range — the fast
+    /// Whether the document carries no effective suppression range -- the fast
     /// path for the overwhelming majority of files, so a consumer can skip its
     /// per-node test.
     pub fn is_empty(&self) -> bool {
@@ -511,7 +494,7 @@ fn merge(mut ranges: Vec<TextRange>) -> Vec<TextRange> {
 /// The range a node-scoped directive covers: the next non-trivia, non-comment
 /// element after `token`, bubbling up through parents whose remaining siblings
 /// are all trivia. A comment bound into a `DOC_COMMENT` targets the whole
-/// construct that owns it, not a sibling — walking forward from such a comment
+/// construct that owns it, not a sibling -- walking forward from such a comment
 /// only ever finds pieces *inside* that construct (its control word, missing its
 /// arguments), never the construct as a whole.
 fn skip_target(token: &SyntaxToken) -> Option<TextRange> {

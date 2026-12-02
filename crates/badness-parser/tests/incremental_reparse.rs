@@ -1,24 +1,8 @@
-//! The incremental reparse oracle: depth.
+//! Check incremental parsing against full parsing on small, targeted inputs.
 //!
-//! The invariant, the alphabet's rationale, and the checker live in
-//! [`reparse_harness`], because the corpus sweep (`reparse_corpus_sweep.rs`) has to
-//! generate the same edits and check the same thing. This file is the *depth* half:
-//! hand-written snippets, one per construct whose recognition depends on text a
-//! keystroke can reach, plus the workload drivers a real editor produces. The sweep
-//! is the breadth half, over the pinned gate corpora.
-//!
-//! # Status
-//!
-//! The token and protected-body tiers are live, so the drivers below splice and the
-//! assertions bite. Each driver carries a **splice-rate floor**, because a guard that
-//! narrows a tier to nothing would otherwise leave every assertion above it vacuously
-//! green — panache lost two thirds of its fuzz coverage exactly that way. Two of the
-//! floors are *targets* rather than tripwires: prose typing and typing inside a
-//! protected body are the workloads the tiers exist for, so anything short of every
-//! keystroke is a regression worth failing over.
-//!
-//! [`the_harness_reaches_the_reparse_entry_point`] is the pointwise half of the same
-//! idea: it pins that the harness is calling the thing it claims to check.
+//! The shared generator also runs against the larger corpus sweep. Each
+//! workload sets a minimum splice rate because fallback parses would
+//! otherwise satisfy every equivalence check without exercising a tier.
 
 #[path = "support/reparse_harness.rs"]
 mod reparse_harness;
@@ -100,8 +84,8 @@ const HAZARD_SNIPPETS: &[&str] = &[
     "{",
 ];
 
-/// How many edits each snippet gets. Scaled by `BADNESS_REPARSE_FUZZ_ITERS`, so the
-/// gate before a default flip can run the same harness at 10x without a code change.
+/// Scale the generated edits with `BADNESS_REPARSE_FUZZ_ITERS` so extended
+/// runs use the same generator as the default tests.
 fn iterations(base: usize) -> usize {
     let scale: usize = std::env::var("BADNESS_REPARSE_FUZZ_ITERS")
         .ok()
@@ -129,7 +113,7 @@ fn single_edits_over_hazard_snippets() {
         tally.spliced, tally.attempted
     );
     // A floor, not a target. The hazard alphabet is deliberately most of what a
-    // tier must refuse — `\`, `{`, `$`, `%`, `\begin{`, `\ExplSyntaxOn` — so the
+    // tier must refuse -- `\`, `{`, `$`, `%`, `\begin{`, `\ExplSyntaxOn` -- so the
     // rate here is low by construction and its only job is to catch a guard that
     // empties the harness rather than narrowing it.
     assert_splice_floor("single edits over hazard snippets", &tally, 5);
@@ -146,7 +130,7 @@ fn chained_edits_over_hazard_snippets() {
             let mut rng = Lcg::new(seed.wrapping_add(0x1234_5678_9ABC_DEF0));
 
             // Build a chain of 2-4 edits, each against the text its predecessors
-            // produced — the shape a `didChange` batch arrives in.
+            // produced -- the shape a `didChange` batch arrives in.
             let mut text = snippet.to_string();
             let mut chain = Vec::new();
             for _ in 0..(2 + rng.below(3)) {
@@ -253,7 +237,7 @@ fn char_by_char_typing_into_prose() {
     assert_splice_floor("char-by-char typing into prose", &tally, 90);
 }
 
-/// The same, inside a protected body — where newlines are safe but the closing
+/// The same, inside a protected body -- where newlines are safe but the closing
 /// delimiter is what makes the region a region.
 #[test]
 fn char_by_char_typing_into_a_verbatim_body() {
@@ -277,17 +261,12 @@ fn char_by_char_typing_into_a_verbatim_body() {
         "verbatim typing: {}/{} spliced",
         tally.spliced, tally.attempted
     );
-    // A *target*, like the prose driver. Until the protected-body tier landed this
-    // driver asserted nothing about splicing at all, so it stayed green while every
-    // keystroke here fell back — the shape of hole the floors exist to close. Every
-    // character is inside one `VERBATIM_BODY` leaf, so every one should splice.
+    // Each edit is inside one `VERBATIM_BODY` leaf and should splice.
     assert_splice_floor("char-by-char typing into a verbatim body", &tally, 100);
 }
 
-/// Pressing Enter inside a listing, repeatedly.
-///
-/// The token tier bans a line terminator outright; this is the workload the
-/// protected-body tier exists for, and the analogous case was worth 30x in fatou.
+/// Inserting a newline inside a listing needs the protected-body tier because
+/// the token tier refuses edits with line terminators.
 #[test]
 fn enter_pressed_repeatedly_inside_a_listing() {
     let prefix = "\\begin{lstlisting}[language=C]\nint main() {";
@@ -313,7 +292,7 @@ fn enter_pressed_repeatedly_inside_a_listing() {
 }
 
 /// Typing inside each attached `VERB` shape, where the fragment is the command node
-/// rather than the token — the case a token-only relex cannot reach.
+/// rather than the token -- the case a token-only relex cannot reach.
 #[test]
 fn char_by_char_typing_into_a_verb() {
     let mut tally = Tally::default();
@@ -338,13 +317,8 @@ fn char_by_char_typing_into_a_verb() {
     assert_splice_floor("char-by-char typing into a verb", &tally, 100);
 }
 
-/// The harness must be calling the thing it claims to check.
-///
-/// Every assertion above is vacuously true on a `None`, so without this the suite
-/// could pass with `reparse` unwired entirely. It is the pointwise half of the
-/// splice-rate floors the drivers carry: a future guard must not be able to
-/// silently empty this harness, which is exactly what a window cutoff did to
-/// panache's (two thirds of its coverage, every assertion still green).
+/// Exercise a successful splice so the equality checks cannot all pass
+/// through fallback.
 #[test]
 fn the_harness_reaches_the_reparse_entry_point() {
     let text = "Some ordinary prose.\n";
@@ -467,7 +441,7 @@ fn xymatrix_setup_edits_recheck_attachment_across_a_newline() {
 /// The harness's own checker must be able to fail.
 ///
 /// `assert_result_matches` never runs while no tier splices, so nothing else here
-/// would notice if it were wrong — a comparison against the *base* instead of the
+/// would notice if it were wrong -- a comparison against the *base* instead of the
 /// edited text, say, which would pass on every no-op and silently accept every real
 /// divergence the day a tier lands. Feeding it a result it must reject is the only
 /// thing that pins it.
@@ -530,7 +504,7 @@ fn the_harness_rejects_a_perturbed_error_vector() {
 /// A precondition, not a nicety: every tier splices the error vector by keeping a
 /// prefix, regenerating a middle, and shifting a suffix, which reproduces a full
 /// parse's vector only if emission order is positional. badness has one error
-/// source (`grammar::parse`), so there is no multi-stream merge to get right — but
+/// source (`grammar::parse`), so there is no multi-stream merge to get right -- but
 /// the ordering has never been asserted anywhere, and a splice is unsound without
 /// it.
 #[test]

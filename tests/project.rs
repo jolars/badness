@@ -66,7 +66,7 @@ fn body_edit_does_not_rebuild_graph() {
 
     db.clear_query_log();
 
-    // Edit part's body only — still no include edges.
+    // Edit part's body only - still no include edges.
     db.set_file_text(part, "hello world\n");
     let _ = project_graph(&db);
 
@@ -107,7 +107,7 @@ fn edge_change_rebuilds_graph() {
 #[test]
 fn resolved_labels_unions_across_the_include_graph() {
     // main.tex is the document root and `\input`s part.tex, which defines the
-    // label `\ref`-ed from main — so the ref resolves cross-file.
+    // label `\ref`-ed from main - so the ref resolves cross-file.
     let (db, main, part) = main_part(
         "\\documentclass{article}\n\\input{part}\n\\ref{a}\n",
         "\\label{a}\n",
@@ -125,7 +125,7 @@ fn resolved_labels_unions_across_the_include_graph() {
 fn prose_edit_does_not_rebuild_resolved_labels() {
     // The label/reference firewalls together: a prose edit to part.tex changes its
     // semantic model (so `file_labels` and `file_refs` both re-execute) but neither
-    // its `\label`-name set nor its `\ref`-key set — so both backdate and the
+    // its `\label`-name set nor its `\ref`-key set - so both backdate and the
     // cross-file `resolved_labels` memo is reused.
     let (mut db, _main, part) = main_part(
         "\\documentclass{article}\n\\input{part}\n\\ref{a}\n",
@@ -158,7 +158,7 @@ fn prose_edit_does_not_rebuild_resolved_labels() {
 #[test]
 fn ref_change_rebuilds_resolved_labels() {
     // The reference firewall's complement: adding a `\ref` changes part's ref set,
-    // so the cross-file resolution *must* rebuild — `unreferenced-label` depends on
+    // so the cross-file resolution *must* rebuild - `unreferenced-label` depends on
     // the cross-file reference union, so the memo cannot over-cache across it.
     let (mut db, main, part) = main_part(
         "\\documentclass{article}\n\\input{part}\n\\ref{a}\n",
@@ -186,7 +186,7 @@ fn ref_change_rebuilds_resolved_labels() {
 fn glossary_key_set_survives_key_preserving_edit() {
     // The glossary firewall (`file_glossary_keys`): a `\gls` use edit re-runs the
     // projection (its semantic model changed) but the key set stays *equal*, so
-    // salsa can backdate — the property glossary completion's per-member reads
+    // salsa can backdate - the property glossary completion's per-member reads
     // rely on. Keys arrive sorted and deduped.
     let (mut db, main, _part) = main_part(
         "\\newacronym{fps}{FPS}{frames per second}\n\\newglossaryentry{ex}{name={x}}\n",
@@ -228,7 +228,7 @@ fn label_change_rebuilds_resolved_labels() {
 #[test]
 fn resolved_citations_unions_referenced_bib_keys() {
     // main.tex is the document root and `\addbibresource`s refs.bib, which defines
-    // the cite key `\cite`d from main — so the citation resolves cross-file.
+    // the cite key `\cite`d from main - so the citation resolves cross-file.
     let (db, main, _bib) = main_bib(
         "\\documentclass{article}\n\\addbibresource{refs.bib}\n\\cite{knuth}\n",
         "@article{knuth, title={x}}\n",
@@ -264,7 +264,7 @@ fn resolved_citations_uses_published_bibliography_alias() {
 #[test]
 fn cite_set_preserving_edit_does_not_rebuild_resolved_citations() {
     // The cite firewall: adding a `@string` to refs.bib changes its bib model (so
-    // `file_cite_names` re-executes) but not its cite-key set — so `file_cite_names`
+    // `file_cite_names` re-executes) but not its cite-key set - so `file_cite_names`
     // backdates and the cross-file `resolved_citations` memo is reused.
     let (mut db, _main, bib) = main_bib(
         "\\documentclass{article}\n\\addbibresource{refs.bib}\n\\cite{knuth}\n",

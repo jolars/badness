@@ -1,47 +1,15 @@
-//! `math-operator-name`: a bare log-like function name (`sin`, `cos`, `log`,
-//! `lim`, …) written in math mode without its backslash, so TeX sets it as a
-//! run of italic variables (`s`, `i`, `n`) instead of the upright operator with
-//! its proper spacing. Mirrors ChkTeX rule 35 ("You should put a `\ ` in front
-//! of the function name").
+//! Recognize bare operator names in math (ChkTeX 35). TeX sets `sin` as
+//! three italic letters, while `\sin` uses an upright operator and proper
+//! spacing. Match the longest operator at the start of a word and require
+//! a boundary so `sin(x)` matches and `since` does not.
 //!
-//! LaTeX (and amsmath) define a fixed set of these operators — `\sin`, `\log`,
-//! `\lim`, and friends. Writing them bare (`$sin x$`) both looks wrong (italic,
-//! and glued to the argument) and reads wrong. The rule flags such a name when it
-//! appears at the start of a `WORD` in math mode, ending at a word boundary (the
-//! end of the word or a non-letter such as `(`). That catches the two common
-//! shapes — `$sin x$` (whole word) and `$sin(x)$` (one glued `WORD`) — while
-//! leaving ordinary words that merely *begin* with a function name alone
-//! (`since`, `cosine`), and preferring the longest match (`sinh` over `sin`).
+//! Scripts often use names as labels, math alphabet commands already specify
+//! the typeface, and text or unknown argument domains may contain opaque keys.
+//! TikZ `calc` coordinates can use bare pgfmath functions inside dollar signs.
+//! Exclude these contexts, including script groups in `\frac` (#37).
 //!
-//! **Conservative gating.** Three guards keep false positives down:
-//!   - Only inside math mode (an ancestor `MATH`); a bare `sin` in text is just
-//!     the English word.
-//!   - Never in script position, where a name like `max` in `x_{max}` is almost
-//!     always a *label* ("the maximum"), not the operator. Curated math-domain
-//!     arguments build the same `SUBSCRIPT`/`SUPERSCRIPT` structure as explicit
-//!     math, which covers `\frac{x_{exp}}{n}` (issue #37).
-//!   - Never in an argument whose positional domain is text or unknown. This
-//!     covers keys, prose islands, and uncurated commands without name carve-outs.
-//!   - Never inside a math alphabet or `\operatorname`: `\mathrm{exp}` already
-//!     sets `exp` upright, so flagging it is wrong. Text escapes are excluded by
-//!     the shared mode index.
-//!   - Never a pgfmath function call inside a TikZ `calc` coordinate
-//!     ([`in_calc_coordinate`]): in `\draw ($sin(x)$)` the `calc` library
-//!     repurposes `$…$` as coordinate arithmetic where `sin` is a
-//!     backslash-less pgfmath function, so the `$` is not math shift and the
-//!     `\sin` rewrite would break the pgfmath parser.
-//!
-//! The fix inserts the backslash in front of the matched prefix (`sin` →
-//! `\sin`), a single contiguous splice that re-parses and stays lossless (tenet
-//! 1): the letters become a `CONTROL_WORD` and any trailing `(x)` is untouched.
-//! It is **`Unsafe`**, not Safe: it changes the typeset output (upright glyph and
-//! operator spacing), and a bare `sin` is *usually* the operator but occasionally
-//! a genuine product `s·i·n`. So `--fix` leaves it alone; `--unsafe-fixes` and the
-//! editor code action apply it — the same classification as the sibling
-//! `times-variable` rule.
-//!
-//! The operator vocabulary comes from the shared static math classifier, not
-//! `data/signatures.json`: it is a math-class fact, not structural arity data.
+//! Adding the backslash changes the typeset output and could replace an
+//! intentional product, so the fix is unsafe.
 
 use std::path::PathBuf;
 
@@ -168,17 +136,9 @@ impl Rule for MathOperatorName {
     }
 }
 
-/// True when the matched operator is a pgfmath function call inside a TikZ `calc`
-/// coordinate `($…$)`. The `calc` library repurposes `$…$` as coordinate
-/// arithmetic, where `sin`/`cos` are backslash-less pgfmath functions; reading the
-/// `$` as math shift and flagging them is a false positive, and the `\sin` rewrite
-/// would break the pgfmath parser. Two static shape facts gate it, so ordinary
-/// math still flags:
-///   - the name is *glued* to `(` (a pgfmath call `sin(…)`), so a spaced operator
-///     even in parenthesized prose math (`($sin x$)`) still flags, and
-///   - the enclosing inline math is a parenthesized coordinate — a `(` directly
-///     before the opening `$` and a `)` directly after the closing `$` — so
-///     ordinary inline math (`$lim(x)$`) still flags.
+/// TikZ's `calc` syntax uses bare functions in coordinates such as
+/// `($sin(x)$)`. Require both the call parentheses and the surrounding
+/// coordinate parentheses so ordinary math like `$lim(x)$` still reports.
 fn in_calc_coordinate(tok: &SyntaxToken, spelling: &str, name: &str) -> bool {
     // A glued pgfmath call: the byte right after the operator name is `(`.
     if spelling.as_bytes().get(name.len()) != Some(&b'(') {
@@ -359,7 +319,7 @@ mod tests {
 
     #[test]
     fn subscript_label_is_left_alone() {
-        // `x_{max}` — `max` is a label inside the subscript, not the operator.
+        // `x_{max}` - `max` is a label inside the subscript, not the operator.
         assert!(findings("$x_{max}$\n").is_empty());
     }
 
@@ -416,7 +376,7 @@ mod tests {
 
     #[test]
     fn parenthesized_prose_math_is_still_flagged() {
-        // The calc gate needs both the glued `(` and the `($…$)` wrapper. A spaced
+        // The calc gate needs both the glued `(` and the `($...$)` wrapper. A spaced
         // operator in parenthesized prose math (`($sin x$)`) is not a pgfmath call,
         // so it still flags.
         assert_eq!(findings("($sin x$)\n").len(), 1);

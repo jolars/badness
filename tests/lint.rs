@@ -1,7 +1,7 @@
 //! End-to-end tests for the lint driver (`linter::lint_document`): the public
 //! entry both the CLI and the language server call. Exercises rule collection,
 //! cross-rule ordering, and `% badness-lint` suppression over realistic
-//! multi-line documents — complementing the focused per-rule unit tests in
+//! multi-line documents - complementing the focused per-rule unit tests in
 //! `src/linter/`.
 
 use std::path::{Path, PathBuf};
@@ -372,11 +372,11 @@ fn cross_file_resolved_citation_is_silent() {
 #[test]
 fn citation_gating_holds_for_fragment_and_wildcard() {
     let bib = "@article{present, title = {T}}\n";
-    // No \documentclass → rootless fragment → not flagged even if the key is absent.
+    // No \documentclass -> rootless fragment -> not flagged even if the key is absent.
     let fragment = "\\addbibresource{refs.bib}\n\\cite{missing}\n";
     assert!(!lint_with_bib(fragment, &[("refs.bib", bib)]).contains(&"undefined-citation"));
 
-    // \nocite{*} pulls in every entry → nothing is undefined.
+    // \nocite{*} pulls in every entry -> nothing is undefined.
     let wildcard = "\\documentclass{article}\n\\addbibresource{refs.bib}\n\\nocite{*}\n\\begin{document}\n\\cite{missing}\n\\end{document}\n";
     assert!(!lint_with_bib(wildcard, &[("refs.bib", bib)]).contains(&"undefined-citation"));
 }
@@ -709,7 +709,7 @@ fn key_arguments_do_not_trip_the_math_shape_rules() {
 fn rule_spans_and_keys_do_not_trip_dash_length() {
     // Issue #34: `1-3` in `\cline` (and booktabs `\cmidrule`, including the
     // detached `(lr){2-3}` shape) is a column span, and `fig:1-3` in a key
-    // argument is an opaque identifier — neither is a typeset number range.
+    // argument is an opaque identifier - neither is a typeset number range.
     let src = "\\cline{1-3} \\cmidrule(lr){2-3} and \\ref{fig:1-3}.\n";
     assert!(
         lint(src).iter().all(|(rule, _)| *rule != "dash-length"),
@@ -789,7 +789,7 @@ fn swallowed_space_fires_end_to_end_and_its_fix_is_correct() {
 #[test]
 fn well_formed_project_has_no_cross_file_findings() {
     // main declares the document and references a label defined in the chapter
-    // it `\input`s — everything resolves, nothing fires.
+    // it `\input`s - everything resolves, nothing fires.
     let findings = lint_project(&[
         (
             "main.tex",
@@ -893,8 +893,8 @@ fn undefined_ref_fires_in_a_closed_rooted_document() {
 
 #[test]
 fn a_subfile_shares_its_parents_label_namespace() {
-    // Issue #112. A `subfiles` subfile is a full document of its own — its own
-    // `\documentclass`, its own `\begin{document}` — so it is a *closed, rooted*
+    // Issue #112. A `subfiles` subfile is a full document of its own - its own
+    // `\documentclass`, its own `\begin{document}` - so it is a *closed, rooted*
     // namespace and both gates pass. Without the class-option edge it and the
     // main document never meet, and all three cross-file label lints misfire:
     // the subfile's `\ref` reads as undefined, and the parent's `\label` as
@@ -921,7 +921,7 @@ fn a_subfile_shares_its_parents_label_namespace() {
 #[test]
 fn a_subfile_whose_parent_is_out_of_view_is_silent() {
     // The declared parent is not an analyzed member, so the namespace is open
-    // and neither gate may fire — the label really might live in that file. This
+    // and neither gate may fire - the label really might live in that file. This
     // is also what makes linting a single subfile on its own quiet.
     let findings = lint_project(&[(
         "chapter.tex",
@@ -1382,7 +1382,7 @@ fn dollar_display_fix_is_correct() {
 #[test]
 fn makeat_macro_flags_at_names_outside_regions_only() {
     // An `@`-in-name macro in the body splits into a control word + `@`-word and is
-    // flagged; wrapping it in `\makeatletter`…`\makeatother` lexes it as one control
+    // flagged; wrapping it in `\makeatletter`...`\makeatother` lexes it as one control
     // word, so it stays quiet.
     let body: Vec<_> = lint("\\my@command\n")
         .into_iter()
@@ -1700,7 +1700,7 @@ fn unclosed_math_delimiter_flags_prose_but_not_macro_code() {
     assert_eq!(hits.len(), 1, "got: {out:?}");
     assert_eq!(hits[0].1, Severity::Warning);
 
-    // The `>{$}` array column spec demotes `$` to data — never flagged.
+    // The `>{$}` array column spec demotes `$` to data - never flagged.
     assert!(
         !lint("\\begin{tabular}{>{$}c<{$}}\na & b\\end{tabular}\n")
             .iter()
@@ -1712,7 +1712,7 @@ fn unclosed_math_delimiter_flags_prose_but_not_macro_code() {
             .iter()
             .any(|(r, _)| *r == "unclosed-math-delimiter")
     );
-    // A balanced `\left…\right` inside an `array` cell must not be flagged:
+    // A balanced `\left...\right` inside an `array` cell must not be flagged:
     // `array` is math-mode-only, so its body parses in math and the pair closes
     // (dalcde/cam-notes regression).
     assert!(

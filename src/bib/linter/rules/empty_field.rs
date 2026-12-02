@@ -1,23 +1,7 @@
-//! `empty-field`: a field whose value is empty or only whitespace — `title = {}`,
-//! `note = ""`, `author = {  }`.
-//!
-//! An empty field is dead weight: it carries no data and some styles still emit
-//! punctuation for it. A [`Severity::Warning`] with a **safe deletion autofix** that
-//! removes the field and its one separating comma.
-//!
-//! "Empty" means the `VALUE` holds no macro/number piece ([`LITERAL`]) and every
-//! brace/quote group is content-empty (only its delimiters and trivia). A nested
-//! group or any value token counts as content, so the check never flags a field
-//! that carries data.
-//!
-//! ## Autofix
-//!
-//! A safe deletion via [`super::edits::field_deletion_fix`], which removes the field
-//! and its one separating comma from real CST byte ranges (correct by
-//! construction: parses + lossless). It does not withhold to preserve `=`
-//! alignment — re-padding is the formatter's job (tenet 1, fix-then-format).
-//!
-//! [`LITERAL`]: crate::bib::syntax::SyntaxKind::LITERAL
+//! An empty field carries no data, but some bibliography styles still
+//! emit punctuation for it. Flag empty assignments and offer a deletion
+//! that also removes the separator. Macro references, numbers, and
+//! nested groups count as content.
 
 use std::path::PathBuf;
 
@@ -65,17 +49,14 @@ impl BibRule for EmptyField {
         let Some(field) = el.as_node() else {
             return;
         };
-        // A field carries a name; without one this is a recovery artifact, not an
-        // empty field. (`@string` lives in STRING_ENTRY, a distinct kind, so its
-        // `name = value` FIELD is not visited here.)
+        // A nameless field can come from parser recovery. Leave it to parse diagnostics.
         let Some(name) = field_name(field) else {
             return;
         };
 
         let empty = match field_value(field) {
             Some(value) => value_is_empty(&value),
-            // No value node: only an `author =` with a present `=` and nothing after
-            // counts as an (empty) field rather than a stray name.
+            // Require the equals sign before treating a missing value as an empty assignment.
             None => has_eq(field),
         };
         if !empty {
@@ -100,15 +81,12 @@ impl BibRule for EmptyField {
     }
 }
 
-/// Whether `field` contains an `=` token (a real assignment).
 fn has_eq(field: &SyntaxNode) -> bool {
     field
         .children_with_tokens()
         .any(|c| c.kind() == SyntaxKind::EQ)
 }
 
-/// Whether a `VALUE` node carries no content: no `LITERAL` piece, and every
-/// `BRACE_GROUP`/`QUOTED` is content-empty.
 fn value_is_empty(value: &SyntaxNode) -> bool {
     for child in value.children() {
         match child.kind() {
@@ -122,8 +100,6 @@ fn value_is_empty(value: &SyntaxNode) -> bool {
     true
 }
 
-/// Whether a `BRACE_GROUP`/`QUOTED` holds only its delimiters and trivia — no value
-/// tokens and no nested groups.
 fn delimited_is_empty(node: &SyntaxNode) -> bool {
     node.children_with_tokens().all(|child| match child {
         NodeOrToken::Node(_) => false, // a nested group is content
@@ -205,7 +181,6 @@ mod tests {
         assert_eq!((out[0].start, out[0].end), (start, end));
     }
 
-    /// Apply the single finding's fix to `src` and return the result.
     fn fixed(src: &str) -> String {
         let out = findings(src);
         assert_eq!(out.len(), 1, "expected exactly one finding");
@@ -234,10 +209,8 @@ mod tests {
 
     #[test]
     fn fix_offered_when_field_is_unique_longest() {
-        // `annotation` is strictly the longest name, so deleting it leaves the kept
-        // field over-padded. The fix is still offered: the deletion is a correct
-        // byte-range edit (parses + lossless), and re-padding `=` is the formatter's
-        // job, not the fixer's (tenet 1, fix-then-format).
+        // Removing the widest name can leave extra padding. Alignment should
+        // never prevent an otherwise safe deletion.
         let src = "@misc{k,\n  a          = {x},\n  annotation = {}\n}\n";
         assert_eq!(fixed(src), "@misc{k,\n  a          = {x}\n}\n");
     }

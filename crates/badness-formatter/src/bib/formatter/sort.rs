@@ -135,7 +135,7 @@ pub(super) fn canonical_fields(entry: &SyntaxNode) -> Vec<SyntaxNode> {
 /// An entry targeted by a lint `skip` directive is pinned as another barrier. Moving
 /// another entry ahead of it would silently retarget the directive after formatting.
 ///
-/// A segment containing any `crossref`/`xdata` field is left in source order — the
+/// A segment containing any `crossref`/`xdata` field is left in source order - the
 /// conservative crossref guard (see [`segment_in_order`]).
 pub(super) fn sorted_blocks(
     root: &SyntaxNode,
@@ -166,8 +166,8 @@ pub(super) fn sorted_blocks(
 }
 
 /// Mark regular entries targeted by lint `skip` directives. Every `@comment` entry is
-/// transparent to directive attachment, so multiple stacked directives—and even an
-/// ordinary structured comment between a directive and its target—lead to the same
+/// transparent to directive attachment, so multiple stacked directives-and even an
+/// ordinary structured comment between a directive and its target-lead to the same
 /// next meaningful block. Other block kinds are already fixed barriers and need no
 /// additional marker.
 fn skip_targets(blocks: &[SyntaxNode]) -> Vec<bool> {
@@ -186,7 +186,7 @@ fn skip_targets(blocks: &[SyntaxNode]) -> Vec<bool> {
     pinned
 }
 
-/// One run of consecutive entries, sorted by cite key (case-insensitive, stable) —
+/// One run of consecutive entries, sorted by cite key (case-insensitive, stable) -
 /// unless any entry in the run carries a `crossref`/`xdata` field, in which case the
 /// run is returned untouched.
 ///

@@ -1,5 +1,4 @@
-//! Text utilities: the language server's live document buffer, and byte-offset
-//! ↔ line/column conversion.
+//! Live document buffers and conversion between byte offsets and positions.
 
 pub mod buffer;
 pub mod line_index;

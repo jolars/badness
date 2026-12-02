@@ -1,38 +1,11 @@
-//! `hard-coded-reference`: a possible literal cross-reference like `Figure 3`,
-//! `Table~1`, or `Section 2` written in prose instead of `\ref`/`\cref` to a
-//! `\label` (textidote sh:hcfig/hctab/hcsec).
+//! Report possible hard-coded references such as `Figure 3` (TeXtidote).
+//! Renumbering a target can leave the literal number stale. Keep the rule
+//! opt-in because the same wording often refers to external work, and
+//! withhold a fix because the intended label cannot be inferred.
 //!
-//! Hard-coding the number defeats LaTeX's automatic numbering: renumbering a
-//! float or reordering sections silently breaks the reference, and the reader
-//! loses the hyperlink. The convention is `\cref{fig:x}` (or `Figure~\ref{fig:x}`)
-//! so the number tracks the target.
-//!
-//! **Opt-in, report-only, heuristic.** Prose alone cannot establish whether a
-//! numbered reference points into this document or external work, such as
-//! `Bob's Lemma~1`. The rule is disabled by default because that ambiguity is
-//! common in valid prose. The rule ships no autofix: the correct rewrite
-//! needs the *label* the number refers to, which is nowhere in the text, so
-//! there is nothing to synthesize (tenet 1 -- a fix owes correctness by
-//! construction, and we cannot meet that here). It only reports the finding.
-//!
-//! To stay out of false positives the shape is deliberately narrow:
-//!
-//! - The reference word is a **capitalized** member of a curated list
-//!   ([`REFERENCE_WORDS`]) matched exactly as a whole `WORD` token, so plurals
-//!   (`Figures`), lowercase (`figure`), and glued forms (`(Figure`) are left
-//!   alone -- conservative by design (false negatives beat false positives).
-//! - It must be followed, across a single space or a tie `~` (never a paragraph
-//!   break), by a `WORD` that is an **arabic number** (leading digit, no ASCII
-//!   letters), so `Figure~\ref{x}` (a command follows) and `Figure three` (a
-//!   word) never match.
-//!
-//! The rule reads only `WORD` tokens and skips math, so comments, `\verb`, and
-//! verbatim (which never lex as `WORD`) are untouched. Three more shapes are gated
-//! out as false positives: a citation locator (`\cite[Section~8.1]{…}`, via
-//! [`super::in_key_argument`]) references *external* work, an environment title
-//! (`\begin{thm}[Conway's Theorem 0]`, via [`in_environment_title`]) is a proper
-//! name, and an `\item[…]` label (`\item[Part 3.]`, via [`in_item_label`]) is a
-//! description-list caption — none is a cross-reference into this document.
+//! Check capitalized reference words followed by a number across a space
+//! or tie. Exclude citation locators, environment titles, and item labels
+//! because numbered captions and titles are ordinary in those contexts.
 
 use std::path::PathBuf;
 
@@ -126,9 +99,9 @@ impl Rule for HardCodedReference {
         if !REFERENCE_WORDS.contains(&kw) {
             return;
         }
-        // A citation locator (`\cite[Section~8.1]{…}`) points into *external* work,
+        // A citation locator (`\cite[Section~8.1]{...}`) points into *external* work,
         // an environment title (`\begin{thm}[Conway's Theorem 0]`) is a proper name,
-        // and an `\item[…]` label (`\item[Part 3.]`) is a description-list caption —
+        // and an `\item[...]` label (`\item[Part 3.]`) is a description-list caption -
         // none is a hard-coded cross-reference into this document, so the number
         // there is not ours to track with a `\label`.
         if super::in_key_argument(word, ctx) || in_environment_title(word) || in_item_label(word) {
@@ -197,7 +170,7 @@ impl Rule for HardCodedReference {
     }
 }
 
-/// Whether `tok` sits inside the optional `[title]` of a `\begin{env}[...]` — an
+/// Whether `tok` sits inside the optional `[title]` of a `\begin{env}[...]` - an
 /// environment title such as a theorem's proper name
 /// (`\begin{thm}[Conway's Theorem 0]`), not a cross-reference. The `[...]` attaches
 /// to the `\begin` opener, so the `OPTIONAL`'s parent is the `BEGIN` node (the arms
@@ -211,7 +184,7 @@ fn in_environment_title(tok: &SyntaxToken) -> bool {
     })
 }
 
-/// Whether `tok` sits inside the optional `[label]` of an `\item` — a
+/// Whether `tok` sits inside the optional `[label]` of an `\item` - a
 /// description-list caption such as `\item[Part 3.]`, not a cross-reference into
 /// this document. The `[...]` attaches to the `\item` opener, so the `OPTIONAL`'s
 /// parent is the `COMMAND` node named `item` (mirrors [`in_environment_title`],
@@ -376,7 +349,7 @@ mod tests {
 
     #[test]
     fn citation_locator_is_left_alone() {
-        // `\cite[Section~8.1]{…}` points into external work, not this document.
+        // `\cite[Section~8.1]{...}` points into external work, not this document.
         assert!(findings("see \\cite[Section~8.1]{knuth}\n").is_empty());
         assert!(findings("\\cite[Chapter 3]{smith}\n").is_empty());
     }
@@ -397,7 +370,7 @@ mod tests {
     #[test]
     fn item_label_is_left_alone() {
         // A description-list label is a caption, not a cross-reference. The gate is
-        // general, not Part-specific — a reference word in the label is also spared.
+        // general, not Part-specific - a reference word in the label is also spared.
         assert!(findings("\\item[Part 3.] text\n").is_empty());
         assert!(findings("\\item[Section 2 recap] text\n").is_empty());
     }
@@ -410,8 +383,8 @@ mod tests {
 
     #[test]
     fn part_no_longer_flagged() {
-        // "Part" is too ambiguous (course names, external divisions) and was
-        // demoted; a genuine reference word still fires so the demotion is narrow.
+        // "Part" often names courses or external divisions, so it is too
+        // ambiguous to use as evidence of a hard-coded reference.
         assert!(findings("The Part 3 course is a prerequisite.\n").is_empty());
         assert_eq!(findings("See Section 3 here.\n").len(), 1);
     }

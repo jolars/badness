@@ -1,92 +1,23 @@
-//! What one incremental reparse costs, and which tier answered.
+//! Measure incremental reparsing and check which tier handled each edit.
 //!
-//! `benches/keystroke.rs` times the whole `didChange` pipeline, but it cannot
-//! isolate the reparse: it used to derive one as row 3 minus row 2, which was a
-//! fair proxy while a full parse was 97% of the keystroke and became a difference
-//! of two ~800 us numbers once the leaf tiers landed — five runs of one binary
-//! gave 150, 75, 67 and 30 us, and one clamped to zero. This bench calls
-//! [`reparse`] directly instead, against a [`ReparseBase`] it builds itself.
-//!
-//! Timing the entry point directly is also the only way a case can observe
-//! [`ReparseTier`]. Through the salsa layer the tier is computed and dropped, and
-//! the side channel may not grow an accessor for it (`AGENTS.md`:
-//! the reparse cache is not a salsa input and may not become one).
-//!
-//! # What a case declares
-//!
-//! Every case carries an [`Expect`]: the outcome it must reach — a named tier, or
-//! a decline — and what it claims for speed. A tier assertion is not decoration.
-//! A speedup floor says a case got faster; the tier says it got faster *for the
-//! declared reason*. Without it a case that claims the protected-body tier would
-//! still pass its floor after silently regressing to a full parse on a small
-//! document, and declining is always sound, so nothing else would fail.
-//!
-//! The set includes a **declining** case per document, because the fallback path
-//! is what most edits still take and a ratio that does not say which path it
-//! timed is not a gate. The decline is typed at the *same offset* as the word
-//! case, differing only in the character, so the pair isolates the guard rather
-//! than confounding it with position.
-//!
-//! # Running it
+//! Call [`reparse`] directly to isolate parser cost from the LSP write path.
+//! Each case checks its exact tier or fallback so a change in the path being
+//! measured cannot masquerade as a speedup. Decline cases share the word edit
+//! offset to isolate the cost of trying and declining a splice.
 //!
 //! ```bash
-//! cargo bench --bench reparse                          # numbers only
-//! task bench:reparse-gate                              # numbers + contracts
-//! BADNESS_BENCH_ASSERT=1 cargo bench --bench reparse   # the gate alone
+//! cargo bench --bench reparse
+//! task bench:reparse-gate
 //! ```
 //!
-//! Run it in release, which `cargo bench` does. Two consequences. In a debug
-//! build the parser's own oracle full-parses on every successful reparse, so the
-//! numbers would measure the oracle. And in a release build that oracle is
-//! compiled out, which is why this bench **verifies every case untimed before
-//! measuring it** — otherwise a gate could certify a fast wrong answer.
+//! Each case is compared with a full parse before timing because the
+//! parser's equivalence check runs only in debug builds.
 //!
-//! # Results
-//!
-//! Median of nine blocks, release, one dev machine. Treat the *ratios* as the
-//! finding; the absolutes are the machine's.
-//!
-//! ```text
-//!                              reparse    full parse    speedup   tier
-//!   small.tex/word              1.70 us      32.76 us      19.3x   Token
-//!   small.tex/verbatim          3.47 us      35.44 us      10.2x   Verbatim
-//!   small.tex/math-word         1.85 us      71.20 us      38.5x   Token
-//!   small.tex/math-shape       14.18 us      71.20 us       5.0x   Math
-//!   small.tex/decline           1.66 us      33.41 us          —   declined
-//!   cv.tex/word                 3.15 us     120.99 us      38.4x   Token
-//!   cv.tex/verbatim             4.45 us     121.33 us      27.3x   Verbatim
-//!   cv.tex/decline              3.22 us     118.72 us          —   declined
-//!   masters/word               15.46 us       2.818 ms    182.3x   Token
-//!   masters/verbatim           18.85 us       2.848 ms    151.1x   Verbatim
-//!   masters/decline            17.18 us       2.897 ms         —   declined
-//!   phd/word                   36.72 us      28.261 ms    769.5x   Token
-//!   phd/verbatim               40.39 us      26.832 ms    664.4x   Verbatim
-//!   phd/decline                39.18 us      27.003 ms         —   declined
-//!   small.tex/region-words       4.63 us      71.45 us      15.4x   Region
-//!   small.tex/region-seam        6.23 us      70.04 us      11.2x   Region
-//! ```
-//!
-//! These are **not** comparable with the keystroke bench's end-to-end numbers,
-//! which carry the `didChange` splice, the salsa upsert and the cache lookups
-//! around this call. A thesis keystroke costs ~0.71 ms end to end, of which the
-//! reparse measured here is ~37 us.
-//!
-//! Two things the shape of this table says. A decline costs about what a splice
-//! does, because both pay the same `O(top-level arity)` descent to the leaf —
-//! that is what is left of a cheap reparse, and it is why the declining cases
-//! carry a bail budget rather than being assumed free. And the speedups climb
-//! with document size because both leaf tiers are `O(depth)` while a full parse
-//! is `O(file)`: that ratio *is* the feature.
-//!
-//! Env knobs:
-//!   - `BADNESS_BENCH_TARGET_MS` — per-measurement budget (default 500 ms).
-//!   - `BADNESS_BENCH_CASE` — run only cases whose id contains this substring, for
-//!     profiling one of them or for isolating it from the others in its process.
-//!     Refused under the gate, which needs the whole set.
-//!   - `BADNESS_BENCH_OUTPUT_JSON` — write a machine-readable report to this path.
-//!   - `BADNESS_BENCH_ASSERT=1` — check every case against its contract and exit
-//!     non-zero on a violation. Off by default, so a run that only wants the
-//!     numbers stays a measurement and never fails the shell it was typed into.
+//! - `BADNESS_BENCH_TARGET_MS` sets the timing budget (default 500 ms).
+//! - `BADNESS_BENCH_CASE` selects cases by substring for an isolated run.
+//!   Regression checks require the full case set.
+//! - `BADNESS_BENCH_OUTPUT_JSON` sets the path for a machine-readable report.
+//! - `BADNESS_BENCH_ASSERT=1` enables regression checks.
 
 use std::env;
 use std::fs;
@@ -104,29 +35,15 @@ mod sites;
 
 use sites::{DOCUMENTS, Site, check_corpus, config, load_document, prepare};
 
-/// The regression ceiling every splicing case carries.
-///
-/// A reparse slower than the full parse it replaces is a regression whatever else
-/// it proves. Stated as a ceiling rather than left to the per-case floors because
-/// a floor only constrains the cases that claim a win, and the case most likely
-/// to regress quietly is the one that claims the least.
+/// Require a splice to beat a full parse even when the case has no
+/// stronger speedup requirement.
 const MIN_SPEEDUP_CEILING: f64 = 0.95;
 
-/// A declining case's `reparse` call, as a share of the full parse it then runs.
-///
-/// The guard cascade is the price of admission for every edit that turns out not
-/// to be spliceable, and it is paid *on top of* the parse. A tier that grows an
-/// expensive guard makes every declined keystroke slower, which no other check
-/// here would see.
+/// Limit the work spent declining a splice. A declined edit pays this
+/// cost in addition to its full parse.
 const MAX_BAIL_RATIO: f64 = 0.20;
 
-/// The absolute escape both ratio rules carry.
-///
-/// A ratio on a microsecond baseline measures noise: `small.tex` parses in tens of
-/// microseconds, so a few hundred nanoseconds of guard work reads as a percentage
-/// swing. Sized from the measured cost of one full guard cascade on the smallest
-/// document, so a case is forgiven its ratio only while its absolute cost stays
-/// inside a single cascade — the most any declining step can add.
+/// Allow small absolute regressions where cheap baselines make ratios noisy.
 const MAX_ABSOLUTE_OVERHEAD_US: f64 = 20.0;
 
 /// How many blocks [`time_us`] takes the median of.
@@ -143,23 +60,16 @@ enum Outcome {
     Declines,
 }
 
-/// What a case claims, checked under `BADNESS_BENCH_ASSERT=1`.
-///
-/// Every case declares one, so a new case cannot be added without saying what it
-/// is for, and the regression ceiling applies to all of them without an opt-in.
+/// A case's required path and optional speedup, checked when
+/// `BADNESS_BENCH_ASSERT=1`.
 #[derive(Clone, Copy)]
 struct Expect {
     outcome: Outcome,
     /// Floor on the speedup over a full parse, where the case is a speed *claim*
     /// and not only a guard against regression.
     min_speedup: Option<f64>,
-    /// A case-specific replacement for [`MIN_SPEEDUP_CEILING`], carrying the
-    /// reason it is not the default one.
-    ///
-    /// The reason is not decoration: it is only legitimate to relax the ceiling
-    /// for a case whose overhead has been profiled and attributed, and the string
-    /// is printed on every run so the exemption stays visible instead of quietly
-    /// becoming the floor.
+    /// Override the default ceiling for a case with known overhead. Print
+    /// the reason with the results so reviewers can see the exemption.
     ceiling: Option<(f64, &'static str)>,
 }
 
@@ -185,9 +95,6 @@ impl Expect {
         self
     }
 
-    /// Relax the regression ceiling for one case. No case needs this yet; it is
-    /// the sanctioned way to record one that does, so the next person does not
-    /// reach for lowering [`MIN_SPEEDUP_CEILING`] for everyone.
     #[allow(dead_code)]
     fn ceiling(mut self, ceiling: f64, reason: &'static str) -> Self {
         self.ceiling = Some((ceiling, reason));
@@ -195,23 +102,8 @@ impl Expect {
     }
 }
 
-/// The speedup floors, calibrated ~5% under the lowest of three runs on an idle
-/// machine. A floor set against a loaded machine produces a gate that fails later
-/// for no reason.
-///
-/// **These are the only copy.** A number in `TODO.md` cannot be checked and
-/// panache's drifted from its harness inside one phase; read the gate's output,
-/// not a table in a document.
-///
-/// The floors climb with document size because both leaf tiers are `O(depth)` and
-/// a full parse is `O(file)` — that ratio *is* the feature, so a case that stopped
-/// distinguishing them would be measuring nothing.
-///
-/// A floor is *not* waived by [`MAX_ABSOLUTE_OVERHEAD_US`], deliberately. That
-/// escape exists for the regression rules, where a small absolute overhead reads
-/// as a large ratio penalty on a cheap baseline. Applied to a floor it would
-/// nullify it: `small.tex` reparses in under two microseconds, so an escape at
-/// any useful size would forgive every result the case could produce.
+/// Minimum speedup over a full parse. The floors grow with document size
+/// because leaf reparsing avoids rebuilding the rest of the tree.
 const FLOORS: [(&str, Site, f64); 8] = [
     ("small.tex", Site::Word, 16.5),
     ("small.tex", Site::Verbatim, 9.5),
@@ -458,20 +350,7 @@ fn check_site_pin_for_case(case: &Case, text: &str, at: usize) -> Option<String>
     ))
 }
 
-/// Grow the heap to the size a large case needs, once, before anything is timed.
-///
-/// Without this the **first** case on a large document measures ~40% high, and no
-/// amount of warmup inside the measurement fixes it: glibc trims the top of the
-/// heap back to the OS as each iteration's tree is freed, and the next iteration
-/// faults those pages in again. Once a whole case has run, the heap holds chunks
-/// that are no longer trimmable and later cases stop paying it —
-/// `MALLOC_TRIM_THRESHOLD_=-1` collapses all three thesis cases onto the same
-/// ~26 ms, which is how this was pinned down.
-///
-/// Left as a pre-warm rather than a `mallopt` call: the allocator's behaviour is
-/// the machine's, not the parser's, and a bench that reconfigures it measures a
-/// program nobody runs. What matters is that every case sees the *same* heap
-/// state, so a floor cannot depend on where its case sits in the list.
+/// Equalize allocator warmup across cases using the largest document.
 fn prewarm(target: Duration) {
     let Some(text) = DOCUMENTS
         .iter()
@@ -491,16 +370,8 @@ fn prewarm(target: Duration) {
     black_box(&base_parse);
 }
 
-/// Time `f`, returning the median block's cost in microseconds per iteration.
-///
-/// The median of blocks rather than one mean over one batch: a single mean lets a
-/// scheduler hiccup anywhere in the run move the number, and on the largest
-/// document a measurement buys only a couple of dozen iterations, so one bad
-/// iteration is a large share of them.
-///
-/// The probe is deliberately not reused as the warmup. The keystroke bench once
-/// reported a reparse 16% high that way — cold allocator and cold caches are a
-/// large share of a short run — and invented a regression a repeat run erased.
+/// Return the median cost per iteration in microseconds. The median
+/// reduces the effect of scheduling interruptions during a block.
 fn time_us<T>(target: Duration, mut f: impl FnMut() -> T) -> f64 {
     let probe = 5;
     let start = Instant::now();
@@ -516,16 +387,8 @@ fn time_us<T>(target: Duration, mut f: impl FnMut() -> T) -> f64 {
         200_000
     };
 
-    // Warm for a whole measurement budget, and for at least one block's worth of
-    // iterations. A handful is not enough: parsing the 730 KB thesis allocates a
-    // very large number of small green nodes, and the allocator is still growing
-    // its heap for the first few. Measured in its own process with a
-    // three-iteration warmup that parse reads 35.7 ms; measured after other cases
-    // have warmed the heap it reads 25.5 ms, which matches the number the
-    // keystroke bench has always reported. Under-warming does not add noise, it
-    // adds a consistent 40% — an error a stable-looking median hides completely,
-    // and it made the same document look like two different workloads depending
-    // on which case ran first.
+    // Warm the allocator for at least one full block. Probe iterations
+    // alone leave allocation costs sensitive to which case runs first.
     let warm = Instant::now();
     let mut warmed = 0usize;
     while warmed < iters || warm.elapsed() < target {

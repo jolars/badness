@@ -1,12 +1,5 @@
 //! The `badness` command-line interface.
 //!
-//! Phase 2 MVP: a `format` subcommand that formats `.tex` files in place (or
-//! stdin → stdout), plus `--check` to report whether files are already
-//! formatted. The formatter itself is an identity lowering for now (see
-//! `formatter::core`), so formatting is byte-for-byte stable.
-//!
-//! Deferred (later Phase 2): directory-walking file discovery.
-//!
 //! Man pages, shell completions, and the markdown CLI reference are generated
 //! from the [`badness::cli`] definitions by `build.rs` (via `clap_mangen` /
 //! `clap_complete` / `clapdown`).
@@ -244,13 +237,8 @@ fn main() -> ExitCode {
             )
         }
         Command::Parse { path } => {
-            // The dumped tree must be the tree the formatter and linter see, so
-            // `parse` resolves the project's declarations exactly as they do —
-            // including `--config`/`--no-config`, which are global flags clap
-            // accepts here whether or not this arm reads them. Ignoring them
-            // would make `badness parse --no-config` dump a tree no other
-            // subcommand would produce, which is the debugging trap threading
-            // declarations through this command was meant to close.
+            // Resolve the same declarations as formatting and linting so
+            // the CST dump reflects the selected configuration.
             let anchor = match cwd_anchor() {
                 Ok(anchor) => anchor,
                 Err(code) => return code,
@@ -331,14 +319,8 @@ fn run_debug_echo_args(out: &Path, args: &[String]) -> ExitCode {
     if !args.is_empty() {
         body.push('\n');
     }
-    // Stage and rename rather than writing `out` in place. The test polling for
-    // this recording lives in *another process* (the viewer runs detached), and
-    // a plain `fs::write` leaves the file existing-and-empty between its
-    // truncate and its write. A reader landing in that window reads back a
-    // complete-looking recording of zero arguments, which is indistinguishable
-    // from a viewer launched with none — the flake behind an `assert_eq!` whose
-    // left side was `[]`. A rename within one directory is atomic, so the
-    // reader sees either no file at all or the entire recording.
+    // The polling test runs in another process. Rename atomically so
+    // the reader cannot see an incomplete argument recording.
     let staging = out.with_file_name(format!(
         "{}.{}.tmp",
         out.file_name().unwrap_or_default().to_string_lossy(),
@@ -354,16 +336,9 @@ fn run_debug_echo_args(out: &Path, args: &[String]) -> ExitCode {
     }
 }
 
-/// Resolve the effective [`FormatStyle`] and wrap override from the config plus
-/// the CLI flags (each `None` when not given).
-///
-/// Wrap precedence: `--wrap` > config `wrap` > file-kind default. The override
-/// is `None` only when neither is set, leaving each file on its kind's default
-/// wrap (`.sty`/`.cls`/`.dtx`/`.ins` → Preserve, `.tex` → Reflow), resolved per
-/// file at dispatch. Math-wrap precedence: `--math-wrap` > config `math-wrap` >
-/// `auto`; the style already carries the config value (or `Auto`), the flag
-/// just overwrites it, and `Auto` resolves against the effective wrap inside
-/// the formatter, so no per-file dispatch is needed here.
+/// CLI flags override configured style values. Keep wrap as an override
+/// so an omitted setting uses the formatter default. Automatic math
+/// wrapping follows the effective paragraph wrap policy.
 fn resolve_style(
     config: &Config,
     line_width: Option<usize>,
@@ -388,8 +363,7 @@ fn resolve_style(
     if let Some(mw) = math_wrap {
         style.math_wrap = math_wrap_mode(mw);
     }
-    // Same precedence story as `math-wrap`: the style already carries the config
-    // value (or `Auto`), and `Auto` resolves per document inside the formatter.
+    // Automatic line endings are inferred from the document in the formatter.
     if let Some(le) = line_ending {
         style.line_ending = line_ending_mode(le);
     }
@@ -477,16 +451,10 @@ const STARTER_CONFIG: &str = "\
 # root = \"main.tex\"          # only needed when the root is not auto-detected
 ";
 
-/// `badness inverse-search`: hand a viewer's source position to a running
-/// language server.
+/// Send the viewer's source position to the language server.
 ///
-/// The path is canonicalized first: a viewer's `%f` is often relative to the
-/// compile directory, or reached through a symlink, and the server matches
-/// against the paths its editor opened.
-///
-/// Exits `2` — the CLI's usage/environment code — with a message naming the
-/// likely cause, rather than texlab's `-1` (which reaches the shell as 255 and
-/// says nothing). The viewer shows this to the user, so it has to be readable.
+/// Canonicalize the viewer's path so it matches the editor document even
+/// when the viewer uses a relative path or a symlink.
 fn run_inverse_search(
     input: &Path,
     line: Option<u32>,
@@ -580,11 +548,6 @@ fn run_explain(id: &str) -> ExitCode {
     }
 }
 
-/// Per-file result of the parallel Phase-1 parse+analyze in [`run_lint`]. Carries
-/// only `Send` data across the rayon boundary — a `GreenNode` (Send), never a red
-/// `SyntaxNode` (not Send; AGENTS.md decision #7). The red tree is materialized
-/// thread-locally to extract facts and dropped before returning; Phase 3
-/// re-materializes it from the green node to lint.
 /// Result of reading one discovered source in parallel: its `(path, text, kind)`
 /// on success, or the `(path, error)` to report on failure.
 type ReadResult = Result<(PathBuf, String, FileKind), (PathBuf, std::io::Error)>;
@@ -595,6 +558,8 @@ struct SupplementalBibliographies {
     aliases: HashMap<PathBuf, PathBuf>,
 }
 
+/// Per-file analysis result. LaTeX analysis sends the green tree across
+/// threads and rebuilds the syntax cursor on the thread that runs lint rules.
 enum FileAnalysis {
     Bib {
         diagnostics: Vec<Diagnostic>,
@@ -606,7 +571,7 @@ enum FileAnalysis {
     Tex(Box<TexAnalysis>),
 }
 
-/// The `.tex`/`.sty`/… parse+analyze payload carried by [`FileAnalysis::Tex`].
+/// The `.tex`/`.sty`/... parse+analyze payload carried by [`FileAnalysis::Tex`].
 struct TexAnalysis {
     diagnostics: Vec<Diagnostic>,
     path: PathBuf,
@@ -828,7 +793,7 @@ fn run_lint(
     // label we report it under, so the renderer can fetch source for snippets
     // without re-reading from disk (and so stdin, which has no path, still gets a
     // source). Stdin has no extension to dispatch on, so it is LaTeX unless
-    // `--stdin-filepath` names the buffer (`.bib` → BibTeX); the label stays
+    // `--stdin-filepath` names the buffer (`.bib` -> BibTeX); the label stays
     // `<stdin>` regardless, so the named path never reaches the report or disk.
     let mut sources: Vec<(PathBuf, String, FileKind)> = Vec::new();
     let mut failed = false;
@@ -881,18 +846,6 @@ fn run_lint(
         sources.push((PathBuf::from("<stdin>"), input, kind));
     }
 
-    // Parse and build the per-file model for every LaTeX source first: cross-file
-    // label resolution needs the whole analyzed set before any one file can be
-    // linted. `.bib` files have no cross-file resolution yet (Phase 4), so each is
-    // linted standalone via the bib driver and its findings folded straight in.
-    // Lint rules run off these parses — no salsa needed on the CLI path (the salsa
-    // firewall is an editor-incrementality concern). The resolver reuses the
-    // *same* pure helpers the salsa
-    // queries do (`document_label_names`, `DocumentRoot::detect`,
-    // `DocumentScopes::build`, `ResolvedLabels::build`), so CLI and LSP agree.
-    // Phases 1–3 (parse+analyze, cross-file resolution, resolution-aware lint) live
-    // in `collect_project_diagnostics` so the `--fix` cross-file pass shares the
-    // exact same pipeline — CLI report and CLI fix can never drift.
     let supplemental = supplemental_bibliographies(&sources, declared);
     let mut diagnostics =
         collect_project_diagnostics_with_bibliographies(&sources, declared, &supplemental);
@@ -925,7 +878,7 @@ fn run_lint(
             .collect();
         let source_for = |path: &Path| source_index.get(path).map(|s| s.to_string());
         // The text modes print to stderr, so that is the stream `--color auto`
-        // has to test — a `2>log` run stays plain even with stdout on a tty.
+        // has to test - a `2>log` run stays plain even with stdout on a tty.
         let use_color = color_enabled(color, std::io::stderr().is_terminal());
         eprint!(
             "{}",
@@ -942,13 +895,6 @@ fn run_lint(
 
 /// Run the project lint pipeline over in-memory `sources`, returning every
 /// finding (parse + lint, unfiltered by rule selection and unsorted).
-///
-/// This is the CLI's Phases 1–3, factored out of [`run_lint`] so the `--fix`
-/// cross-file pass ([`apply_cross_file_fixes`]) lints through the identical
-/// path: parse+analyze each source in parallel, build cross-file resolution over
-/// the whole set, then lint every LaTeX file with that resolution. `.bib` files
-/// are linted standalone (no cross-file resolution yet); their parse+lint
-/// findings ride along from the analyze phase.
 fn collect_project_diagnostics(
     sources: &[(PathBuf, String, FileKind)],
     declared: &ResolvedDeclarations,
@@ -965,7 +911,7 @@ fn collect_project_diagnostics_with_bibliographies(
     declared: &ResolvedDeclarations,
     supplemental: &SupplementalBibliographies,
 ) -> Vec<Diagnostic> {
-    // Phase 1 — parse + analyze every source in parallel. Rayon preserves input order.
+    // Rayon collects the per-file analyses in source order.
     let identities: Vec<_> = sources
         .iter()
         .map(|(path, _, _)| {
@@ -1044,8 +990,7 @@ fn collect_project_diagnostics_with_bibliographies(
         );
     }
 
-    // Phase 2 — cross-file resolution: a serial barrier (needs the whole analyzed
-    // set) over the collected facts. Pure graph work, no re-parsing.
+    // Cross-file resolution needs the facts from every analyzed source.
     let graph = IncludeGraph::build(&facts, None);
     let scopes = DocumentScopes::build(
         &graph,
@@ -1065,9 +1010,7 @@ fn collect_project_diagnostics_with_bibliographies(
     resolved.display_paths = display_paths;
     let resolved_packages = ResolvedPackageOptions::build(option_facts);
 
-    // Phase 3 — lint every analyzed file in parallel, sharing the resolution by
-    // reference. The red tree is materialized thread-locally from each green node
-    // (red trees are not `Send`).
+    // Each lint worker creates its own syntax cursor and borrows the shared resolution.
     let lint_results: Vec<Vec<Diagnostic>> = analyzed
         .par_iter()
         .map(|(path, green, model)| {
@@ -1205,7 +1148,7 @@ fn fix_file(
     declared: &ResolvedDeclarations,
 ) -> std::io::Result<usize> {
     let mut content = std::fs::read_to_string(path)?;
-    // Tenet #1: a fix owes correctness — the result still parses and is still
+    // Tenet #1: a fix owes correctness - the result still parses and is still
     // lossless. Snapshot the pre-fix parse-error count so the debug guard below
     // can assert no fix introduced a *new* syntactic error.
     let errors_before = debug_parse_error_count(&content, kind, declared);
@@ -1281,22 +1224,10 @@ fn apply_project_fixes(
     }
 }
 
-/// Second `--fix` pass: apply **cross-file** fixes (those with an edit touching a
-/// file other than the finding's own) atomically across the whole project.
+/// Apply fixes that edit a file other than the one with the diagnostic.
 ///
-/// The per-file pass ([`fix_file`]) runs first and handles every single-file fix;
-/// it lints without cross-file resolution, so a rule whose fix spans files is
-/// inert there. This pass reads the whole discovered LaTeX set (post per-file
-/// pass), lints it through [`collect_project_diagnostics`] — the *same* pipeline
-/// the report uses, so resolution matches — keeps only active fixes carrying a
-/// cross-file edit, and applies them via [`apply_project_fixes`], writing every
-/// changed file back. Bounded by [`MAX_FIX_ITERATIONS`] (resolution is rebuilt
-/// each round, since a rename changes the label/ref sets); a rename converges in
-/// one round.
-///
-/// Gated to genuine multi-file sets: a lone file (or none) can host no cross-file
-/// edit, so single-file `--fix` skips this pass entirely — no added cost on the
-/// dominant path.
+/// Run after per-file fixes so resolution sees the updated sources. Rebuild
+/// resolution after each batch because a fix can change labels and references.
 fn apply_cross_file_fixes(
     files: &[(PathBuf, FileKind)],
     include_unsafe: bool,
@@ -1396,8 +1327,8 @@ fn debug_parse_error_count(
 /// written back: the fixed text must (1) reconstruct losslessly and (2) carry no
 /// *new* parse errors relative to the original (`errors_before`). A fix is a
 /// textual edit that owes correctness but never layout, so a mis-built fix span
-/// that corrupts structure — deleting a closing brace, splicing at the wrong
-/// offset — is exactly what this catches before it reaches disk. Compiled out of
+/// that corrupts structure - deleting a closing brace, splicing at the wrong
+/// offset - is exactly what this catches before it reaches disk. Compiled out of
 /// release builds (`debug_assert!`), so it costs nothing in shipped binaries.
 fn debug_assert_fixes_preserved(
     path: &Path,
@@ -1545,19 +1476,9 @@ fn is_stdin_path(path: &Path) -> bool {
     path.as_os_str() == "-"
 }
 
-/// Decide what the positional paths point at.
-///
-/// Bare `badness format` reads stdin, matching rustfmt/gofmt/clang-format. That
-/// default is right behind a pipe and a trap at a prompt: a new user runs it
-/// expecting the current directory to be formatted and instead sees the process
-/// hang on a terminal it is quietly reading (issue #111). So no paths *and* an
-/// interactive stdin is a usage error instead.
-///
-/// The terminal check is the whole gate, and it is deliberately narrow: it can
-/// only fire where a human is typing, never behind a pipe, a redirect, a
-/// heredoc, or a CI runner, so no scripted invocation changes behavior. Taking
-/// `stdin_is_terminal` as an argument (as [`color_enabled`] does) keeps the
-/// decision testable without a pty.
+/// With no paths, read piped input. Report a usage error for a terminal
+/// so bare `badness format` cannot appear to hang while waiting for input
+/// from a user who expected it to format the current directory (#111).
 fn resolve_inputs(paths: &[PathBuf], stdin_is_terminal: bool) -> Result<Inputs<'_>, InputError> {
     if paths.iter().any(|path| is_stdin_path(path)) {
         if paths.len() > 1 {
@@ -1582,16 +1503,15 @@ fn usage_error(subcommand: &str, kind: ErrorKind, message: &str) -> ! {
     let Some(sub) = cli.find_subcommand_mut(subcommand) else {
         Cli::command().error(kind, message).exit()
     };
-    // Fetched off a freshly built `Command`, the subcommand has no bin name yet,
-    // so name it or the usage line reads `Usage: format …`.
+    // Set the binary name because Clap has not prefixed this subcommand's
+    // usage with `badness` yet.
     sub.clone()
         .bin_name(format!("badness {subcommand}"))
         .error(kind, message)
         .exit()
 }
 
-/// The "nothing to read" usage errors, one per subcommand. Each names `-` so the
-/// way out of the trap in issue #111 rides in the message that reports it.
+/// Mention `-` so a user at a terminal knows how to request stdin (#111).
 const FORMAT_MISSING_INPUT: &str =
     "no input paths; pass files or directories to format, or `-` to read from stdin";
 const LINT_MISSING_INPUT: &str =
@@ -1666,15 +1586,8 @@ fn run_format(
     }
 }
 
-/// `--check`: report unformatted files, exit code 1 if any.
-///
-/// The report goes to stdout (only the error path uses stderr) so it can be
-/// piped, and each changed file is rendered as a diff — under `--check` nothing
-/// is written, so this output is the only account of what would change. That
-/// matters most where `--check` is actually used: a CI step log, and a
-/// pre-commit hook configured with `args: [--check]`, neither of which has a
-/// modified file to inspect afterwards. `--quiet` drops the diffs for callers
-/// that want just the file list.
+/// Report changed files and their diffs on stdout so callers can pipe or log
+/// the report. With `--quiet`, emit only the file list.
 fn run_check(
     paths: &[PathBuf],
     style: FormatStyle,
@@ -1716,36 +1629,9 @@ fn run_check(
     }
 }
 
-/// Line-diff `original` against `formatted`.
-///
-/// **Histogram, not the default Myers.** Myers is `O((N+M)*D)`, and `D` is the
-/// whole file whenever the formatter relays a document rather than touching a
-/// few lines: `phd_dissertation.tex` reflows 27 482 lines into 14 364 with 13.6%
-/// line overlap, which cost 2.0 s of a 2.2 s `--check` run. `similar`'s disjoint
-/// fast path cannot rescue that — it runs before prefix trimming and bails as
-/// soon as the two texts share a first line, which a preamble always does.
-/// Histogram anchors on low-frequency lines instead of searching for a minimal
-/// edit script, and is deterministic (no wall-clock deadline).
-///
-/// **Measured over the pinned gate corpora, not a synthetic.** Summed diff cost
-/// across the 60 largest real files in `corpora/` plus `benches/documents/`:
-/// Myers 2418 ms, Patience 919 ms, Histogram **643 ms**. The gap is in the big
-/// documents — on the 36 192-line `paperSS122018arxivv2.tex` the diff costs
-/// Myers 7.1 s and Patience 2.8 s while Histogram is free; on
-/// `phd_dissertation.tex`, 2124 / 680 / 68 ms.
-///
-/// **Histogram's cliff is real but small here.** It can lose to Myers on
-/// self-similar input — `ltfssaxes.dtx` is 2 ms under Myers and 76 ms under
-/// Histogram — so its *worst* single file across that scan is 76 ms, against
-/// Patience's 657 ms and Myers' 2023 ms. It therefore wins on the worst case
-/// too, which Patience does not.
-///
-/// **The choice is per-language and must be re-measured, never ported.** The
-/// same three algorithms rank differently in each sibling: arity (R) wants
-/// Patience (206 ms vs Myers 897 ms vs Histogram 1947 ms), panache (Markdown)
-/// is best on plain Myers, and fatou (Julia) keeps Patience because *its*
-/// Histogram cliff costs seconds rather than milliseconds. Do not copy this
-/// line into another repo without running its own corpus.
+/// Histogram diff anchors on low-frequency lines and avoids an expensive
+/// minimal-edit search when reflow changes most line boundaries. It also
+/// produces the same result regardless of runtime.
 fn diff_lines<'a>(original: &'a str, formatted: &'a str) -> TextDiff<'a, 'a, str> {
     TextDiff::configure()
         .algorithm(Algorithm::Histogram)
@@ -1805,7 +1691,7 @@ fn write_diff<W: Write>(out: &mut W, file: &ChangedFile, use_color: bool) -> std
 }
 
 /// No paths: read stdin, format, write to stdout. The pipeline is chosen from
-/// `stdin_filepath`'s extension (`.bib` → BibTeX, else LaTeX); with no name given,
+/// `stdin_filepath`'s extension (`.bib` -> BibTeX, else LaTeX); with no name given,
 /// stdin stays LaTeX, the long-standing conservative default.
 fn run_format_stdin(
     stdin_filepath: Option<&Path>,
@@ -2013,7 +1899,7 @@ struct DebugFailure {
     kind: CheckKind,
     left: String,
     right: String,
-    /// Extra context shown after the label — the trivia checks' offending
+    /// Extra context shown after the label - the trivia checks' offending
     /// variant. `None` for the other kinds.
     detail: Option<String>,
 }
@@ -2080,7 +1966,7 @@ fn first_diff_line(left: &str, right: &str) -> usize {
 /// remaining lines as `-`/`+` runs starting at the first difference, capped so
 /// a whole-file divergence stays readable. The smoke-test workflow never
 /// parses this block (only `Approx. diff start line`), so first-mismatch
-/// granularity is enough — no diff dependency needed.
+/// granularity is enough - no diff dependency needed.
 fn render_window_diff(left: &str, right: &str, out: &mut String) {
     const CONTEXT: usize = 3;
     const MAX_SIDE: usize = 40;
@@ -2292,12 +2178,8 @@ fn run_debug_checks_for_file(
                 detail: None,
             }),
             Ok(once) => {
-                // Whitespace-only: the formatter changes only trivia, never a
-                // non-trivia token (tenet 1). Checked here, not just in the
-                // trivia oracle, because content corruption needs no
-                // perturbation to reproduce — `\emph{a [b] c}` dropped its `]`
-                // at default settings while this gate reported the file clean.
-                // `.bib` is skipped: the comparison is LaTeX-CST-based.
+                // Compare non-trivia even without a perturbation because an ordinary
+                // format pass can drop a token. This comparison uses the LaTeX CST.
                 if kind != FileKind::Bib {
                     let config = kind.lex_config();
                     let before = nontrivia_content(&format!("{content}\n"), config);
@@ -2310,14 +2192,8 @@ fn run_debug_checks_for_file(
                             detail: None,
                         });
                     }
-                    // Comments are a protected region: the formatter picks the line a
-                    // `%` lands on, never whether it exists. Invisible to the check
-                    // above, since a comment is trivia to the CST — which is how a
-                    // lowering that walked a node's *expected* children silently
-                    // deleted a `DOC_COMMENT` the grammar had bound into it. Its own
-                    // kind rather than a second `content-change`, so the two-sided
-                    // ratchet keeps telling them apart; the smoke-test workflow's
-                    // colour map already falls through for anything it does not name.
+                    // The CST treats comments as trivia, so the content
+                    // comparison above cannot detect a dropped comment.
                     let before = comment_sequence(&format!("{content}\n"), config);
                     let after = comment_sequence(&once, config);
                     if before != after {
@@ -2357,16 +2233,9 @@ fn run_debug_checks_for_file(
         }
     }
 
-    // The trivia-convergence oracle (opt-in): every TeX-identical
-    // newline<->space perturbation must format to a fixed point upholding the
-    // invariants — the perturbations synthesize the trivia configurations a
-    // hybrid needs, so no corpus file has to land on the right column
-    // arithmetic. Wrap is pinned to `reflow` regardless of `--wrap` or the
-    // file kind's default (`Preserve` reproduces authored breaks verbatim, so
-    // it converges trivially and stresses nothing), and `.bib` files are
-    // skipped (the oracle is LaTeX-CST-based). A refusal to format the
-    // original is a `format-error` finding, mirroring the idempotency check's
-    // first pass.
+    // Require a fixed point for each equivalent trivia perturbation.
+    // Pin reflow because Preserve reproduces authored line breaks, and
+    // skip BibTeX because this check depends on the LaTeX CST.
     if checks == DebugChecksArg::Trivia && kind != FileKind::Bib {
         let mut style = style;
         style.wrap = WrapMode::Reflow;
@@ -2402,14 +2271,8 @@ fn run_debug_checks_for_file(
         }
     }
 
-    // The strict trivia-invariance oracle (opt-in): `fmt(perturbed) ==
-    // fmt(original)`. This is the end-state contract, so it still fails
-    // wherever the formatter deliberately preserves an authored break — it is
-    // a *survey*, not a gate, and exists because a layout decision that reads
-    // the lone-newline predicate is self-consistent on both spellings and so
-    // invisible to every other check here. Same wrap pin and `.bib` skip as the
-    // convergence check above, and the same `format-error` mapping when the
-    // original will not format.
+    // This opt-in check detects layout choices that preserve an authored
+    // break even when both trivia variants are independently idempotent.
     if checks == DebugChecksArg::TriviaStrict && kind != FileKind::Bib {
         let mut style = style;
         style.wrap = WrapMode::Reflow;
@@ -2433,10 +2296,8 @@ fn run_debug_checks_for_file(
                 detail: None,
             }),
             Ok(survey) => {
-                // Report the localized reproducer when there is one: the bulk
-                // variants come first and are whole-file mega-lines, which name
-                // no construct. The count rides in `detail` so a `--report` run
-                // over a corpus ranks itself.
+                // Prefer a localized reproducer to a whole-document perturbation so the
+                // report shows which construct changed.
                 if let Some(failure) = survey.best_reproducer() {
                     artifacts.trivia_perturbed = Some(failure.perturbed_input.clone());
                     artifacts.failures.push(DebugFailure {
@@ -2672,9 +2533,6 @@ mod tests {
 
     #[test]
     fn no_paths_reads_stdin_unless_it_is_a_terminal() {
-        // Behind a pipe, a redirect, or a CI runner, bare `badness format` keeps
-        // reading stdin exactly as rustfmt/gofmt do — the gate cannot reach any
-        // scripted invocation.
         assert_eq!(resolve_inputs(&[], false), Ok(Inputs::Stdin));
         // At a prompt there is nothing to read, so it is a usage error instead of
         // a silent wait on the terminal (issue #111).
@@ -2683,8 +2541,6 @@ mod tests {
 
     #[test]
     fn dash_names_stdin_even_at_a_terminal() {
-        // The explicit spelling is how you still hand-type a buffer once the
-        // implicit one is gated.
         let dash = paths(&["-"]);
         assert_eq!(resolve_inputs(&dash, true), Ok(Inputs::Stdin));
         assert_eq!(resolve_inputs(&dash, false), Ok(Inputs::Stdin));
@@ -2692,8 +2548,6 @@ mod tests {
 
     #[test]
     fn dash_cannot_be_mixed_with_file_paths() {
-        // There is no sane order to interleave a buffer with named files in, so
-        // the mix is rejected rather than resolved.
         assert_eq!(
             resolve_inputs(&paths(&["-", "a.tex"]), false),
             Err(InputError::StdinWithPaths)
@@ -2813,7 +2667,7 @@ mod tests {
             "sub_dir_a_b.tex"
         );
         assert_eq!(sanitize_path_for_filename("ok-1.2_x.bib"), "ok-1.2_x.bib");
-        // Non-ASCII maps per *character* (`å`, `/`, `ü` → three `_`). GNU sed in
+        // Non-ASCII maps per *character* (`å`, `/`, `ü` -> three `_`). GNU sed in
         // a UTF-8 locale may instead keep non-ASCII alnums; the workflow's
         // artifact lookups are existence-guarded, so that divergence only
         // drops the artifact link for such paths.

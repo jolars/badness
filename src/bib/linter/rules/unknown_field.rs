@@ -1,16 +1,7 @@
-//! `unknown-field`: a field on a regular entry that is neither required nor
-//! optional for that entry type, and carries no global field metadata.
-//!
-//! Checked only for entry types the DB knows (an unknown type makes no claim about
-//! its fields). "Acceptable" is the union of the type's required-field names (both
-//! single and `OneOf` alternatives) and its optional fields, widened by any field
-//! the DB categorizes globally ([`BibFieldDb::field`]) — so a common cross-cutting
-//! field (e.g. a `Verbatim` `url`) is not flagged merely because a given entry
-//! type's optional list omits it. A [`Severity::Warning`]: BibLaTeX silently
-//! ignores unknown fields, but they are usually typos or misplaced data.
-//! Report-only — deleting a field is meaning-changing.
-//!
-//! [`BibFieldDb::field`]: crate::bib::semantic::BibFieldDb::field
+//! BibLaTeX silently ignores unknown field names, which can hide typos.
+//! Check known entry types and accept both their declared fields and
+//! fields defined globally in the data model. This keeps cross-cutting
+//! fields such as `url` valid even where the type omits them.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -64,10 +55,9 @@ impl BibRule for UnknownField {
             return;
         };
         let Some(sig) = ctx.db.entry(&ty) else {
-            return; // Unknown entry type: no signature, no claim.
+            return;
         };
 
-        // Names this entry type accepts: required (single + alternatives) ∪ optional.
         let mut accepted: HashSet<&str> = HashSet::new();
         for req in &sig.required {
             match req {
@@ -84,7 +74,6 @@ impl BibRule for UnknownField {
                 continue;
             };
             let lower = name.to_lowercase();
-            // Accepted by the entry type, or carrying global field metadata.
             if accepted.contains(lower.as_str()) || ctx.db.field(&lower).is_some() {
                 continue;
             }
@@ -103,7 +92,6 @@ impl BibRule for UnknownField {
     }
 }
 
-/// The range of a `FIELD`'s `FIELD_NAME` child, for a tight caret on the name.
 fn field_name_range(field: &SyntaxNode) -> Option<rowan::TextRange> {
     field
         .children()
@@ -163,8 +151,8 @@ mod tests {
 
     #[test]
     fn standard_biblatex_fields_on_article_are_fine() {
-        // Standard BibLaTeX fields absent from `article`'s optional list but valid
-        // everywhere (manual §2.2): they carry global metadata and must not flag.
+        // BibLaTeX manual section 2.2 defines these fields globally, so they
+        // are valid even when omitted from the article's optional fields.
         let src = "@article{k, title = {T}, langid = {english}, \
                    publisher = {P}, shortjournal = {SJ}, shorttitle = {ST}}\n";
         assert!(findings(src).is_empty(), "got: {:?}", findings(src));

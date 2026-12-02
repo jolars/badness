@@ -41,10 +41,10 @@ impl LatexFlavor {
 /// The lexer's per-parse mode. [`flavor`](Self::flavor) fixes the *initial*
 /// catcode regime (a `.sty`/`.cls` starts under an implicit `\makeatletter`),
 /// while [`dtx`](Self::dtx) is an orthogonal axis: when set, the lexer runs the
-/// bounded line-oriented docstrip mode for a `.dtx` file — line-leading `%`
+/// bounded line-oriented docstrip mode for a `.dtx` file -- line-leading `%`
 /// margins become [`DOC_MARGIN`](SyntaxKind::DOC_MARGIN) trivia, line-leading
-/// `%<…>` guards become [`GUARD`](SyntaxKind::GUARD) trivia, and `macrocode`
-/// bodies lex as ordinary code (`AGENTS.md` decision #1). The two axes are
+/// `%<...>` guards become [`GUARD`](SyntaxKind::GUARD) trivia, and `macrocode`
+/// bodies lex as ordinary code. The two axes are
 /// independent because a `.dtx`'s catcode regime varies *by layer* (its
 /// documentation is `Document`-flavored, its `macrocode` `Package`-flavored), so
 /// `dtx` cannot be folded into a [`LatexFlavor`] variant.
@@ -57,7 +57,7 @@ pub struct LexConfig {
 }
 
 impl From<LatexFlavor> for LexConfig {
-    /// A plain (non-`.dtx`) config of the given flavor — the common case, so a
+    /// A plain (non-`.dtx`) config of the given flavor -- the common case, so a
     /// bare [`LatexFlavor`] coerces into a [`LexConfig`] at call sites.
     fn from(flavor: LatexFlavor) -> Self {
         Self { flavor, dtx: false }

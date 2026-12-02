@@ -1,4 +1,4 @@
-//! Label definitions and reference uses — the data of the per-file
+//! Label definitions and reference uses -- the data of the per-file
 //! label/reference model: `Vec`-stored records addressed by newtype ids.
 
 use rowan::TextRange;
@@ -37,7 +37,7 @@ pub struct LabelDef {
     pub range: TextRange,
     /// Range of just the trimmed key text (`sec:intro` in either
     /// `\label{sec:intro}` or `label={sec:intro}`). This is the precise span a
-    /// rename rewrites—narrower than [`range`](Self::range), which spans the
+    /// rename rewrites -- narrower than [`range`](Self::range), which spans the
     /// whole definition.
     pub key_range: TextRange,
     /// Set by the resolve pass when any reference in this file uses `name`.
@@ -48,7 +48,7 @@ pub struct LabelDef {
 
 /// Which reference-family command produced a [`LabelRef`]. A small explicit
 /// table (the analog of `project::IncludeKind`) kept distinct so later passes
-/// can honor differences (`\cref` capitalization, `\nameref` text, …).
+/// can honor differences (`\cref` capitalization, `\nameref` text, ...).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RefCommand {
     // Single-key (LaTeX / amsmath / hyperref).
@@ -87,14 +87,14 @@ impl RefCommand {
     }
 }
 
-/// A reference *use* site — one per key. A `\cref{a,b,c}` produces three
+/// A reference *use* site -- one per key. A `\cref{a,b,c}` produces three
 /// `LabelRef`s, each carrying the same command kind and command range.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LabelRef {
     pub name: SmolStr,
     pub command: RefCommand,
     /// Range of the enclosing command, shared by all keys split from one
-    /// `\cref{a,b,c}` — used for go-to-def / find-references navigation, which
+    /// `\cref{a,b,c}` -- used for go-to-def / find-references navigation, which
     /// jumps to the whole command.
     pub range: TextRange,
     /// Range of just this key inside its argument (`b` in `\cref{a,b}`), trimmed of
@@ -118,8 +118,8 @@ pub enum GlossaryDefKind {
     Abbreviation,
 }
 
-/// A glossary/acronym key definition site (`\newglossaryentry{key}{…}`,
-/// `\newacronym[opts]{key}{short}{long}`, …). The definition-side analog of
+/// A glossary/acronym key definition site (`\newglossaryentry{key}{...}`,
+/// `\newacronym[opts]{key}{short}{long}`, ...). The definition-side analog of
 /// [`LabelDef`]; the reference side (`\gls{key}`) is classified directly off the
 /// CST by completion and carries no stored model record yet.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -127,10 +127,10 @@ pub struct GlossaryDef {
     /// The entry key, as authored.
     pub key: SmolStr,
     pub kind: GlossaryDefKind,
-    /// Range of the command through its key group (like [`LabelDef::range`]) —
+    /// Range of the command through its key group (like [`LabelDef::range`])--
     /// the navigation target for a future go-to-definition.
     pub range: TextRange,
-    /// Range of just the trimmed key text inside the braces — the precise span a
+    /// Range of just the trimmed key text inside the braces -- the precise span a
     /// future rename would rewrite.
     pub key_range: TextRange,
 }
@@ -149,24 +149,24 @@ pub enum ColorDefKind {
 }
 
 /// A color-name definition site (`\definecolor{name}{model}{spec}`,
-/// `\colorlet{name}{base}`, …). The definition-side analog of [`LabelDef`],
+/// `\colorlet{name}{base}`, ...). The definition-side analog of [`LabelDef`],
 /// collected so color-name completion can offer document-defined colors
-/// alongside the built-in list; the reference side (`\textcolor{name}{…}`) is
+/// alongside the built-in list; the reference side (`\textcolor{name}{...}`) is
 /// classified directly off the CST by completion and carries no stored record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ColorDef {
-    /// The color name, as authored (the first `{…}` group).
+    /// The color name, as authored (the first `{...}` group).
     pub name: SmolStr,
     pub kind: ColorDefKind,
-    /// Range of the command through its name group (like [`LabelDef::range`]) —
+    /// Range of the command through its name group (like [`LabelDef::range`])--
     /// the navigation target for a future go-to-definition.
     pub range: TextRange,
-    /// Range of just the trimmed name text inside the braces — the precise span a
+    /// Range of just the trimmed name text inside the braces -- the precise span a
     /// future rename would rewrite.
     pub key_range: TextRange,
 }
 
-/// A citation *use* site — one per key. A `\cite{a,b}` produces two
+/// A citation *use* site -- one per key. A `\cite{a,b}` produces two
 /// `CitationRef`s. Citations are always cross-file: cite keys live in `.bib`
 /// files, so there is no in-file resolution (no `resolved` flag); the
 /// `undefined-citation` lint resolves them against the project's bibliography via
@@ -176,12 +176,12 @@ pub struct CitationRef {
     /// The cite key, as authored.
     pub name: SmolStr,
     /// The citation command that introduced it, sans backslash (`cite`,
-    /// `parencite`, `nocite`, …) — informational, for diagnostics.
+    /// `parencite`, `nocite`, ...) -- informational, for diagnostics.
     pub command: SmolStr,
     /// Range of the enclosing command (shared by keys split from one `\cite{a,b}`,
     /// like [`LabelRef::range`]).
     pub range: TextRange,
     /// Range of just this key inside the braces (`b` in `\cite{a,b}`), trimmed of
-    /// surrounding whitespace — the precise span a rename rewrites.
+    /// surrounding whitespace -- the precise span a rename rewrites.
     pub key_range: TextRange,
 }

@@ -19,7 +19,7 @@ use crate::semantic::disk_scope_signatures;
 /// Format an on-disk file's `content` (located at `path`, parsed under `config`),
 /// pulling the signatures of its local loaded packages in from disk so calls to
 /// package-defined macros are shaped correctly. The shared CLI entry for both
-/// `format` and `format --check` — using one entry keeps the two consistent, so a
+/// `format` and `format --check` - using one entry keeps the two consistent, so a
 /// formatted file checks clean. `path`'s directory anchors local `.sty`/`.cls`
 /// resolution; stdin (no path) uses [`format_with_style_flavored`] instead.
 pub fn format_file_with_packages(

@@ -12,7 +12,7 @@ use crate::semantic::signature::ArgumentDomain;
 use crate::syntax::SyntaxKind;
 
 impl Parser<'_> {
-    /// Inline `$ … $` or display `$$ … $$` math. The body's atoms are wrapped in
+    /// Inline `$ ... $` or display `$$ ... $$` math. The body's atoms are wrapped in
     /// a `MATH` node (the delimiters stay direct children of the math node); the
     /// atoms themselves are parsed in math mode (see [`Self::math_element`]).
     /// Entry is gated by [`Self::dollar_closes`]: the caller has already
@@ -69,7 +69,7 @@ impl Parser<'_> {
                 _ => {
                     if self.at_paragraph_break() {
                         // Faithful to TeX: a blank line is a `\par`, and `\par`
-                        // in math mode is "Missing $ inserted" — even inside an
+                        // in math mode is "Missing $ inserted" -- even inside an
                         // alignment cell (#35). Name the cause so the opener
                         // span isn't read as a bogus report.
                         self.error_at(
@@ -93,7 +93,7 @@ impl Parser<'_> {
         self.close(math);
     }
 
-    /// Delimited math: `\[ … \]` (display) or `\( … \)` (inline). As with
+    /// Delimited math: `\[ ... \]` (display) or `\( ... \)` (inline). As with
     /// [`Self::dollar_math`], the body's atoms are wrapped in a `MATH` node and
     /// parsed in math mode.
     pub(super) fn delim_math(&mut self, kind: SyntaxKind, opener: &str, closer: &str) {
@@ -155,17 +155,9 @@ impl Parser<'_> {
         }
     }
 
-    /// A base atom with any tightly-bound `^`/`_` scripts — the one sanctioned
-    /// Pratt site (`AGENTS.md`, decision #3). Sub/superscripts are postfix with a
-    /// single-atom right operand, so this is a base atom followed by a postfix
-    /// loop, not full precedence climbing.
-    ///
-    /// We only wrap the base in a `SCRIPTED` node when a script actually
-    /// attaches, so an unscripted atom stays a bare token/node (matching the
-    /// `LINE_BREAK`-only-when-modifiers idiom). Because the base atom's extent is
-    /// not known until parsed (a command greedily attaches its args), we parse it
-    /// first and, if a script follows, retroactively splice a `SCRIPTED` start
-    /// event in front of it via the event layer's [`super::Marker::precede`].
+    /// Parse the base before checking for postfix scripts because a command
+    /// may attach its own arguments. If a script follows, insert the
+    /// `SCRIPTED` start event before the base using [`super::Marker::precede`].
     fn math_scripted(&mut self) {
         // The lexer keeps ordinary characters in coarse `WORD` runs. Preserve an
         // unscripted run as one CST token. When a script follows, expose only the
@@ -225,7 +217,7 @@ impl Parser<'_> {
 
     /// Attach any `^`/`_` scripts that follow the base atom emitted since
     /// `checkpoint`, retro-splicing a `SCRIPTED` wrapper in front of it
-    /// ([`Self::precede`]). No script → the base stays a bare atom.
+    /// ([`Self::precede`]). No script -> the base stays a bare atom.
     fn math_scripts(&mut self, checkpoint: usize) {
         if !self.at_script() {
             return; // bare atom, no wrapper
@@ -256,7 +248,7 @@ impl Parser<'_> {
     }
 
     /// True if a `^`/`_` script operator directly follows, skipping only
-    /// `WHITESPACE`/`NEWLINE` (not a comment, which must end its line — so a
+    /// `WHITESPACE`/`NEWLINE` (not a comment, which must end its line -- so a
     /// script never binds across a comment) and not a blank line (a paragraph
     /// break ends the math).
     fn at_script(&self) -> bool {
@@ -271,17 +263,17 @@ impl Parser<'_> {
             )
     }
 
-    /// A single base atom: a `{…}` group (parsed in math mode), a command with
+    /// A single base atom: a `{...}` group (parsed in math mode), a command with
     /// its greedily-attached arguments, an environment, a `\\` line break, or one
     /// ordinary token. Always consumes at least one token.
     ///
     /// **Caller contract: the cursor must not be at EOF.** The `None` arm below
     /// consumes nothing and emits nothing, so a caller that reaches it from a
     /// loop spins until [`super::PARSER_STEP_LIMIT`] and panics far from the mistake.
-    /// Every loop that reaches here guards EOF already — the four math bodies
+    /// Every loop that reaches here guards EOF already -- the four math bodies
     /// with an explicit `None` arm, `math_environment_body` through
     /// [`Self::at_block_end`], and [`Self::math_script_arg`] through its own
-    /// missing-argument check — and this turns that unwritten contract into a
+    /// missing-argument check -- and this turns that unwritten contract into a
     /// tripwire that fires at the offending call instead.
     fn math_atom(&mut self) {
         debug_assert!(!self.at_end(), "math_atom at EOF: caller must guard first");
@@ -305,7 +297,7 @@ impl Parser<'_> {
                 } else if !self.in_macro_code(self.pos) && self.at_env_end() {
                     // [`Self::at_block_end`] declines to end a math body at a
                     // `\end` that orphans a `\begin` the brace-group gate demoted
-                    // (issue #71), so that one arrives *here* — and must land as
+                    // (issue #71), so that one arrives *here* -- and must land as
                     // the plain command that verdict already made it. Reporting
                     // it stray would have the two halves of one gate disagree.
                     if self.end_orphans_a_demoted_begin(self.pos) {
@@ -321,8 +313,8 @@ impl Parser<'_> {
                     .flatten()
                 {
                     // The [`Self::element`] arm, in math (issue #117). Not an
-                    // optional extra: `split` — the environment the issue is
-                    // about — is math-only, so an alias for it is *always* read
+                    // optional extra: `split` -- the environment the issue is
+                    // about -- is math-only, so an alias for it is *always* read
                     // here and nowhere else. `alias_environment` routes the body
                     // by the target exactly as `environment()` does one token
                     // earlier in this same match.
@@ -336,7 +328,7 @@ impl Parser<'_> {
                 }
             }
             // `\\` line break (with its tightly-bound `*`/`[len]`) vs. a bare
-            // control symbol (`\,`, `\;`, `\!`, spacing) — emit the latter as a
+            // control symbol (`\,`, `\;`, `\!`, spacing) -- emit the latter as a
             // single token.
             Some(SyntaxKind::CONTROL_SYMBOL) if self.text() == "\\\\" => self.line_break(),
             // Any other single token (WORD, digit, `&`, `~`, `#`, brackets, a
@@ -349,12 +341,12 @@ impl Parser<'_> {
         }
     }
 
-    /// One script argument: a single atom (a `{…}` group, a command with its
+    /// One script argument: a single atom (a `{...}` group, a command with its
     /// args, or one input character from a lexer `WORD`). The remainder of a
     /// `WORD` is returned to [`Self::math_scripts`] so it can become outer math
     /// content after the `SCRIPTED` node closes. A missing argument (the next
     /// meaningful token is a closer, `\end`, a paragraph break, or EOF) is
-    /// reported, not consumed — the closer must stay for the enclosing math loop.
+    /// reported, not consumed -- the closer must stay for the enclosing math loop.
     fn math_script_arg(&mut self) -> Option<(usize, usize, usize)> {
         if self.at_paragraph_break() {
             self.error("missing argument after `^`/`_`");
@@ -384,23 +376,16 @@ impl Parser<'_> {
         None
     }
 
-    /// A brace group `{ … }` whose body is parsed in math mode (so `x^{a_b}`
+    /// A brace group `{ ... }` whose body is parsed in math mode (so `x^{a_b}`
     /// nests). Recovery mirrors [`Self::group`].
     fn math_group(&mut self) {
         self.argument_group(ArgumentDomain::Math);
     }
 
-    /// A `\left<delim> … \right<delim>` matched delimiter pair (`AGENTS.md`,
-    /// decision #3: the one precedence-climbing site — here just balanced
-    /// matching by *count*, which is exactly how TeX pairs them, so a mismatched
-    /// `\left( … \right]` still nests correctly). The `\left`/`\right` control
-    /// words and their delimiter tokens are direct children (mirroring how `$` /
-    /// `\[` delimiters stay direct children of the math node); the enclosed atoms
-    /// are wrapped in a `MATH` body. Nested pairs recurse via [`Self::math_atom`].
+    /// Pair `\left` and `\right` by nesting depth, as TeX does. The
+    /// delimiter characters can differ, as in `\left( ... \right]`.
     ///
-    /// An unclosed `\left` recovers at the enclosing math/group/environment
-    /// closer (the same anchors the surrounding math loop uses), leaving that
-    /// token for the caller.
+    /// An unclosed pair leaves the enclosing construct's closer for its caller.
     fn left_right(&mut self) {
         debug_assert!(self.at_command(LEFT_CMD));
         let opener = self.token_span(self.pos);
@@ -415,7 +400,7 @@ impl Parser<'_> {
                     break;
                 }
                 Some(SyntaxKind::CONTROL_WORD) if self.at_command(RIGHT_CMD) => break,
-                // Enclosing-scope closers: `\left … \right` cannot span a group,
+                // Enclosing-scope closers: `\left ... \right` cannot span a group,
                 // math, or environment boundary, so hand the token back.
                 Some(SyntaxKind::R_BRACE | SyntaxKind::DOLLAR) => {
                     self.error_at(opener, "unclosed `\\left`");
@@ -449,9 +434,9 @@ impl Parser<'_> {
     /// Consume the single delimiter token following `\left`/`\right`: skip inline
     /// trivia (it rides as a direct child of the pair for losslessness; the
     /// formatter drops it), then take one token. The lexer has already isolated a
-    /// word-character delimiter (`(`, `|`, `.`, …) into its own token, so a single
-    /// `bump` suffices. A missing delimiter — the next meaningful token is a
-    /// closer, another `\left`/`\right`, `\end`, a paragraph break, or EOF — is
+    /// word-character delimiter (`(`, `|`, `.`, ...) into its own token, so a single
+    /// `bump` suffices. A missing delimiter -- the next meaningful token is a
+    /// closer, another `\left`/`\right`, `\end`, a paragraph break, or EOF -- is
     /// reported, not consumed.
     fn math_delim(&mut self, after: &str) {
         self.skip_trivia();
@@ -480,17 +465,17 @@ impl Parser<'_> {
         self.math_delim(RIGHT_CMD);
     }
 
-    /// The body of a named math environment (`equation`, `align`, `gather`, …): its
-    /// atoms wrapped in a `MATH` node and parsed in math mode, exactly as `\[…\]`
-    /// (see [`Self::delim_math`]) — so `^`/`_` build `SCRIPTED` nodes, the operator
-    /// split fires, and `\left…\right` pair. Routed here for environments the
+    /// The body of a named math environment (`equation`, `align`, `gather`, ...): its
+    /// atoms wrapped in a `MATH` node and parsed in math mode, exactly as `\[...\]`
+    /// (see [`Self::delim_math`]) -- so `^`/`_` build `SCRIPTED` nodes, the operator
+    /// split fires, and `\left...\right` pair. Routed here for environments the
     /// signature data flags `math` ([`crate::parser::lexer::ParseCtx::is_math_environment`]).
     ///
     /// The terminator is the matching `\end` (or EOF), read via [`Self::at_block_end`]
     /// just like [`Self::parse_block`]; [`Self::finish_environment`] then consumes and
     /// name-checks it. Unlike `$`-math (where a `\end` is an *unclosed*-recovery
     /// anchor), `\end` is the normal, expected terminator here. A blank line inside the
-    /// body stays trivia within the `MATH` node — no paragraph split — so losslessness
+    /// body stays trivia within the `MATH` node -- no paragraph split -- so losslessness
     /// holds. Progress is guaranteed: [`Self::math_element`] bumps trivia or descends
     /// into [`Self::math_scripted`], whose atom parser always consumes a token.
     pub(super) fn math_environment_body(&mut self) {

@@ -1,14 +1,14 @@
-//! Differential parse oracle for BibTeX — the **hard acceptance gate** (runs in
+//! Differential parse oracle for BibTeX -- the **hard acceptance gate** (runs in
 //! `cargo test`).
 //!
 //! The bib analog of `parse_oracle.rs`, with one twist forced by the reference: texlab's
 //! BibTeX parser has **no error channel** (no `ERROR` kind; a missing `}`/`=`/key is
-//! silently skipped). So "texlab must not error" — the LaTeX gate's check — is vacuous
+//! silently skipped). So "texlab must not error" -- the LaTeX gate's check -- is vacuous
 //! here. Instead this gate enforces an **entry-recognition floor**: for every curated
 //! corpus file that *badness itself parses cleanly* (no syntax errors), texlab must
 //! recognize **at least as many** top-level structured entries (`@entry` / `@string` /
-//! `@preamble`) as badness does. That catches the dangerous direction — badness
-//! hallucinating entry structure texlab does not see — while tolerating value-internal
+//! `@preamble`) as badness does. That catches the dangerous direction -- badness
+//! hallucinating entry structure texlab does not see -- while tolerating value-internal
 //! and cite-key differences that are expected (see `bib_skeleton`).
 //!
 //! Scope is the *curated* `tests/bib_corpus/*.bib` (inputs expected to be clean on both

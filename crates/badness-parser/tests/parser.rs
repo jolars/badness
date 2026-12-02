@@ -171,7 +171,7 @@ fn def_parameter_dollar_is_not_math() {
 #[test]
 fn math_scripts_bind_to_base() {
     // Sub/superscripts in either order, a bare-group base, a command script
-    // argument, and a nested script inside a `{…}` group. Atoms are separated by
+    // argument, and a nested script inside a `{...}` group. Atoms are separated by
     // `\,` (a control symbol that takes no arguments, so it does not greedily
     // swallow the following group the way a control word would).
     insta::assert_snapshot!(tree(
@@ -196,7 +196,7 @@ fn unscripted_math_words_remain_coalesced() {
 
 #[test]
 fn left_right_pair() {
-    // `\left( … \right)`: the `\left`/`\right` and their delimiter tokens are
+    // `\left( ... \right)`: the `\left`/`\right` and their delimiter tokens are
     // direct children, the enclosed atoms wrapped in a `MATH` body.
     insta::assert_snapshot!(tree(r"$\left( x + y \right)$"));
 }
@@ -220,7 +220,7 @@ fn left_right_control_word_delimiters() {
 fn unclosed_left_demotes_without_diagnostic() {
     // `\left(` with no reachable `\right` before the closing `$`: shape-gated like
     // `\[` (issue #77), the `\left` stays an ordinary command and the `(` an
-    // ordinary atom — no `LEFT_RIGHT` node, **no diagnostic** (a likely typo is
+    // ordinary atom -- no `LEFT_RIGHT` node, **no diagnostic** (a likely typo is
     // linter territory), and nothing corrupted.
     let parsed = parse(r"$\left( x $");
     assert_eq!(parsed.syntax().to_string(), r"$\left( x $");
@@ -259,11 +259,11 @@ fn left_right_pairs_through_nested_environments() {
 #[test]
 fn left_right_pairs_inside_array_cell() {
     // `array` is a math-only environment (the math-mode analog of `tabular`), so
-    // its body parses in math mode and a `\left…\right` inside a cell pairs into
-    // a `LEFT_RIGHT` — even nested in a display. Regression: `array` was modeled
+    // its body parses in math mode and a `\left...\right` inside a cell pairs into
+    // a `LEFT_RIGHT` -- even nested in a display. Regression: `array` was modeled
     // as a plain block environment, so its body stayed text mode, the `\left`
     // never paired, and the linter's `unclosed-math-delimiter` fired a false
-    // positive (dalcde/cam-notes, an `\[\begin{array}…\left(\frac…\right)…\]`).
+    // positive (dalcde/cam-notes, an `\[\begin{array}...\left(\frac...\right)...\]`).
     let src = "\\[\n\\begin{array}{c}\n\\left( a \\right) & b\n\\end{array}\n\\]\n";
     let parsed = parse(src);
     assert_eq!(parsed.syntax().to_string(), src);
@@ -284,13 +284,13 @@ fn left_right_pairs_inside_array_cell() {
 
 #[test]
 fn left_right_pairs_inside_macro_code() {
-    // A `\left…\right` in math inside macro code (a `\def` body, and the same for
+    // A `\left...\right` in math inside macro code (a `\def` body, and the same for
     // a `.dtx` `macrocode` chunk, both of which set `in_def_body`) must still pair
     // into a `LEFT_RIGHT`. The pair is catcode-neutral math structure that pairs by
     // count regardless of macro meaning, so the shape gate may not skip `\left`/
     // `\right` in macro code the way it skips `\begin`/`\end`. Regression (issue
     // #95): the gate did skip them, so package math like ltmath.dtx's
-    // `\bordermatrix` (`$…\left(…\right)$`) and delarray.dtx's `$\left#2\right#4$`
+    // `\bordermatrix` (`$...\left(...\right)$`) and delarray.dtx's `$\left#2\right#4$`
     // never paired and the closer reported a spurious `\right` without matching
     // `\left`, a parse error that blocked the whole file for the formatter.
     let src = r"\def\x{$\kern\wd\@ne\left(\vcenter{a}\,\right)$}";
@@ -315,8 +315,8 @@ fn left_right_pairs_inside_macro_code() {
 fn left_right_pairs_across_a_math_opener() {
     // The gate's math anchor is the *closing* side (`MathAnchor::Closing`): a
     // `\left` already sits inside a math body, so what ends it is the delimiter
-    // that ends that body. A `\[` in the way is ordinary content — it opens no
-    // math here (`delim_math_closes` refuses it: no `\]` in reach) — so the pair
+    // that ends that body. A `\[` in the way is ordinary content -- it opens no
+    // math here (`delim_math_closes` refuses it: no `\]` in reach) -- so the pair
     // still closes at its `\right`.
     let src = r"$\left( \[ x \right)$";
     let parsed = parse(src);
@@ -330,7 +330,7 @@ fn left_right_pairs_across_a_math_opener() {
 #[test]
 fn left_right_refuses_across_a_math_closer() {
     // The mirror: `\]` ends the display the `\left` lives in, so the `\right`
-    // beyond it is unreachable and the `\left` stays an ordinary command — the
+    // beyond it is unreachable and the `\left` stays an ordinary command -- the
     // same anchor `left_right`'s own walk stops at, with no diagnostic.
     let src = "\\[ \\left( x \\]\n";
     let parsed = parse(src);
@@ -354,7 +354,7 @@ fn left_right_refuses_across_a_math_closer() {
 fn an_end_inside_a_nested_left_refuses_the_whole_scan() {
     // `\left`/`\right` frames and environment frames share one stack
     // (`Nesting::Interleaved`), so an `\end` that finds a `\left` frame innermost
-    // is a mismatch — and the same mismatch every *outer* `\left` sees, since
+    // is a mismatch -- and the same mismatch every *outer* `\left` sees, since
     // that frame is innermost for them too. Both openers demote; neither may pair
     // with the `\right]`/`\right)` beyond the `\end`.
     let src = r"$\left( \begin{matrix} a \left[ \end{matrix} \right] \right)$";
@@ -374,11 +374,9 @@ fn a_nested_left_shields_the_outer_pair_from_a_paragraph_break() {
     // `\left`, so the inner one demotes and the outer keeps scanning to its
     // `\right)`.
     //
-    // The gate is looser than the walk here — `left_right` bails at the paragraph
-    // break itself and reports the outer `\left` unclosed. Pre-existing, and
-    // preserved verbatim by the batch migration (`TODO.md`, container stack
-    // C2.4); the shape is only reachable inside a math *environment*, since the
-    // `$`/`\[` gates refuse a blank line themselves.
+    // The grammar walk stops at the paragraph break and reports the outer
+    // `\left` as unclosed. This case needs a math environment because the
+    // delimiter-pairing gates reject a blank line.
     let src = "\\begin{equation}\n  \\left( \\left[ y\n\n  \\right] \\right)\n\\end{equation}\n";
     let parsed = parse(src);
     assert_eq!(parsed.syntax().to_string(), src);
@@ -391,8 +389,8 @@ fn a_nested_left_shields_the_outer_pair_from_a_paragraph_break() {
 #[test]
 fn left_right_pairs_inside_tikzcd_cell() {
     // `tikzcd` (tikz-cd commutative diagrams) typesets its cells in math mode, so
-    // a `\left…\right` in a cell pairs into a `LEFT_RIGHT`. Same regression class
-    // as `array` (dalcde/cam-notes: `\begin{tikzcd} … \left(\frac…\right) \ar[…]`).
+    // a `\left...\right` in a cell pairs into a `LEFT_RIGHT`. Same regression class
+    // as `array` (dalcde/cam-notes: `\begin{tikzcd} ... \left(\frac...\right) \ar[...]`).
     let src = "\\begin{tikzcd}\nH\\left(\\frac{X}{A}\\right) \\ar[r] & Y\n\\end{tikzcd}\n";
     let parsed = parse(src);
     assert_eq!(parsed.syntax().to_string(), src);
@@ -440,7 +438,7 @@ fn left_missing_delimiter_recovers() {
 #[test]
 fn math_script_with_no_base() {
     // A leading `^` has no base atom: the `^` is consumed as a bare token and `2`
-    // as the next atom — no SCRIPTED wrapper (the `^` has nothing to bind to).
+    // as the next atom -- no SCRIPTED wrapper (the `^` has nothing to bind to).
     insta::assert_snapshot!(tree(r"$^2$"));
 }
 
@@ -456,8 +454,8 @@ fn math_script_missing_argument_recovers() {
 #[test]
 fn math_script_missing_argument_at_math_end_recovers() {
     // `^` right before the closing `$`: a missing-argument error, and nothing
-    // is corrupted. (A bare `$x^` at EOF no longer opens math at all — the
-    // `$` shape gate keeps a closer-less dollar plain — so the closing `$` is
+    // is corrupted. (A bare `$x^` at EOF no longer opens math at all -- the
+    // `$` shape gate keeps a closer-less dollar plain -- so the closing `$` is
     // what routes this through math recovery.)
     let parsed = parse(r"$x^$");
     assert_eq!(parsed.syntax().to_string(), r"$x^$");
@@ -474,7 +472,7 @@ fn math_script_missing_argument_at_math_end_recovers() {
 fn math_open_interval_bracket_stays_plain() {
     // French open-interval notation (#23): the `[` after `\num{0.5}` has no `]`
     // before the math ends, so it is an ordinary math atom, not the start of an
-    // optional argument — no errors, and the closing `$` is not swallowed.
+    // optional argument -- no errors, and the closing `$` is not swallowed.
     insta::assert_snapshot!(tree(r"$]0;\num{0.5}[$"));
 }
 
@@ -487,7 +485,7 @@ fn math_optional_attaches_when_closed() {
 
 #[test]
 fn math_optional_with_balanced_dollar_attaches() {
-    // A balanced inline `$…$` inside a command-abutting `[…]` in display math
+    // A balanced inline `$...$` inside a command-abutting `[...]` in display math
     // must not abort bracket attachment: mathpartir's `\inferrule*[right=$\Pi$]`
     // sets its label in text mode, so the pair is real inline math (wrapped in
     // an INLINE_MATH under the OPTIONAL), not two unclosed dollars.
@@ -503,9 +501,9 @@ fn math_optional_with_unclosed_dollar_stays_plain() {
 
 #[test]
 fn math_stray_bracket_in_dollar_stays_plain_despite_later_bracket() {
-    // A `[` inside `$…$` with no `]` before the closing `$` is a stray math atom
+    // A `[` inside `$...$` with no `]` before the closing `$` is a stray math atom
     // (a missing `]` typo: `$\mathcal{N}[\mathcal{S}$`, stacks-project #99). The
-    // closing `$` bounds the search — a `]` in a *later* `$…$` region cannot be
+    // closing `$` bounds the search -- a `]` in a *later* `$...$` region cannot be
     // this bracket's, so the `[` stays plain and the first math closes cleanly
     // instead of the optional swallowing everything to the second `]`.
     insta::assert_snapshot!(tree(
@@ -516,7 +514,7 @@ fn math_stray_bracket_in_dollar_stays_plain_despite_later_bracket() {
 #[test]
 fn starred_command_folds_star_and_attaches_arguments() {
     // A starred variant carries its `*` before its arguments; the `*` folds into
-    // the invocation so the following `[…]`/`{…}` still attach — here the
+    // the invocation so the following `[...]`/`{...}` still attach -- here the
     // mathpartir shape whose optional label holds inline math.
     insta::assert_snapshot!(tree(r"\[ \inferrule*[right=$\Pi$-eq]{A}{B} \]"));
 }
@@ -531,7 +529,7 @@ fn star_as_math_operator_is_not_folded() {
 #[test]
 fn math_spaced_bracket_stays_content() {
     // #43: inside math a `[` separated from its command by whitespace is a
-    // delimiter or interval, not an optional argument — `\bE [ x + y ]` keeps
+    // delimiter or interval, not an optional argument -- `\bE [ x + y ]` keeps
     // the brackets as plain math atoms. (Real math optionals are written
     // tight: `\sqrt[3]{x}`.)
     insta::assert_snapshot!(tree(r"$\bE [ x + y ] .$"));
@@ -540,7 +538,7 @@ fn math_spaced_bracket_stays_content() {
 #[test]
 fn big_delimiter_bracket_is_never_an_optional() {
     // #43: the delimiter-size commands size the delimiter that follows, so
-    // even a tight `\Big[ … \Big]` never attaches the bracket as an optional
+    // even a tight `\Big[ ... \Big]` never attaches the bracket as an optional
     // argument.
     insta::assert_snapshot!(tree(r"$\Big[ x + y \Big]$"));
 }
@@ -548,8 +546,8 @@ fn big_delimiter_bracket_is_never_an_optional() {
 #[test]
 fn spaced_bracket_in_text_body_nested_in_math_stays_content() {
     // #43: an unknown environment's body parses in text mode, but lexically it
-    // still sits inside `\[ … \]` — the math gate (spaced `[` is content)
-    // must keep applying there, or `\Big [ … ]` inside a user alignment
+    // still sits inside `\[ ... \]` -- the math gate (spaced `[` is content)
+    // must keep applying there, or `\Big [ ... ]` inside a user alignment
     // environment turns into a bogus optional argument.
     insta::assert_snapshot!(tree(
         "\\[ \\begin{myaligned}[t] \\bE \\Big [ x + y \\Big ] \\end{myaligned} \\]"
@@ -563,7 +561,7 @@ fn nested_multlined_math_body() {
 
 #[test]
 fn optional_never_attaches_across_newline() {
-    // #43: a next-line `[` is content, never an argument — `\begin{align}`
+    // #43: a next-line `[` is content, never an argument -- `\begin{align}`
     // followed by a newline and `[\partial_\mu V]_1` must not pull the bracket
     // into the BEGIN and orphan the subscript.
     insta::assert_snapshot!(tree("\\begin{align}\n[a]_1 & = b\n\\end{align}"));
@@ -571,14 +569,14 @@ fn optional_never_attaches_across_newline() {
 
 #[test]
 fn text_spaced_optional_still_attaches() {
-    // The math gate is math-only: in prose a same-line spaced `[…]` after a
+    // The math gate is math-only: in prose a same-line spaced `[...]` after a
     // command still attaches greedily (`\item [label]` stays an optional).
     insta::assert_snapshot!(tree(r"\item [label] text"));
 }
 
 #[test]
 fn text_unreachable_bracket_stays_plain() {
-    // #60: the text-mode bracket gate — a `[` with no reachable `]` (here EOF)
+    // #60: the text-mode bracket gate -- a `[` with no reachable `]` (here EOF)
     // is data, not an argument: it stays an ordinary token, no OPTIONAL and no
     // diagnostic, mirroring the `$` shape gate.
     let parsed = parse(r"\cmd[oops");
@@ -589,7 +587,7 @@ fn text_unreachable_bracket_stays_plain() {
 
 #[test]
 fn ifnextchar_bracket_stays_plain() {
-    // #60: `\@ifnextchar [\@xmpar\@ympar}` inside a `\def` body — the `[` is
+    // #60: `\@ifnextchar [\@xmpar\@ympar}` inside a `\def` body -- the `[` is
     // the character being tested for, and its scan hits the unbalanced `}`
     // before any `]`, so it must not attach and swallow the group closer.
     let src = r"\def\marginpar{\begingroup \@ifnextchar [\@xmpar\@ympar}";
@@ -606,7 +604,7 @@ fn paragraphs_split_on_blank_lines() {
 
 #[test]
 fn blank_line_in_dollar_math_keeps_the_dollars_plain() {
-    // #35: a blank line inside would-be `$…$` in a tabular cell. A blank line
+    // #35: a blank line inside would-be `$...$` in a tabular cell. A blank line
     // bounds the `$` shape gate's closer scan (as it bounds math in TeX), so
     // neither dollar opens math: both stay ordinary tokens, the cell and the
     // tabular parse intact, and nothing downstream is corrupted.
@@ -630,7 +628,7 @@ fn comment_line_does_not_split_paragraph() {
 
 #[test]
 fn comment_line_does_not_close_display_math() {
-    // A comment line inside `\[ … \]` previously read as a blank line and
+    // A comment line inside `\[ ... \]` previously read as a blank line and
     // closed the math early, orphaning the `\]`. It must parse as one block.
     let out = tree("\\[\n  a = b\n  % aligned variant, commented out\n  + c\n\\]");
     assert!(!out.contains("error @"), "unexpected parse error:\n{out}");
@@ -641,14 +639,14 @@ fn comment_line_does_not_close_display_math() {
 fn blank_line_before_comment_still_breaks_math() {
     // A genuine blank line preceding a comment line is still a `\par`: the
     // comment-reset must not erase a break already seen, so the `\]` past it
-    // is unreachable — the gated `\[` stays a plain token (no math, no
+    // is unreachable -- the gated `\[` stays a plain token (no math, no
     // diagnostic) and the orphan `\]` diagnoses instead.
     let out = tree("\\[\n  a = b\n\n  % stray\n  c\n\\]");
     assert!(out.contains("unmatched `\\]`"), "{out}");
     assert!(!out.contains("DISPLAY_MATH"), "{out}");
 }
 
-// --- leading comment-bind (AGENTS.md #9) ---------------------------------
+// --- leading comment attachment ------------------------------------------
 
 #[test]
 fn comment_binds_leading_into_command() {
@@ -673,7 +671,7 @@ fn comment_run_binds_as_a_whole() {
 #[test]
 fn trailing_same_line_comment_does_not_bind() {
     // `% x` shares `\foo`'s line (no newline before it), so it is a trailing
-    // comment and floats — it does not bind into the following `\bar`.
+    // comment and floats -- it does not bind into the following `\bar`.
     let out = tree("\\foo % x\n\\bar");
     // The comment is a direct child of the paragraph, not inside the second
     // COMMAND: there are two sibling COMMAND nodes and the COMMENT floats.
@@ -690,8 +688,8 @@ fn blank_line_breaks_the_leading_bind() {
 
 #[test]
 fn comment_after_blank_line_still_binds() {
-    // `%a` floats (blank line before `\foo`), but `%b` — with no blank line
-    // between it and `\foo` — binds. The bind is the maximal blank-line-free
+    // `%a` floats (blank line before `\foo`), but `%b` -- with no blank line
+    // between it and `\foo` -- binds. The bind is the maximal blank-line-free
     // suffix.
     //
     // This is the deliberate divergence from RA's `n_attached_trivias`: RA would
@@ -699,7 +697,6 @@ fn comment_after_blank_line_still_binds() {
     // comment `///`/`//!` as continuing across the gap). LaTeX's single catcode-14
     // `%` has no such intent marker, and attaching `%a` would wrongly glue a
     // license/copyright header into the construct, so we stop at the blank line.
-    // See AGENTS.md #9 and `Parser::binding_run`.
     insta::assert_snapshot!(tree("%a\n\n%b\n\\foo"));
 }
 
@@ -751,15 +748,15 @@ fn braced_verbatim_command_argument_may_start_on_next_line() {
 #[test]
 fn braced_only_verbatim_command_without_brace_lexes_normally() {
     // The delimiter form is opt-in per signature. `\code` is braced-only (jss),
-    // so a non-brace follower means this `\code` is some unrelated user macro —
-    // here the HoTT book's math operator (issue #53). Capturing `:A+B\to\type$ …`
+    // so a non-brace follower means this `\code` is some unrelated user macro--
+    // here the HoTT book's math operator (issue #53). Capturing `:A+B\to\type$ ...`
     // as a `:`-delimited verb run would swallow the closing `$` and cascade into
     // unbalanced-delimiter diagnostics.
     let out = tree(r"a family $\code:A+B\to\type$ and $\code(\inl(a))$ here");
     assert!(!out.contains("error @"), "{out}");
     assert!(!out.contains("VERB@"), "{out}");
 
-    // TikZ's `\path (0,0) …` collides with the url package's braced-only `\path`
+    // TikZ's `\path (0,0) ...` collides with the url package's braced-only `\path`
     // the same way.
     let out = tree(r"\path (0,0) -- (1,1);");
     assert!(!out.contains("error @"), "{out}");
@@ -769,13 +766,13 @@ fn braced_only_verbatim_command_without_brace_lexes_normally() {
 #[test]
 fn delimiter_verbatim_command_is_opaque() {
     // The `VERB` body attaches *into* the command (a child, like any greedy
-    // argument — decision #8), not as a stranded sibling.
+    // argument), not as a stranded sibling.
     insta::assert_snapshot!(tree(r"\lstinline|x_$y$|"));
 }
 
 #[test]
 fn brace_verbatim_command_argument_is_a_child() {
-    // `\url{…}`: the brace-delimited verbatim body is the command's argument, so
+    // `\url{...}`: the brace-delimited verbatim body is the command's argument, so
     // it nests under the `COMMAND` node rather than floating beside it.
     insta::assert_snapshot!(tree(r"\url{a_$b$}"));
 }
@@ -881,7 +878,7 @@ fn def_defined_verbatim_command_argument_is_opaque() {
 #[test]
 fn user_defined_verbatim_environment_body_is_opaque() {
     // A document that defines a catcode-othering *environment* (`\@makeother\$` in its
-    // begin-code) makes its `\begin…\end` body verbatim via the second parse pass.
+    // begin-code) makes its `\begin...\end` body verbatim via the second parse pass.
     // `shellenv` is not a built-in verbatim environment, so the VERBATIM_BODY capture
     // proves the definition scan did the work: `$`/`_`/`%` inside stay literal.
     let out = tree(concat!(
@@ -932,7 +929,7 @@ fn xparse_verbatim_body_keeps_headers_and_following_syntax() {
 #[test]
 fn undefined_command_argument_is_not_verbatim() {
     // The fast path: with no catcode-othering definition, the same call site stays
-    // ordinary — a single parse pass, and `$b$` lexes as inline math. Guards against
+    // ordinary -- a single parse pass, and `$b$` lexes as inline math. Guards against
     // the two-pass ever firing (and changing tokenization) when it should not.
     let out = tree("\\shellcmd{a_$b$}\n");
     assert!(out.contains("INLINE_MATH@"), "{out}");
@@ -964,9 +961,9 @@ fn redefined_delimited_verbatim_command_lexes_normally() {
 
 #[test]
 fn standalone_verb_after_command_is_not_captured() {
-    // A self-contained `\verb…` token (text begins with `\`) following another
-    // command must stay a sibling — it is no one's argument. Only a verbatim
-    // *argument* `VERB` (`{…}` / delimiter run, never `\`-prefixed) is attached.
+    // A self-contained `\verb...` token (text begins with `\`) following another
+    // command must stay a sibling -- it is no one's argument. Only a verbatim
+    // *argument* `VERB` (`{...}` / delimiter run, never `\`-prefixed) is attached.
     insta::assert_snapshot!(tree(r"\foo \verb|x|"));
 }
 
@@ -998,7 +995,7 @@ fn verbatim_capital_optional_arg() {
     ));
 }
 
-/// pgfmanual's `codeexample` is a curated verbatim-body env: the leading `[…]`
+/// pgfmanual's `codeexample` is a curated verbatim-body env: the leading `[...]`
 /// option is parsed, but the executed-yet-verbatim body (with `$`, `%`, `...`)
 /// collapses to one opaque `VERBATIM_BODY`, so prose rules never see its tokens.
 #[test]
@@ -1022,7 +1019,7 @@ fn filecontents_optional_and_required_args_then_opaque_body() {
 
 /// ltxdockit's `ltxexample` is `\lstnewenvironment{ltxexample}[1][]`: one optional
 /// argument, opaque body. It is defined in an external class, so no in-file scan can
-/// learn it — the curated database is the only place the fact can live, as for
+/// learn it -- the curated database is the only place the fact can live, as for
 /// `codeexample` and `oldcomments`. Its bodies quote whole documents, `\begin` /
 /// `\end` pairs and all (smoke-test issue #98, `plk/biblatex` `doc/latex/biblatex/biblatex.tex`).
 #[test]
@@ -1059,7 +1056,7 @@ fn line_break_groups_star_and_optional_length() {
 
 #[test]
 fn line_break_does_not_cross_trivia_for_its_optional() {
-    // A `\\` followed by whitespace then `[x]` does NOT absorb the bracket — the
+    // A `\\` followed by whitespace then `[x]` does NOT absorb the bracket -- the
     // modifiers bind only when they directly abut, so a `\\` ending a line stays
     // bare and nothing is pulled across the break.
     insta::assert_snapshot!(tree("row \\\\\n[x] next"));
@@ -1115,7 +1112,7 @@ fn unclosed_dollar_math_in_group_does_not_escape() {
     // opens math here: the `$` stays a plain token inside the argument group
     // and nothing downstream is corrupted (no spurious "unmatched `}`" /
     // "unclosed environment"). `\foo` is an ordinary (non-verbatim) command,
-    // so its argument group is really parsed — contrast `\code`, whose
+    // so its argument group is really parsed -- contrast `\code`, whose
     // argument is captured verbatim.
     let parsed = parse("\\begin{a}\\foo{$ x}\\end{a}");
     assert_eq!(parsed.syntax().to_string(), "\\begin{a}\\foo{$ x}\\end{a}");
@@ -1219,7 +1216,7 @@ fn end_inside_a_group_is_not_stray() {
 
 #[test]
 fn unbraced_definee_body_still_gets_the_group_gate() {
-    // rotex.tex's `\newcommand\BeginExample{…\begin{VerbatimOut}…}` pairs with
+    // rotex.tex's `\newcommand\BeginExample{...\begin{VerbatimOut}...}` pairs with
     // a separate `\EndExample`. The body group is not attached to
     // `\newcommand` (the definee is a bare control word), so the definition-body
     // flag never reaches it and only the group gate keeps the parse clean.
@@ -1237,10 +1234,10 @@ fn def_body_begin_is_a_plain_command() {
 
 #[test]
 fn an_end_orphaned_by_the_gate_is_demoted_in_step() {
-    // amsldoc.tex (issue #71): `\lowercase{…}` smuggles a literal `}` into text,
+    // amsldoc.tex (issue #71): `\lowercase{...}` smuggles a literal `}` into text,
     // so the `\begin{error}` sits inside a group its `\end` is outside of and the
     // gate demotes it. Left as a stray `\end`, its partner then unwound every
-    // enclosing environment on the way to the root — un-closing the whole
+    // enclosing environment on the way to the root -- un-closing the whole
     // `document` and stranding `\end{document}` as a second stray.
     let parsed = parse(concat!(
         r"\begin{document}\lowercase{\begin{error}{Missing @ inserted}}",
@@ -1321,7 +1318,7 @@ fn a_paired_conditional_builds_one_branch_per_divider() {
 
 #[test]
 fn ifcase_or_branches_each_open_their_own() {
-    // `\or` is a divider like `\else` — excluding it would collapse an `\ifcase`
+    // `\or` is a divider like `\else` -- excluding it would collapse an `\ifcase`
     // body into a single branch.
     assert_eq!(
         conditionals(r"\ifcase#1\relax a\or b\or c\else d\fi"),
@@ -1332,7 +1329,7 @@ fn ifcase_or_branches_each_open_their_own() {
 #[test]
 fn a_conditional_with_no_reachable_fi_is_a_plain_command() {
     // `\fi` is routinely assembled elsewhere (`\def\stopit{\fi}`,
-    // `\expandafter\fi`). Running out of file demotes silently — unlike the
+    // `\expandafter\fi`). Running out of file demotes silently -- unlike the
     // environment gate, there is no diagnostic here to preserve.
     assert_eq!(conditionals(r"\ifnum1<2 b"), []);
     assert_eq!(parse(r"\ifnum1<2 b").errors, vec![]);
@@ -1377,7 +1374,7 @@ fn a_conditional_may_contain_a_whole_environment() {
 #[test]
 fn a_blank_line_ends_the_conditional() {
     // Decision: a paragraph break anchors the gate exactly as it does for `$`,
-    // which keeps `CONDITIONAL` a within-paragraph construct — it can never
+    // which keeps `CONDITIONAL` a within-paragraph construct -- it can never
     // straddle a `PARAGRAPH` boundary, so no paragraph nests inside one.
     assert_eq!(conditionals("\\ifcmh\n\na\n\n\\else\n\nb\n\\fi\n"), []);
 }
@@ -1398,7 +1395,7 @@ fn a_refuted_nested_opener_still_consumes_a_fi() {
     // consumes the lone `\fi`, so the outer `\ifnum` runs out of closers and
     // demotes too. The batched scan must settle a refuted entry *without*
     // removing it from the pending stack (`Parser::gate_batch`);
-    // popping it would hand the `\fi` to `\ifnum` — a `CONDITIONAL` the
+    // popping it would hand the `\fi` to `\ifnum` -- a `CONDITIONAL` the
     // per-opener scan never built. (The two-`\fi` sibling of this shape is
     // `conditional_walk_may_close_before_the_located_fi`.)
     assert_eq!(
@@ -1411,7 +1408,7 @@ fn a_refuted_nested_opener_still_consumes_a_fi() {
 fn a_blank_line_inside_a_nested_environment_demotes_only_the_inner_opener() {
     // The paragraph break sits at the inner conditional's own level (inside
     // `center`), so it refutes `\ifcmh` alone; the outer `\ifnum`, one
-    // environment up, pairs across it — the batched scan settles exactly the
+    // environment up, pairs across it -- the batched scan settles exactly the
     // level-matching suffix of its live entries.
     assert_eq!(
         conditionals("\\ifnum1<2 \\begin{center}\\ifcmh a\n\nb\\fi\\end{center}\\fi\n"),
@@ -1469,7 +1466,7 @@ fn brace_argument_if_macros_open_nothing() {
 fn a_brace_argument_if_macro_does_not_steal_an_enclosing_fi() {
     // latexindent's `test-cases/ifelsefi/issue-250.tex`. Subtracting the
     // `\ifthenelse` family is load-bearing rather than cosmetic: shape alone
-    // does not merely fail here, it *mis-pairs* — a trusted `\ifnumgreater`
+    // does not merely fail here, it *mis-pairs* -- a trusted `\ifnumgreater`
     // would take the `\ifluatex`'s `\fi` and unnest the whole file.
     let src = "\\ifxetex\n\tfoo\n\\else\n\t\\ifluatex\n\t\t\\ifnumgreater{2}{1}{\n\t\t\tbar\n\t\t}{}\n\t\\else\n\t\\fi\n\\fi\n";
     assert_eq!(conditionals(src), [(2, true), (2, true)]);
@@ -1520,7 +1517,7 @@ fn a_conditional_body_still_binds_a_leading_comment() {
 
 #[test]
 fn a_conditional_whose_fi_hides_behind_math_demotes() {
-    // `ltboxes.dtx`'s shape, minimized: every `\fi` sits inside a `$…$` the
+    // `ltboxes.dtx`'s shape, minimized: every `\fi` sits inside a `$...$` the
     // conditional opened, so none is a closer the walk can reach. Counting one
     // would promise a pairing the walk cannot honor and carry the construct off
     // the end of its `macrocode` chunk. The gate refuses instead, and the whole
@@ -1536,7 +1533,7 @@ fn conditional_walk_may_close_before_the_located_fi() {
     // The gate's token scan counts `\ifB` as a nested opener and so picks the
     // *second* `\fi`; the walk re-gates `\ifB`, demotes it (its own scan meets an
     // `\end` it does not own), and closes at the *first*. The scan's index bounds
-    // the walk but does not predict it — so the pairing may undershoot, and the
+    // the walk but does not predict it -- so the pairing may undershoot, and the
     // leftover `\fi` is a plain command rather than a second construct.
     //
     // Pinned because the one-directional guarantee is what
@@ -1583,7 +1580,7 @@ fn math_bracket_with_own_closer_still_attaches_past_interval() {
     );
 }
 
-// --- the batched bracket family (container stack C2.5) -----------------------
+// --- batched bracket gates -------------------------------------------------
 
 /// Whether each `[` in `src`, in source order, attaches as an `OPTIONAL`.
 fn bracket_attachments(src: &str) -> Vec<bool> {
@@ -1591,9 +1588,9 @@ fn bracket_attachments(src: &str) -> Vec<bool> {
 }
 
 /// [`bracket_attachments`] under the `.dtx` docstrip lexer mode, where a
-/// line-leading `%` is a `DOC_MARGIN`, a line-leading `%<…>` a `GUARD`, and a
+/// line-leading `%` is a `DOC_MARGIN`, a line-leading `%<...>` a `GUARD`, and a
 /// `macrocode` body lexes as ordinary code. Required by every case whose shape
-/// is one of those three — under the default config they are all just comments.
+/// is one of those three -- under the default config they are all just comments.
 fn bracket_attachments_dtx(src: &str) -> Vec<bool> {
     bracket_attachments_with(
         src,
@@ -1673,11 +1670,8 @@ fn a_long_optional_does_not_claim_a_nested_commands_closer() {
 
 #[test]
 fn nested_bracket_claims_settle_innermost_first() {
-    // The claim countdown of issue #55, seen from the batch that now computes
-    // it: one scan settles every command-abutting `[` in the frame, and closer
-    // matching is LIFO, so the lone `]` belongs to the innermost opener and the
-    // two around it stay ordinary tokens. The pre-batch code asked each opener
-    // in turn and had to arrive at the same three verdicts.
+    // The only `]` belongs to the innermost opener (issue #55). The earlier
+    // openers stay ordinary tokens even when the gate checks them together.
     assert_eq!(
         bracket_attachments("\\a[x\n\\b[y\n\\c[z\n]\n"),
         [false, false, true]
@@ -1708,8 +1702,7 @@ fn a_math_bracket_anchors_on_an_environment_inside_macro_code() {
     );
     // The same body inside math refuses: the in-math gate's environment anchor
     // carries no `in_macro_code` filter (`ENV_ANCHOR_IN_MACRO_CODE`), so it is
-    // stricter there than the `optional` bail it mirrors. Preserved from the
-    // pre-batch scan, in the direction that only ever declines to attach.
+    // stricter there than the `optional` bail it mirrors.
     assert_eq!(
         bracket_attachments(r"\newcommand{\x}{$\cmd[a \begin{center} b]$}"),
         [false]
@@ -1752,8 +1745,8 @@ fn a_guard_line_does_not_part_a_macrocode_optional() {
 fn a_guard_line_parts_no_construct_for_the_text_bracket_gate_either() {
     // The reading above is the driver's, not one gate's: a `GUARD` breaks the
     // paragraph run for every gate that has one, so the same shape in a `.dtx`
-    // *documentation* line — where `TextBracketGate` decides, not
-    // `MacrocodeBracketGate` — keeps its optional too.
+    // *documentation* line -- where `TextBracketGate` decides, not
+    // `MacrocodeBracketGate` -- keeps its optional too.
     assert_eq!(
         bracket_attachments_dtx("% \\cmd[a\n%<*dtx>\n% b]\n"),
         [true]
@@ -1778,7 +1771,7 @@ fn a_guard_line_parts_no_math_either() {
     assert!(!has_dtx_math("% $x\n%\n% y$\n"));
 }
 
-/// Whether `src`, parsed in `.dtx` mode, contains an `INLINE_MATH` node — the
+/// Whether `src`, parsed in `.dtx` mode, contains an `INLINE_MATH` node -- the
 /// `$` shape gate's verdict.
 fn has_dtx_math(src: &str) -> bool {
     let parsed = parse_with_flavor(
@@ -1813,7 +1806,7 @@ fn root_node_kinds(input: &str) -> Vec<SyntaxKind> {
 
 #[test]
 fn lone_block_environment_is_not_wrapped() {
-    // A `figure` is a block env (signature DB), so it sits bare under ROOT —
+    // A `figure` is a block env (signature DB), so it sits bare under ROOT--
     // no redundant PARAGRAPH. Surrounding single newlines ride as direct
     // children, preserving losslessness.
     insta::assert_snapshot!(tree("\\begin{figure}\nx\n\\end{figure}"));
@@ -1872,8 +1865,8 @@ fn lone_unknown_environment_stays_wrapped() {
 #[test]
 fn dollar_without_reachable_closer_stays_plain() {
     // The `$` shape gate (smoke-test issue #60): a dollar whose closer is not
-    // reachable before the enclosing group closes is macro-code data — the
-    // tabular preamble `>{$}` injects math per cell — not a math delimiter.
+    // reachable before the enclosing group closes is macro-code data -- the
+    // tabular preamble `>{$}` injects math per cell -- not a math delimiter.
     // It parses as an ordinary token: no math node, no diagnostic.
     insta::assert_snapshot!(tree(r"\begin{tabular}{>{$}c<{$}} a \end{tabular}"));
 }
@@ -1901,19 +1894,16 @@ fn dollar_display_without_closer_gates_each_dollar() {
 
 #[test]
 fn demoted_display_dollar_regates_its_second_dollar_as_inline() {
-    // `$$ a $`: no `$$` closer, so the display opener is demoted and its
-    // *second* `$` re-enters the gate — where it does pair, as inline math.
-    // The two queries land on the same token index under the same walk state
-    // but ask different questions (`display: true` then `false`), which is why
-    // the `$` gate runs unmemoized (container stack C2.3): a batch slot keyed
-    // on the walk state alone would answer the second from the first.
+    // The second `$` can open inline math after the display gate declines
+    // `$$`. Both questions use the same token index and walk state, so they
+    // cannot share a memoized verdict.
     insta::assert_snapshot!(tree("$$ a $"));
 }
 
 #[test]
 fn dollar_math_still_pairs_across_groups_and_environments() {
-    // The gate must not regress legit math: a closer past balanced `{…}`
-    // nesting and a balanced `\begin…\end` still opens math.
+    // The gate must not regress legit math: a closer past balanced `{...}`
+    // nesting and a balanced `\begin...\end` still opens math.
     insta::assert_snapshot!(tree(
         r"${a}^2$ and $\begin{smallmatrix} a \end{smallmatrix}$"
     ));
@@ -1922,8 +1912,8 @@ fn dollar_math_still_pairs_across_groups_and_environments() {
 #[test]
 fn def_control_symbol_name_is_plain() {
     // `\def`-family name isolation (smoke-test issue #65): the control symbol
-    // after `\def` is the sequence being defined, not syntax — `\[` is no
-    // math opener — and the attached body is a macro-code body, so the
+    // after `\def` is the sequence being defined, not syntax -- `\[` is no
+    // math opener -- and the attached body is a macro-code body, so the
     // trivlist that opens in `\def\[`'s body and closes in `\def\]`'s draws
     // no diagnostics.
     insta::assert_snapshot!(tree(
@@ -1962,8 +1952,8 @@ fn delim_math_still_pairs_across_lines() {
 fn delim_math_pairs_across_a_blank_line_inside_a_nested_environment() {
     // Smoke-test issue #70: a display equation laid out from `tikzpicture`
     // cells has blank lines inside the pictures. Those belong to the nested
-    // environment — `delim_math` only anchors on a paragraph break between
-    // top-level atoms — so the gate must not read them as ending the math.
+    // environment -- `delim_math` only anchors on a paragraph break between
+    // top-level atoms -- so the gate must not read them as ending the math.
     // Reading them as blockers dropped the math node and left the real `\]`
     // reported as unmatched.
     insta::assert_snapshot!(tree(
@@ -1973,7 +1963,7 @@ fn delim_math_pairs_across_a_blank_line_inside_a_nested_environment() {
 
 #[test]
 fn delim_math_pairs_across_a_blank_line_inside_a_group() {
-    // Same boundary via `{…}`: `math_group` consumes a blank line as ordinary
+    // Same boundary via `{...}`: `math_group` consumes a blank line as ordinary
     // body trivia, so the gate must too.
     insta::assert_snapshot!(tree("\\(\n\\text{a\n\nb}\n\\)"));
 }
@@ -1998,8 +1988,8 @@ fn dollar_math_pairs_across_a_blank_line_inside_a_nested_environment() {
 fn braceless_end_is_a_plain_command() {
     // The `\begin`/`\end` shape gate (smoke-test issue #60): macro code uses
     // the bare TeX primitive (`\let\end\@@end`, docstrip's
-    // `\errmessage{…}\end`) and the delimiter pattern
-    // (`\long\def\@gobble@nv#1\end#2{…}`), so a `\begin`/`\end` with no
+    // `\errmessage{...}\end`) and the delimiter pattern
+    // (`\long\def\@gobble@nv#1\end#2{...}`), so a `\begin`/`\end` with no
     // reachable `{` is a plain command: no environment, no diagnostic.
     insta::assert_snapshot!(tree("\\let\\end\\@@end\n\\def\\g#1\\end#2{x}"));
 }
@@ -2015,7 +2005,7 @@ fn braceless_end_does_not_terminate_an_environment_body() {
 fn end_with_macro_name_group_is_a_plain_command() {
     // A name group holding a parameter or control word is computed macro
     // data (`\edef\reserved@a{\noexpand\end{\reserved@a}}`, xparse's
-    // `\begin \end {#3}`), statically unpairable — a plain command with an
+    // `\begin \end {#3}`), statically unpairable -- a plain command with an
     // ordinary argument, no diagnostic.
     insta::assert_snapshot!(tree(r"\def\x{\end{\reserved@a}} \def\y#1{\end{#1}}"));
 }
@@ -2030,7 +2020,7 @@ fn spaced_name_group_still_reads_as_an_environment() {
 #[test]
 fn char_constant_backtick_keeps_the_next_character_plain() {
     // TeX char-constant notation (smoke-test issue #60): after `\char`/
-    // `\catcode`-family primitives, a backtick makes the next character data —
+    // `\catcode`-family primitives, a backtick makes the next character data--
     // `\char`$` must not open math, and in running text `\char`}` is the
     // close-group *character*, not a group closer. The backtick and its
     // character lex as one plain `WORD` token.
@@ -2039,8 +2029,8 @@ fn char_constant_backtick_keeps_the_next_character_plain() {
 
 #[test]
 fn char_constant_backtick_never_hides_a_brace_inside_a_group() {
-    // Inside a group the brace wins: whichever balanced-text scan opened it — a
-    // `\def` body here — counts brace *tokens* long before `\char` could run,
+    // Inside a group the brace wins: whichever balanced-text scan opened it -- a
+    // `\def` body here -- counts brace *tokens* long before `\char` could run,
     // so `` \def\v{\char`} `` closes at that `}` (longtable.dtx), and the
     // `` \ifnum`}=0\fi `` / `` \ifnum`{=\z@\fi `` balance idiom keeps its braces
     // structural instead of stranding the enclosing group (issue #71). The
@@ -2062,8 +2052,8 @@ fn char_constant_escaped_form_lexes_benignly() {
 fn char_constant_escaped_bracket_is_not_a_math_delimiter() {
     // A numeric-context primitive followed by an escaped-bracket char constant
     // (`\number`\[`, `\number`\]`) is data, not display math: encguide.tex's
-    // char-code table pairs `\relax[ … ]` across table rows, and the `\[`/`\]`
-    // must not open/close a `\[…\]` display that swallows the row's `]`
+    // char-code table pairs `\relax[ ... ]` across table rows, and the `\[`/`\]`
+    // must not open/close a `\[...\]` display that swallows the row's `]`
     // (smoke-test issue #71).
     insta::assert_snapshot!(tree("\\relax[ & \\number`\\[ \\\\\n] & \\number`\\]"));
 }
@@ -2083,7 +2073,7 @@ fn alignment_cell_char_constant_escaped_bracket_is_not_a_math_delimiter() {
 fn expl3_region_begin_end_is_plain_macro_code() {
     // Inside an expl3 region, token lists pass `\begin`/`\end` around as data
     // (l3prefixes.tex builds a longtable across two token-list bodies, issue
-    // #60): both parse as plain commands — no pairing, no diagnostics.
+    // #60): both parse as plain commands -- no pairing, no diagnostics.
     insta::assert_snapshot!(tree(
         "\\ExplSyntaxOn\n\\tl_set:Nn \\l_tmpa_tl { \\begin { longtable } { ll } }\n\\tl_put_right:Nn \\l_tmpa_tl { \\end { longtable } }\n\\ExplSyntaxOff\n"
     ));
@@ -2122,8 +2112,8 @@ fn environments(input: &str) -> (usize, bool) {
 
 #[test]
 fn command_alias_pairs_as_an_environment() {
-    // `\bea … \eea` becomes the same `ENVIRONMENT > BEGIN … END` shape a
-    // spelled-out `\begin{eqnarray} … \end{eqnarray}` does, so every downstream
+    // `\bea ... \eea` becomes the same `ENVIRONMENT > BEGIN ... END` shape a
+    // spelled-out `\begin{eqnarray} ... \end{eqnarray}` does, so every downstream
     // consumer works unchanged.
     insta::assert_snapshot!(tree(&format!("{ALIAS_DEFS}\\bea a&=&b \\eea\n")));
 }
@@ -2145,20 +2135,20 @@ fn command_alias_body_routes_into_math() {
 fn def_alias_definee_is_not_an_opener() {
     // The regression that motivates the definition-keyword filter. `command()`
     // sets `in_def_body` after a `\def` head only when the definee is a
-    // CONTROL_SYMBOL, so in `\def\bea{…}` the definee reaches `element` as an
+    // CONTROL_SYMBOL, so in `\def\bea{...}` the definee reaches `element` as an
     // ordinary sibling command at brace depth 0. Unfiltered, the dispatch fires
     // on it, the scan finds `\def\eea`'s definee at the same depth, and the two
-    // *definition lines* pair into an ENVIRONMENT — lossless and silent, but
+    // *definition lines* pair into an ENVIRONMENT -- lossless and silent, but
     // layout is destroyed.
     let defs = "\\def\\bea{\\begin{eqnarray}}\n\\def\\eea{\\end{eqnarray}}\n";
     assert_eq!(environments(defs), (0, true));
-    // The genuine use still pairs — exactly one environment, not three.
+    // The genuine use still pairs -- exactly one environment, not three.
     assert_eq!(environments(&format!("{defs}\\bea a \\eea\n")), (1, true));
 }
 
 #[test]
 fn command_alias_without_a_closer_stays_a_command() {
-    // Positive gate: no reachable closer, no pairing — and, like every other
+    // Positive gate: no reachable closer, no pairing -- and, like every other
     // gated construct, no diagnostic (a `\fi`-style closer assembled elsewhere
     // is routine macro code, not an error).
     assert_eq!(environments(&format!("{ALIAS_DEFS}\\bea a\n")), (0, true));
@@ -2193,7 +2183,7 @@ fn command_alias_crossing_an_environment_demotes() {
 #[test]
 fn command_alias_behind_math_demotes() {
     // The scan does not model the `$`/`\[`/`\(` shape gates, so rather than
-    // re-derive them it declines behind one — a conservative false negative.
+    // re-derive them it declines behind one -- a conservative false negative.
     assert_eq!(
         environments(&format!("{ALIAS_DEFS}$x$ \\bea a \\eea\n")),
         (1, true),
@@ -2250,7 +2240,7 @@ fn lone_alias_environment_is_not_wrapped_in_a_paragraph() {
 fn comment_before_an_alias_closer_does_not_bind_into_the_body() {
     // `binding_run` classifies the next construct after an own-line `%` run. An
     // alias closer terminates the body just as `\end` does, so it is not
-    // bindable — otherwise the loop opens a DOC_COMMENT and then consumes the
+    // bindable -- otherwise the loop opens a DOC_COMMENT and then consumes the
     // closer *inside* the body, and the environment never closes.
     let src = format!("{ALIAS_DEFS}\\bea\n  x = y\n  % note\n\\eea\n");
     assert_eq!(environments(&src), (1, true));
@@ -2311,7 +2301,7 @@ fn a_let_source_operand_is_not_an_opener() {
     // mentions, not calls, so the definee filter counts slots rather than testing
     // the single word after the keyword. With only one slot skipped, the `\bc` in
     // `\let\oldbc\bc` reads as a live opener, pairs with the next stray `\ec`, and
-    // wraps the prose in between in an environment nobody wrote — lossless and
+    // wraps the prose in between in an environment nobody wrote -- lossless and
     // silent, but layout is destroyed.
     let defs = "\\newcommand{\\bc}{\\begin{center}}\n\\newcommand{\\ec}{\\end{center}}\n";
     assert_eq!(
@@ -2338,7 +2328,7 @@ fn a_let_source_operand_is_not_an_opener() {
 fn a_literal_begin_of_an_alias_name_is_an_ordinary_environment() {
     // `\begin{bc}` is a `bc` environment that happens to spell the alias's name.
     // The parser pairs it on its own terms (a real `\begin`/`\end`), and it must
-    // not become a `center` — the signature side of that is
+    // not become a `center` -- the signature side of that is
     // `Signatures::environment_at`, keyed on the node rather than the name.
     let defs = "\\newcommand{\\bc}{\\begin{center}}\n\\newcommand{\\ec}{\\end{center}}\n";
     assert_eq!(
@@ -2351,7 +2341,7 @@ fn a_literal_begin_of_an_alias_name_is_an_ordinary_environment() {
 
 /// The reported file's own shape: only the opener is defined, and the author
 /// writes the closer out. `\bsplit` *expands to* `\begin{split}`, so `\end{split}`
-/// is what closes it — nothing about that needs a partner command to exist.
+/// is what closes it -- nothing about that needs a partner command to exist.
 const BSPLIT_DEF: &str = "\\def\\bsplit{\\begin{split}}\n";
 
 #[test]
@@ -2373,7 +2363,7 @@ fn a_lone_opener_alias_pairs_inside_a_math_environment() {
     assert_eq!(environments(&src), (2, true));
 }
 
-/// The `END` a literal closer produces is byte-for-byte the ordinary one — a
+/// The `END` a literal closer produces is byte-for-byte the ordinary one -- a
 /// `\end` plus its `NAME_GROUP`, not the bare control word an alias closer
 /// leaves. Every downstream reader of `Environment::end` depends on that.
 #[test]
@@ -2411,7 +2401,7 @@ fn a_lone_closer_alias_closes_a_literal_begin() {
 }
 
 /// An alias closer naming some *other* environment is a plain command, exactly
-/// as a mismatched `\end{…}` is left for the caller to unwind. Only the
+/// as a mismatched `\end{...}` is left for the caller to unwind. Only the
 /// innermost open environment's own closer terminates a body.
 #[test]
 fn an_alias_closer_for_another_environment_does_not_close_this_one() {
@@ -2420,7 +2410,7 @@ fn an_alias_closer_for_another_environment_does_not_close_this_one() {
     assert_eq!(environments(&src), (1, true));
 }
 
-/// Both one-sided directions still run every shape gate — a declaration or an
+/// Both one-sided directions still run every shape gate -- a declaration or an
 /// inference names a *spelling*, never a pairing.
 #[test]
 fn one_sided_aliases_are_still_gated() {
@@ -2434,14 +2424,14 @@ fn one_sided_aliases_are_still_gated() {
         environments(&format!("{BSPLIT_DEF}\\foo{{\\bsplit a}} \\end{{split}}\n")),
         (0, true)
     );
-    // …and behind a math delimiter the scan does not model.
+    // ...and behind a math delimiter the scan does not model.
     assert_eq!(
         environments(&format!("{BSPLIT_DEF}\\bsplit $x$ \\end{{split}}\n")),
         (0, true)
     );
 }
 
-/// A literal `\end{X}` whose `X` no alias opens is untouched — the index only
+/// A literal `\end{X}` whose `X` no alias opens is untouched -- the index only
 /// admits the names some opener alias actually targets, so an ordinary stray
 /// `\end` still reports.
 #[test]
@@ -2466,7 +2456,7 @@ fn both_closer_spellings_coexist() {
     );
 }
 
-// --- declared environments (`badness.toml`; AGENTS.md decision #12) ----------
+// --- declared environments (`badness.toml`) ---------------------------------
 
 /// Resolve a declaration block, written here as JSON: the TOML surface is the
 /// CLI's and is pinned in `config.rs`, since `toml` is a dependency of the root
@@ -2478,7 +2468,7 @@ fn declared(json: &str) -> ResolvedDeclarations {
         .expect("declarations resolve")
 }
 
-/// [`tree`], parsed under a declaration block — the snapshot counterpart of
+/// [`tree`], parsed under a declaration block -- the snapshot counterpart of
 /// [`declared_environments`], so the *shape* a declaration produces is pinned
 /// and not just a node count.
 fn declared_tree(input: &str, json: &str) -> String {
@@ -2573,7 +2563,7 @@ fn declaring_nothing_parses_exactly_as_before() {
 
 // The safety property that makes config admissible at all: a declaration names a
 // *spelling*, never a pairing, so every shape gate still runs. These mirror the
-// inferred cases above one for one — a declared alias is refused in exactly the
+// inferred cases above one for one -- a declared alias is refused in exactly the
 // situations an inferred one is.
 
 #[test]
@@ -2607,7 +2597,7 @@ fn a_declared_alias_inside_math_pairs_too() {
 
 /// The issue-#117 config surface: half an entry is a whole declaration, because
 /// the literal delimiter is a spelling of the other side. This is the block the
-/// reporter needed and could not write — theirs was rejected for having no
+/// reporter needed and could not write -- theirs was rejected for having no
 /// `end`, and `end = ['\end{split}']` is not a control word.
 #[test]
 fn a_declared_alias_may_name_one_side_only() {
@@ -2659,7 +2649,7 @@ fn a_declared_verbatim_environment_captures_its_body() {
 
 #[test]
 fn a_declared_alias_pairs_for_a_declared_target() {
-    // `\startmyenv … \endmyenv` around an environment with no built-in
+    // `\startmyenv ... \endmyenv` around an environment with no built-in
     // counterpart. The pairing is the parser's; the *behavior* of a declared
     // target reaches body routing separately.
     assert_eq!(
@@ -2716,7 +2706,7 @@ fn a_declared_environment_routes_its_body_into_math() {
 
 #[test]
 fn a_declared_alias_of_a_declared_environment_routes_its_body_too() {
-    // Both halves of the `\startmyenv … \endmyenv` shape at once: the spelling
+    // Both halves of the `\startmyenv ... \endmyenv` shape at once: the spelling
     // comes from the declaration and the behavior from the target it names.
     let parsed = parse_with_declarations(
         "\\startmyenv x^2 \\endmyenv\n",
@@ -2754,7 +2744,7 @@ fn a_lone_declared_block_environment_is_not_wrapped_in_a_paragraph() {
 #[test]
 fn a_declaration_is_authoritative_for_the_name_it_covers() {
     // Not merged with what the scan found: the file defines `myenv` as verbatim,
-    // the declaration says it behaves like `align`, and the declaration wins —
+    // the declaration says it behaves like `align`, and the declaration wins--
     // the body is math, not one opaque `VERBATIM_BODY` token.
     let input = "\\lstnewenvironment{myenv}{}{}\n\\begin{myenv} x^2 \\end{myenv}\n";
     let verbatim_body = |root: &SyntaxNode| {
@@ -2828,7 +2818,7 @@ fn statements_are_paragraph_children() {
 
 #[test]
 fn a_detached_label_group_and_its_lone_semicolon_join_the_statement() {
-    // `{…}` after a WORD is a sibling group and `;` after `}` is its own WORD;
+    // `{...}` after a WORD is a sibling group and `;` after `}` is its own WORD;
     // the statement owns head, groups, and terminator alike.
     assert_eq!(
         statements("\\begin{tikzpicture}\n\\node[o] at (2,3)\n{label}\n;\n\\end{tikzpicture}\n"),
@@ -2911,8 +2901,8 @@ fn a_non_statement_environment_body_does_not_wrap() {
 
 #[test]
 fn a_foreach_and_its_terminated_body_are_one_statement() {
-    // pgffor's `\foreach … {…}` iterates a body whose trailing `;` terminates
-    // the whole loop statement — the structure the authored-line rule could
+    // pgffor's `\foreach ... {...}` iterates a body whose trailing `;` terminates
+    // the whole loop statement -- the structure the authored-line rule could
     // never see.
     assert_eq!(
         statements(
@@ -2924,8 +2914,8 @@ fn a_foreach_and_its_terminated_body_are_one_statement() {
 
 #[test]
 fn a_bound_comment_run_lands_inside_its_statement() {
-    // An own-line `%` run binds forward into the next construct (decision #9);
-    // the statement owns the construct, so it owns the bound run too.
+    // A run of own-line comments binds to the next construct and follows it
+    // into the enclosing statement.
     let input = "\\begin{tikzpicture}\n% the anchor\n\\node at (0,0) {A};\n\\end{tikzpicture}\n";
     assert_eq!(statements(input), ["% the anchor\n\\node at (0,0) {A};"]);
     let parsed = parse(input);
@@ -2944,12 +2934,12 @@ fn a_bound_comment_run_lands_inside_its_statement() {
 #[test]
 fn a_demoted_begin_stays_statement_content() {
     // A `\begin` whose `\end` is unreachable before the group closes is a plain
-    // command (issue #71) — in a statement body it is statement content, not a
+    // command (issue #71) -- in a statement body it is statement content, not a
     // boundary, mirroring the element dispatch exactly.
     let input = "\\begin{tikzpicture}\n{\\draw \\begin{pgfonlayer} (0,0);}\n\\end{tikzpicture}\n";
     let parsed = parse(input);
     assert_eq!(parsed.syntax().to_string(), input);
-    // No statement forms (the run has no *top-level* `;` — it is inside the
+    // No statement forms (the run has no *top-level* `;` -- it is inside the
     // group), and the demoted `\begin{pgfonlayer}` opens no environment: the
     // only ENVIRONMENT is the picture itself.
     let root = parsed.syntax();
@@ -2969,7 +2959,7 @@ fn a_demoted_begin_stays_statement_content() {
 #[test]
 fn a_declared_statement_environment_wraps_like_the_entry_it_copies() {
     // `like = "tikzpicture"` copies the curated entry wholesale, statementBody
-    // included, so a declared picture wraps with no code change (decision #12).
+    // included, so a declared picture uses the same statement layout.
     let input = "\\begin{mypic}\n\\draw (0,0);\n\\end{mypic}\n";
     let count = |parsed: &badness_parser::parser::Parse| {
         parsed
@@ -2989,10 +2979,6 @@ fn a_declared_statement_environment_wraps_like_the_entry_it_copies() {
 }
 
 // --- arity-directed expl3 attachment ----------------------------------------
-//
-// AGENTS.md decision #8's sanctioned deviation, landed through the staged
-// migration TODO.md recorded: in-region colon-suffixed heads attach by
-// argspec arity; `w`/`D`/colonless and the `\::n` drivers stay greedy.
 
 /// The text of every `COMMAND` node in document order, after asserting a
 /// clean, lossless parse.
@@ -3037,7 +3023,7 @@ fn expl3_arity_zero_arity_head_attaches_nothing() {
 #[test]
 fn expl3_arity_blank_line_at_paragraph_level_stays_greedy() {
     // A blank line is a paragraph separator, so the walk's element stream ends
-    // there — the semantic scan reads that as running out of stream, and the
+    // there -- the semantic scan reads that as running out of stream, and the
     // grammar scan mirrors it: the head falls back to greed, which likewise
     // attaches nothing across a paragraph break.
     let cmds = expl3_commands("\\ExplSyntaxOn\n\\tl_set:Nn \\l_tmpa_tl\n\n{ x }\n");
@@ -3059,9 +3045,9 @@ fn expl3_arity_blank_line_in_a_group_commits_the_prefix() {
 fn expl3_arity_head_inside_math_stays_greedy() {
     // The scan refuses in-math heads outright: an N slot facing the enclosing
     // math's closer would swallow it into the head and leave the math
-    // unclosed (`xo-grid.dtx`'s `\cs_set_nopar:Npn \]{…}` inside the `\[…\]`
+    // unclosed (`xo-grid.dtx`'s `\cs_set_nopar:Npn \]{...}` inside the `\[...\]`
     // the previous definition opened). `expl3_commands` asserting a clean
-    // parse is the real pin — the swallowed closer surfaced as an error.
+    // parse is the real pin -- the swallowed closer surfaced as an error.
     let cmds = expl3_commands(
         "\\ExplSyntaxOn\n\\cs_set_nopar:Npn \\[{\\begin{displaymath}}\n\\cs_set_nopar:Npn \\]{\\end{displaymath}}\n\\ExplSyntaxOff\n",
     );

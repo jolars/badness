@@ -1,20 +1,8 @@
-//! The cross-file inclusion graph: which files pull in which, assembled from the
-//! per-file [`crate::incremental::include_edges`] firewall and wrapped as a
-//! tracked salsa query so a body edit doesn't rebuild the whole graph.
+//! Inclusion and package-load graphs over known project files.
 //!
-//! The layering, from the per-file firewall up:
-//!
-//! - [`crate::incremental::include_edges`] — a per-file projection (range-free
-//!   [`IncludeEdgeKey`]s) that stays *equal* across a body edit (salsa backdates).
-//! - [`project_graph`] — assembles those into the cross-file [`IncludeGraph`],
-//!   built on the backdated [`workspace_project`] membership snapshot, so an
-//!   unchanged project + backdated per-file facts means its memo is reused.
-//!
-//! [`IncludeGraph::build`] is the **pure** algorithm (no salsa, no disk); the
-//! salsa query is a thin wrapper. The pure layer is where the future consumers
-//! (label/ref resolution, cross-file `\newcommand` scope) will plug in: the
-//! graph lands "harness + graph only," directly testable, awaiting a consumer to
-//! designate the document root.
+//! Salsa tracks a range-free projection of each file's edges so edits
+//! to the body can reuse the project graph. The builders operate on
+//! supplied facts and paths so the CLI can use them without Salsa.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -61,12 +49,12 @@ pub struct UnresolvedInclude {
 pub struct IncludeGraph {
     /// Per file: resolved outgoing edges, in source order.
     edges: HashMap<PathBuf, Vec<ResolvedInclude>>,
-    /// Reverse map: included file → the files that include it.
+    /// Reverse map: included file -> the files that include it.
     included_by: HashMap<PathBuf, Vec<PathBuf>>,
     /// Edges that resolve to nothing in the analyzed set (dynamic or external).
     unresolved: Vec<UnresolvedInclude>,
     /// Files reachable from the document root via resolved edges (root inclusive).
-    /// Empty when [`build`](Self::build) was given no root — the salsa wrapper
+    /// Empty when [`build`](Self::build) was given no root - the salsa wrapper
     /// passes `None`, deferring "which file is the main document" to a consumer.
     reachable: HashSet<PathBuf>,
     /// Detected inclusion cycles (each a list of paths forming the cycle).
@@ -117,9 +105,9 @@ impl IncludeGraph {
         // The document tree, for reachability and cycle detection. A subfile's
         // `\documentclass[parent]{subfiles}` edge is deliberately excluded: it
         // points *up*, at the preamble the subfile borrows, so pairing it with
-        // the parent's own `\subfile{…}` would read as an inclusion cycle when
+        // the parent's own `\subfile{...}` would read as an inclusion cycle when
         // it is in fact the package's normal arrangement. Namespace membership
-        // (`outgoing`/`included_by`, both undirected) still sees it — merging
+        // (`outgoing`/`included_by`, both undirected) still sees it - merging
         // the two files is the whole point of the edge.
         let adj: HashMap<PathBuf, Vec<PathBuf>> = edges
             .iter()
@@ -307,13 +295,13 @@ pub struct UnresolvedLoad {
 /// `.sty`/`.cls` (falling back to a package's `.dtx` source when no generated file
 /// is a member). The load-graph analog of [`IncludeGraph`]; like it, holds
 /// `HashMap`s (so [`package_graph`] is `no_eq`) and is built by the pure
-/// [`PackageGraph::build`]. Reachability is left to the caller — different open
-/// files have different scopes — via [`transitively_loaded`](Self::transitively_loaded).
+/// [`PackageGraph::build`]. Reachability is left to the caller - different open
+/// files have different scopes - via [`transitively_loaded`](Self::transitively_loaded).
 #[derive(Debug, Default)]
 pub struct PackageGraph {
     /// Per file: resolved outgoing loads, in source order.
     loads: HashMap<PathBuf, Vec<ResolvedLoad>>,
-    /// Reverse map: loaded file → the files that load it.
+    /// Reverse map: loaded file -> the files that load it.
     loaded_by: HashMap<PathBuf, Vec<PathBuf>>,
     /// Edges that resolve to nothing in the analyzed set (dynamic or non-local).
     unresolved: Vec<UnresolvedLoad>,
@@ -356,7 +344,7 @@ impl PackageGraph {
                         });
                     }
                     // A name with no local `.sty`/`.cls`/`.dtx` (e.g. a TEXMF package)
-                    // is just as opaque as a dynamic target — we resolve local only.
+                    // is just as opaque as a dynamic target - we resolve local only.
                     None => unresolved.push(UnresolvedLoad {
                         from: file.path.clone(),
                         target: edge.target.clone(),
@@ -412,7 +400,7 @@ impl PackageGraph {
     /// before the package, later siblings after earlier), each listed once. The
     /// signature-scope query folds each one's definitions in this order (later
     /// wins), so a package overrides the dependencies it pulled in and a later
-    /// `\usepackage` overrides an earlier one — approximating TeX's
+    /// `\usepackage` overrides an earlier one - approximating TeX's
     /// last-definition-wins. The document's own definitions are then overlaid on
     /// top. A load cycle is terminated by the visited set.
     pub fn transitively_loaded(&self, start: &Path) -> Vec<PathBuf> {
@@ -488,20 +476,12 @@ pub fn workspace_project(db: &dyn IncrementalDb) -> Project {
     }
 }
 
-/// The inclusion graph for the current project, built from the per-file firewall
-/// query.
+/// Build the project graph from membership and the per-file edge sets.
+/// Body edits leave these inputs equal, so Salsa can reuse the graph.
 ///
-/// `no_eq` because its output ([`IncludeGraph`]) holds `HashMap`s that aren't
-/// `salsa::SalsaValue`/`Eq`-comparable here; `unsafe(non_salsa_values)` asserts it
-/// carries no salsa references (the graph is a pure function of the backdated
-/// membership plus the backdated per-file edges). This costs nothing for the
-/// firewall: a body edit leaves the per-file inputs backdated, so this query
-/// simply isn't re-executed.
-///
-/// The root is passed as `None` — no consumer designates the main document yet,
-/// so reachability is left to a future caller of [`IncludeGraph::build`]. Edges,
-/// reverse map, unresolved targets, and cycles are all order-independent and
-/// populated regardless.
+/// The output owns ordinary Rust values, so it has no Salsa references.
+/// Root reachability is left to callers because a project can contain
+/// several document roots.
 #[salsa::tracked(returns(ref), no_eq, unsafe(non_salsa_values))]
 pub fn project_graph(db: &dyn IncrementalDb) -> IncludeGraph {
     db.record_query(QueryLogEntry {
@@ -749,7 +729,7 @@ mod tests {
 
     #[test]
     fn non_local_package_is_unresolved() {
-        // `amsmath` has no sibling `.sty` in the member set — local-only resolution.
+        // `amsmath` has no sibling `.sty` in the member set - local-only resolution.
         let files = vec![pkg_facts(
             "/p/main.tex",
             &[(PackageKind::UsePackage, "/p/amsmath.sty")],
@@ -761,7 +741,7 @@ mod tests {
 
     #[test]
     fn load_falls_back_to_dtx_when_no_sty() {
-        // `mypkg.sty` isn't a member, but its `.dtx` source is — resolve to the `.dtx`.
+        // `mypkg.sty` isn't a member, but its `.dtx` source is - resolve to the `.dtx`.
         let files = vec![
             pkg_facts("/p/main.tex", &[(PackageKind::UsePackage, "/p/mypkg.sty")]),
             pkg_facts("/p/mypkg.dtx", &[]),
@@ -784,7 +764,7 @@ mod tests {
 
     #[test]
     fn load_prefers_sty_over_dtx_when_both_present() {
-        // Both the generated `mypkg.sty` and its `mypkg.dtx` are members — the
+        // Both the generated `mypkg.sty` and its `mypkg.dtx` are members - the
         // generated file wins; the `.dtx` fallback only fires when it is absent.
         let files = vec![
             pkg_facts("/p/main.tex", &[(PackageKind::UsePackage, "/p/mypkg.sty")]),
@@ -805,7 +785,7 @@ mod tests {
 
     #[test]
     fn transitively_loaded_is_post_order() {
-        // main → a → b, and main → c. Post-order: b, a, c.
+        // main -> a -> b, and main -> c. Post-order: b, a, c.
         let files = vec![
             pkg_facts(
                 "/p/main.tex",

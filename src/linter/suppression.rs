@@ -1,25 +1,7 @@
-//! Comment-based suppression, as the linter consumes it.
-//!
-//! The directive grammar itself lives in [`crate::directives`], shared with the
-//! formatter — one grammar for all three families:
-//!
-//! ```text
-//! % badness-lint skip <rule>: <reason>       the next construct, one rule
-//! % badness-lint skip: <reason>              the next construct, every rule
-//! % badness-lint off <rule> … on <rule>      a region
-//! % badness-lint skip-file <rule>: <reason>  the whole file
-//! % badness skip / off / on / skip-file      the same, plus the formatter
-//! ```
-//!
-//! Omitting `<rule>` means every rule. The retired `% badness-ignore` and
-//! `% badness-ignore-file` spellings still resolve, through the same path, and
-//! are no longer documented.
-//!
-//! This module is only the *lookup*: it flattens the resolved ranges into the
-//! plain `usize` offsets [`Diagnostic`](super::Diagnostic) stores (a rowan
-//! `TextRange` never reaches a diagnostic) and answers containment queries. A
-//! finding is suppressed when its `[start, end)` falls fully inside a range
-//! registered for its rule, or inside an every-rule range.
+//! Look up diagnostic containment in directive ranges resolved by the shared
+//! parser and formatter machinery. A finding's entire byte range must fit
+//! inside the matching rule-specific or all-rule suppression. The same
+//! lookup honors the retired `% badness-ignore` spellings.
 
 use std::collections::HashMap;
 
@@ -31,7 +13,7 @@ use crate::syntax::SyntaxNode;
 pub struct SuppressionMap {
     /// Byte ranges in which *every* rule is suppressed.
     all_ranges: Vec<(usize, usize)>,
-    /// `rule → byte ranges` for the rule-selective directives.
+    /// `rule -> byte ranges` for the rule-selective directives.
     rule_ranges: HashMap<String, Vec<(usize, usize)>>,
 }
 
@@ -127,7 +109,7 @@ mod tests {
         assert!(!m.is_suppressed("any-rule", outside, outside + 3));
     }
 
-    /// …but the format-only family must leave the linter alone.
+    /// ...but the format-only family must leave the linter alone.
     #[test]
     fn format_family_does_not_suppress_lint() {
         let src = "% badness-format off\n\\bf\n% badness-format on\n";
@@ -136,7 +118,7 @@ mod tests {
         assert!(!m.is_suppressed("deprecated-command", at, at + 3));
     }
 
-    /// The retired spellings keep working — deprecated in the docs, not in
+    /// The retired spellings keep working - deprecated in the docs, not in
     /// behavior. Deleting these tests is how the promise quietly breaks.
     #[test]
     fn retired_ignore_family_still_suppresses() {

@@ -1,47 +1,13 @@
-//! `dash-length`: a dash of the wrong length for its context. Mirrors ChkTeX
-//! rule 8 ("Wrong length of dash may have been used").
+//! Check dash ligature lengths in prose (ChkTeX 8). Numeric ranges take
+//! `--`, but changing a literal hyphen is unsafe because it may belong to a
+//! part number. A lowercase compound with `--` is ambiguous between `-`
+//! and `---`, so it gets a report without a fix. An uppercase initial on
+//! either side permits name pairs such as `Cauchy--Schwarz`.
 //!
-//! LaTeX distinguishes three dashes by the number of ASCII hyphens: `-` (hyphen,
-//! for compounds), `--` (en dash, for number ranges), and `---` (em dash, for a
-//! parenthetical break). Two contexts have an unambiguous "right" length:
-//!
-//! - **Between numbers** a range takes an en dash, so `5-10` and `5---10` are
-//!   wrong. The fix rewrites the run to `--`. It is `Unsafe`: an en dash changes
-//!   the typeset glyph, and a hyphen between numbers is occasionally intentional
-//!   (a part number, a negative in a hyphenated coordinate), so `--fix` leaves it
-//!   alone; `--unsafe-fixes` and the editor code action apply it. Correct by
-//!   construction (tenet 1): `--` parses and the edit stays lossless.
-//! - **Between words** an en dash (`--`) is almost always a mistake -- a hyphen
-//!   joins a compound (`well-known`) and an em dash (`---`) sets a break -- but
-//!   *which* correct form was meant is genuinely ambiguous, so the finding is
-//!   reported **without** a fix (tenet 1: withhold the ambiguous rewrite, still
-//!   report). One exception is carved out: an en dash joining coordinate proper
-//!   names of equal standing (`Barzilai--Borwein`, `Newton--Raphson`,
-//!   `Cauchy--Schwarz`) is correct typography, so the finding is suppressed when
-//!   the first letter of *either* flanking segment is uppercase. That leans toward
-//!   false negatives, catching the common lowercase-compound slip (`well--known`)
-//!   while never nagging a legitimate name pairing.
-//!
-//! To keep false positives out, the rule only inspects a dash run that sits
-//! *inside* a single `WORD` with content on both sides **and** is the only dash
-//! run in that word. That excludes dates (`2020-01-15`), ISBNs, phone numbers,
-//! spaced dashes (a standalone `--` token has no in-word neighbor), and
-//! leading/trailing option flags (`--verbose`), all of which lex with the run at a
-//! word edge or alongside other runs. The rule reads only `WORD` tokens, so
-//! comments, `\verb`, and verbatim (which never lex as `WORD`) are untouched, and
-//! math is skipped (a `-` there is a minus, not a dash). Several contexts are
-//! skipped via the shared gates in `super`: a rule-command span (`\cline{1-3}`,
-//! `\cmidrule(lr){2-3}` — the `n-m` is a column span, issue #34), a key argument
-//! (`\label{fig:1-3}`, `\cite{smith2020-1}` — an opaque identifier), a
-//! typewriter-font argument (`\texttt{03-02}` — monospace sets the hyphen
-//! literally, with no en-dash ligature), and pgf/TikZ coordinate space — a
-//! picture environment (`tikzpicture`, pgfplots `axis`, …) or a pgfmath-expression
-//! argument (`\addplot3 {(y^2-1)^2}`, `\pgfmathparse{…}`) — where a `-` between
-//! numbers is a subtraction the pgfmath parser evaluates, so the en-dash rewrite
-//! would corrupt a meaning-bearing minus. Angle-delimited command and environment
-//! specifications are skipped too: in Beamer's `\item<1-2>` and
-//! `\begin{onlyenv}<2-3>`, the single hyphen is range syntax. None of these is
-//! typeset range text.
+//! Require one interior dash run to leave dates, identifiers with several
+//! hyphens, and option flags alone. In math, keys, column spans, typewriter
+//! text, Beamer overlays, and pgf coordinates, a hyphen can carry meaning
+//! independent of how LaTeX typesets a prose dash.
 
 use std::path::PathBuf;
 
@@ -144,8 +110,8 @@ impl Rule for DashLength {
         // pgf/TikZ coordinate and pgfmath-expression space: a `-` between numbers
         // is subtraction (`(y^2-1)^2`, `(2-1,3)`), not a typeset range, so the
         // en-dash rewrite would corrupt a meaning-bearing minus. Skip inside a
-        // picture environment (`tikzpicture`, `axis`, …) and inside a pgfmath
-        // argument (`\addplot3 {(y^2-1)^2}`, `\pgfmathparse{…}`).
+        // picture environment (`tikzpicture`, `axis`, ...) and inside a pgfmath
+        // argument (`\addplot3 {(y^2-1)^2}`, `\pgfmathparse{...}`).
         if super::in_pgf_picture(tok) || super::in_pgfmath_argument(tok) {
             return;
         }

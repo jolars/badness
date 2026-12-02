@@ -1,9 +1,9 @@
-//! Differential parse oracle — the **hard acceptance gate** (runs in `cargo test`).
+//! Differential parse oracle -- the **hard acceptance gate** (runs in `cargo test`).
 //!
 //! A one-way soundness check. For every
 //! curated corpus file that *badness itself parses cleanly* (no syntax errors), the
 //! external reference parser (texlab) must also parse it without an `ERROR` node. We
-//! never compare tree shapes here — that is the soft `parse_compat.rs` gauge's job
+//! never compare tree shapes here -- that is the soft `parse_compat.rs` gauge's job
 //! (badness's generic CST and texlab's semantic CST are not meant to match).
 //!
 //! Scope is the *curated* `tests/corpus/*.tex` (inputs expected to be clean on both

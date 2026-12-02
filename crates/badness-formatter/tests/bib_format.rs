@@ -1,7 +1,5 @@
-//! BibTeX/BibLaTeX formatter fixtures and invariant tests. Exact output is pinned by
-//! `tests/fixtures/bib_format/<name>/{input,expected}.bib` pairs (mirroring the
-//! LaTeX `tests/fixtures/formatter/` layout). Every fixture and clean corpus file
-//! checks idempotence and preservation of semantic content.
+//! BibTeX and BibLaTeX formatting fixtures. Each case checks exact output,
+//! idempotence, and semantic preservation.
 
 use std::fs;
 use std::path::Path;
@@ -11,11 +9,9 @@ use badness_formatter::bib::syntax::SyntaxKind;
 use badness_formatter::bib::{ast, format, format_with_style, parse, reconstruct};
 use badness_formatter::formatter::{FormatStyle, LineEnding};
 
-/// The semantic facts formatting must preserve: the *multiset* of each entry's
-/// (type, key), the `@string` definition names, and the `@string` use names. Every
-/// list is sorted so the comparison is order-insensitive: the formatter is now allowed
-/// to reorder entries (and fields), so meaning is the *bag* of facts, not their
-/// positions. Byte ranges are dropped — they shift when layout changes.
+/// Compare entry types, citation keys, and string macro bindings across a
+/// formatting pass. Sorting and omitting byte ranges allow the formatter to
+/// move entries and fields.
 fn meaning(text: &str) -> (Vec<(String, String)>, Vec<String>, Vec<String>) {
     let model = Model::build(&parse(text).syntax());
     let mut entries: Vec<(String, String)> = model
@@ -39,23 +35,13 @@ fn meaning(text: &str) -> (Vec<(String, String)>, Vec<String>, Vec<String>) {
     (entries, defs, uses)
 }
 
-/// The *multiset* of every field's `(name_lc, value-signature)` across the document.
-/// The signature is the value text with all whitespace and value delimiters (`"`,
-/// `{`, `}`) removed — the formatter is allowed to insert/remove whitespace (reflow,
-/// ` # ` spacing) and rewrite `"…"` → `{…}`, but it must never add, drop, or mangle the
-/// actual content characters. This catches a reflow bug (a dropped or duplicated word,
-/// a split inside a braced token) that the entry/`@string`-level `meaning()` oracle
-/// cannot see, since that oracle never inspects value content.
+/// Compare field content across a formatting pass. Normalize value
+/// delimiters and whitespace so the check allows reflow and brace changes.
+/// Sort the signatures to allow field and entry reordering. The sort
+/// fixtures check the relative order of duplicate fields separately.
 ///
-/// The result is **sorted** so the check is order-insensitive: field sorting reorders
-/// fields within an entry and entry sorting reorders entries, so the invariant is the
-/// bag of `(name, value)` pairs, not their positions. The relative order of *duplicate*
-/// fields (`note =` twice) is therefore not pinned here — that is covered by the
-/// dedicated `sort_*` fixtures plus the stable-sort guarantee in the formatter.
-///
-/// A `%` comment sitting inside a value (`title = {a} # % pick one\n {b}`) is trivia,
-/// not content, and the formatter hoists it out to its own line — so `COMMENT` nodes
-/// are excluded here and checked by [`comments`] instead.
+/// [`comments`] checks comments inside values because the formatter may
+/// move them onto their own lines.
 fn field_values(text: &str) -> Vec<(String, String)> {
     fn signature(value: &badness_formatter::bib::syntax::SyntaxNode) -> String {
         value
@@ -86,7 +72,7 @@ fn field_values(text: &str) -> Vec<(String, String)> {
 
 /// The *multiset* of every `%` comment in the document, trailing whitespace trimmed.
 /// The formatter relocates comments (they ride their bound field through the canonical
-/// sort) but must never drop, duplicate, or rewrite one — the check the entry- and
+/// sort) but must never drop, duplicate, or rewrite one - the check the entry- and
 /// value-level oracles above cannot make, since neither looks at trivia.
 ///
 /// Sorted, so it is order-insensitive for the same reason `field_values` is.

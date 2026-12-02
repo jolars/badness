@@ -33,15 +33,9 @@ pub enum Applicability {
     Unsafe,
 }
 
-/// One contiguous replacement inside a [`Fix`]: substitute `content` for the
-/// bytes in `start..end` of the target file.
-///
-/// `path` names that file. `None` — the common case — means the diagnostic's
-/// *own* file, so a single-file fix never has to know its own path (and every
-/// existing rule keeps using [`Edit::new`] unchanged). `Some(p)` targets another
-/// file `p`, mirroring [`RelatedInfo`]'s real-paths-stamped-at-rule-time model;
-/// this is what makes a fix *cross-file*. The byte offsets are always into the
-/// text of the file `path` resolves to, never the diagnostic's file.
+/// A replacement of bytes `start..end` with `content` in the target file.
+/// If `path` is `None`, the target is the diagnostic's own file. Otherwise
+/// the offsets refer to the named file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Edit {
     /// Replacement text to substitute in.
@@ -85,7 +79,7 @@ impl Edit {
 /// two sites (e.g. a `\begin`/`\end` pair) can never half-apply. Most fixes carry
 /// a single edit in the diagnostic's own file. A fix may also be **cross-file**:
 /// an [`Edit`] with `path: Some(_)` targets another file, and atomicity then spans
-/// files — every edit in every file lands, or none does (see `linter/fix.rs`).
+/// files - every edit in every file lands, or none does (see `linter/fix.rs`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Fix {
     /// The replacements. Each targets the diagnostic's own file
@@ -141,16 +135,9 @@ impl Fix {
     }
 }
 
-/// A secondary location attached to a [`Diagnostic`]: the "see also" span that
-/// rust-analyzer models with `DiagnosticRelatedInformation` (e.g. the *first*
-/// definition behind a `duplicate-label`). Rendered as an annotate-snippets
-/// context annotation in the CLI and as `DiagnosticRelatedInformation` in LSP.
-///
-/// Unlike the primary [`Diagnostic::path`] (left empty and stamped later), a
-/// related location's `path` is the *real* file it lives in, filled at rule
-/// time — it may differ from the diagnostic's own file (the cross-file case). A
-/// `0..0` range is a deliberate file-level link (the target's exact byte range
-/// is unknown), pointing at the file's start.
+/// A secondary location such as the first definition behind a duplicate.
+/// The rule supplies the location's path, which can differ from the
+/// diagnostic's path. Use `0..0` for a file-level link with no known span.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RelatedInfo {
     /// File the secondary location lives in.

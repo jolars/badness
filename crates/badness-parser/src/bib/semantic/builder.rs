@@ -1,7 +1,7 @@
-//! Builds the bib [`Model`](super::Model) in a single CST walk, then a resolve pass.
+//! Builds the bib [`Model`] in a single CST walk, then a resolve pass.
 //!
 //! Mirrors [`crate::semantic::builder`]: one `root.descendants()` pass collects
-//! entries, `@string` definitions, and `@string` uses; then [`resolve`] flags
+//! entries, `@string` definitions, and `@string` uses; then `resolve` flags
 //! duplicate cite keys and marks each use resolved or unresolved. The model
 //! exposes facts; consumers decide how to diagnose them.
 

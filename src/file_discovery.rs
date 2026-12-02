@@ -26,7 +26,7 @@ pub const SUPPORTED_FILE_EXTENSIONS: &str = ".tex, .sty, .cls, .dtx, .ins, .tikz
 /// default it does **not** affect paths a user names explicitly on the command
 /// line (those are always processed, matching ruff's default behavior). With
 /// `force` set (the `--force-exclude` flag), explicitly named files that match a
-/// pattern are skipped too — for runners like pre-commit that pass staged files
+/// pattern are skipped too - for runners like pre-commit that pass staged files
 /// as arguments.
 ///
 /// There is no `use_defaults` flag: badness
@@ -169,7 +169,7 @@ pub enum FileKind {
     Tex,
     /// A `*.code.tex` package-implementation file. By convention these are
     /// `\input` by a `.sty`/`.cls` under an implicit `\makeatletter` (pgf/TikZ,
-    /// pgfplots, …), so — like a package source — they parse with `@` already a
+    /// pgfplots, ...), so - like a package source - they parse with `@` already a
     /// letter and format as code, not prose. The naming convention is the static
     /// signal; the file itself carries no `\makeatletter`.
     CodeTex,
@@ -204,7 +204,7 @@ impl FileKind {
     /// The [`LatexFlavor`] to parse this kind with: `.sty`/`.cls` are loaded under
     /// an implicit `\makeatletter` ([`LatexFlavor::Package`]); everything else is a
     /// plain [`LatexFlavor::Document`]. A `.dtx`'s *documentation* layer is
-    /// `Document`-flavored — its `macrocode` body switches to the package regime
+    /// `Document`-flavored - its `macrocode` body switches to the package regime
     /// internally (the docstrip mode, see [`lex_config`](Self::lex_config)).
     pub fn latex_flavor(self) -> LatexFlavor {
         match self {
@@ -226,7 +226,7 @@ impl FileKind {
     }
 }
 
-/// Whether `path`'s file name ends with `.code.tex` (case-insensitive) — the
+/// Whether `path`'s file name ends with `.code.tex` (case-insensitive) - the
 /// package-implementation convention (`tikz.code.tex`, `pgfcorepoints.code.tex`).
 /// Checked on the name, not the extension, since `Path::extension` sees only `tex`.
 fn is_code_tex(path: &Path) -> bool {
@@ -309,7 +309,7 @@ pub(crate) fn is_discoverable_sibling(path: &Path) -> bool {
 
 /// The [`FileKind`] of `path` by extension, defaulting to [`FileKind::Tex`] for any
 /// non-`.bib` extension (including none). The permissive resolver used where a
-/// pipeline must be picked for content that has no real file on disk — the LSP
+/// pipeline must be picked for content that has no real file on disk - the LSP
 /// (buffers named only by URI) and the CLI's `--stdin-filepath`. Contrast
 /// [`collect_lint_files`], which *rejects* an unsupported explicit path rather than
 /// defaulting it.
@@ -472,7 +472,7 @@ mod tests {
     #[test]
     fn file_kind_or_tex_dispatches_by_extension() {
         // The permissive resolver behind the LSP and `--stdin-filepath`: `.bib`
-        // (any case) → Bib; `.sty`/`.cls` → their own kinds; `.tex`, an unknown
+        // (any case) -> Bib; `.sty`/`.cls` -> their own kinds; `.tex`, an unknown
         // extension, and no extension all default to Tex. It reads only the name,
         // so the file need not exist.
         assert_eq!(file_kind_or_tex(Path::new("refs.bib")), FileKind::Bib);
@@ -520,7 +520,7 @@ mod tests {
     #[test]
     fn package_and_class_kinds_are_latex_under_the_package_flavor() {
         // `.sty`/`.cls` feed the LaTeX pipeline under the `Package` flavor; `.tex`
-        // is a `Document`. Wrapping is not a file-kind fact — every kind reflows
+        // is a `Document`. Wrapping is not a file-kind fact - every kind reflows
         // unless the caller says otherwise.
         for kind in [FileKind::Sty, FileKind::Cls] {
             assert!(kind.is_latex());
@@ -535,7 +535,7 @@ mod tests {
     fn code_tex_kind_parses_as_package_code() {
         // `*.code.tex` is package implementation loaded under an implicit
         // `\makeatletter`, so it takes the `Package` flavor (`@` a letter) exactly
-        // like a `.sty` — but it is *not* a package source, so package-only rules
+        // like a `.sty` - but it is *not* a package source, so package-only rules
         // (e.g. `missing-provides`) never see it.
         assert!(FileKind::CodeTex.is_latex());
         assert_eq!(FileKind::CodeTex.latex_flavor(), LatexFlavor::Package);
@@ -569,7 +569,7 @@ mod tests {
 
     #[test]
     fn ins_kind_is_plain_document_code_no_docstrip_mode() {
-        // A `.ins` is a docstrip driver TeX runs directly — plain `Document`-flavored
+        // A `.ins` is a docstrip driver TeX runs directly - plain `Document`-flavored
         // code, not a docstrip-read literate source. So it feeds the LaTeX pipeline
         // and its `lex_config` does *not* enable the docstrip mode (`dtx = false`):
         // a leading `%` stays an ordinary comment.

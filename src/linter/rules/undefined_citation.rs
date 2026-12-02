@@ -1,20 +1,7 @@
-//! `undefined-citation`: a `\cite`-family key that matches no entry anywhere in
-//! its document's bibliography.
-//!
-//! The bibliographic analog of [`undefined-ref`](super::undefined_ref): flagging
-//! "defined nowhere" is sound only when the namespace is **complete**, so the same
-//! two gates apply (from [`ResolvedCitations`]), plus a bibliography-specific one:
-//!
-//! - **closed** — every `.tex` include *and* every `\bibliography`/`\addbibresource`
-//!   resource resolves to an analyzed file, so no opaque file could hold the key.
-//! - **rooted** — the namespace contains a document root.
-//! - **no `\nocite{*}`** — a wildcard pulls in the entire bibliography, so every
-//!   key is "used" and nothing can be undefined.
-//!
-//! Inert when no [`ResolvedCitations`] is available (for example, an unanchored
-//! stdin fragment). `Severity::Warning`, conservative like `undefined-ref`.
-//!
-//! [`ResolvedCitations`]: crate::project::ResolvedCitations
+//! Report unresolved citation keys only when the document root, all includes,
+//! and all referenced bibliography files are known. Any missing file could
+//! contain the cited entry. Suppress the rule for `\nocite{*}`, whose wildcard
+//! does not require a matching key.
 
 use std::path::PathBuf;
 
@@ -55,9 +42,8 @@ impl Rule for UndefinedCitation {
     }
 
     fn check_file(&self, ctx: &RuleContext<'_>, sink: &mut Vec<Diagnostic>) {
-        // No project view, an incomplete namespace, or a `\nocite{*}` wildcard:
-        // a missing key may live in a `.bib` we never analyzed, or all entries are
-        // pulled in — either way, stay quiet.
+        // Missing files may contain the key. A wildcard already requests the
+        // full bibliography.
         let Some(citations) = ctx.citations else {
             return;
         };

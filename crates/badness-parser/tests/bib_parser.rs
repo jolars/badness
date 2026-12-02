@@ -120,8 +120,8 @@ fn junk_between_entries() {
 // A `%` runs to the end of its line wherever the grammar expects structure, and
 // is an ordinary character everywhere else. Ground truth is biber 2.21 (btparse):
 // every input below compiles clean, and the braced/quoted `%`s survive verbatim
-// into the `.bbl`. (Classic `bibtex` 0.99d rejects all of them — it has no
-// comment syntax at all — so this follows biber, as the rest of the bib layer
+// into the `.bbl`. (Classic `bibtex` 0.99d rejects all of them -- it has no
+// comment syntax at all -- so this follows biber, as the rest of the bib layer
 // does.)
 
 #[test]
@@ -155,7 +155,7 @@ fn percent_in_braced_and_quoted_values_is_literal() {
 
 #[test]
 fn comment_eats_the_rest_of_a_bare_value_line() {
-    // A bare (unbraced) value ends at the `%`, and so does the `,` behind it —
+    // A bare (unbraced) value ends at the `%`, and so does the `,` behind it--
     // biber reads the comma on the *next* line as the field separator.
     insta::assert_snapshot!(tree(
         "@misc{k, month = nov % and the comma,\n  , year = 2020}"

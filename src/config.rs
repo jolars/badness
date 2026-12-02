@@ -1,25 +1,5 @@
-//! `badness.toml` configuration: schema, file loading, ancestor-walk
-//! discovery, and the `BADNESS_CONFIG`/global user-config fallbacks.
-//!
-//! The CLI and language server resolve config here; the library API (`format_with_style`,
-//! `check_paths_with_style`, the linter) continues to take a fully-resolved
-//! [`FormatStyle`] / [`ExcludeFilter`](crate::file_discovery::ExcludeFilter) /
-//! rule selection.
-//!
-//! Two deliberate design choices:
-//!
-//! - **Excludes use the Ruff model** (`exclude` + `extend-exclude`): a present
-//!   `exclude` *replaces* the built-in
-//!   [`DEFAULT_EXCLUDE`] set; `extend-exclude` is always *additive* on top.
-//! - **`[format]` carries `wrap`, not `line-ending`** (the LaTeX paragraph
-//!   line-break policy). `wrap` is optional: when omitted every file kind uses
-//!   [`WrapMode::default`] (`reflow`). It stays an `Option` here so the LSP can
-//!   tell "unset" from "set". Widths also stay optional so global configs
-//!   override editor widths only for keys they set; project configs use built-in
-//!   defaults for omitted widths.
-//!
-//! There is no `[index]` section (badness has no R-package index) and no
-//! `[lint]`-driven network egress key.
+//! Load and resolve `badness.toml` for the CLI and language server. Library
+//! callers pass resolved settings to the formatter and linter.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -38,7 +18,7 @@ pub const CONFIG_FILE_NAME: &str = "badness.toml";
 
 /// Environment variable naming a config file to use when no project
 /// `badness.toml` is discovered. Sits between project discovery and the
-/// [global user config](global_config_path) in [`Config::resolve`]'s
+/// global user config in [`Config::resolve`]'s
 /// precedence, and shadows the global file entirely when set.
 pub const CONFIG_ENV_VAR: &str = "BADNESS_CONFIG";
 
@@ -61,14 +41,11 @@ pub struct Config {
     /// Chains are allowed; values in this file override inherited values.
     #[serde(default)]
     pub extend: Option<String>,
-    /// Gitignore-style patterns to exclude from directory discovery, resolved
-    /// relative to the directory containing this `badness.toml`. Applies to *both*
-    /// `format` and `lint` (which share one file walk), so it is a top-level key,
-    /// not nested under `[format]`.
+    /// Gitignore-style patterns for both formatting and lint discovery. Paths
+    /// are relative to the directory containing this configuration file.
     ///
-    /// When present it **replaces** the built-in [`DEFAULT_EXCLUDE`] set (Ruff's
-    /// `exclude` semantics); when absent the defaults apply. Either way,
-    /// [`extend_exclude`](Self::extend_exclude) is added on top.
+    /// This list replaces the built-in exclusions when present.
+    /// [`extend_exclude`](Self::extend_exclude) adds patterns in either case.
     #[serde(default)]
     pub exclude: Option<Vec<String>>,
     /// Gitignore-style patterns added *in addition to* whichever base set
@@ -90,21 +67,9 @@ pub struct Config {
     #[serde(default)]
     #[schemars(with = "BTreeMap<String, CommandDecl>")]
     pub commands: CommandDecls,
-    /// The `[environments.<name>]` declaration map: what a user-defined
-    /// environment behaves like, and which command spellings stand in for its
-    /// delimiters (`\bea`/`\eea`).
-    ///
-    /// Different in kind from the sections above, because it reaches the
-    /// *parser* rather than the formatter or the linter (`AGENTS.md` decision
-    /// #12). It is deserialized straight into the `badness-parser` type instead
-    /// of a local mirror: serde is a hard dependency of that crate, so unlike
-    /// `FormatStyle` there is no feature to turn on, and a mirror would only add
-    /// a second wire spelling that could drift from the one the dprint plugin
-    /// reads.
-    ///
-    /// A top-level map rather than a nested section, and a keyed table rather
-    /// than an `[[environments]]` array: the key *is* the environment, so
-    /// entries merge per name once config layers or per-file overrides appear.
+    /// Declare the behavior and delimiter spellings of custom environments.
+    /// Badness shares this declaration format with the dprint plugin so both
+    /// front ends give the parser the same data.
     #[serde(default)]
     #[schemars(with = "BTreeMap<String, EnvironmentDecl>")]
     pub environments: EnvironmentDecls,
@@ -126,12 +91,8 @@ impl Config {
         patterns
     }
 
-    /// The project's [`Declarations`], gathered from the top-level declaration
-    /// maps. One value rather than a field per map, because everything
-    /// downstream — resolution, the `ParseCtx` seed, the salsa input — takes the
-    /// whole vocabulary at once, and because the other front ends (the dprint
-    /// plugin, a future comment directive) produce a `Declarations` with no
-    /// `Config` in sight.
+    /// Collect the declaration maps as one value so the parser and signature
+    /// database can consume them directly.
     pub fn declarations(&self) -> Declarations {
         Declarations {
             commands: self.commands.clone(),
@@ -139,14 +100,9 @@ impl Config {
         }
     }
 
-    /// The project's declarations, checked and projected into signature data —
-    /// what the parser and the signature scope actually consume.
-    ///
-    /// Infallible because [`validate`](Self::validate) already resolved them
-    /// when the file loaded, so the only way to reach a failure here is a
-    /// `Config` built in memory and never validated. Falling back to *no*
-    /// declarations beats panicking in a CLI path, and beats a `Result` every
-    /// caller would have to launder a second time.
+    /// Resolve declarations for the parser and signature database. Config
+    /// loading validates them first, but callers that construct a config
+    /// directly may supply invalid entries. Fall back to an empty set then.
     pub fn resolved_declarations(&self) -> ResolvedDeclarations {
         self.declarations().resolve().unwrap_or_default()
     }
@@ -175,10 +131,8 @@ pub struct FormatConfig {
     /// column. See [`ItemIndentConfig`].
     #[serde(default)]
     pub item_indent: ItemIndentConfig,
-    /// The paragraph line-break policy. See [`WrapModeConfig`]. When omitted,
-    /// every file kind uses [`WrapMode::default`] (`reflow`) — the formatter
-    /// declines to reflow content that is unsafe to reflow on its own, in every
-    /// mode, so the file's extension is not a layout input.
+    /// Paragraph line-break policy. Defaults to `reflow` for every file kind.
+    /// Reflow still preserves content when changing line breaks is unsafe.
     #[serde(default)]
     pub wrap: Option<WrapModeConfig>,
     /// The display-math line-break policy. See [`MathWrapConfig`]. When omitted
@@ -229,10 +183,8 @@ impl From<ItemIndentConfig> for ItemIndent {
     }
 }
 
-/// The `wrap` key under `[format]`. A thin, serde-named mirror of [`WrapMode`]
-/// (the formatter's own type), kept separate so the TOML spelling (`kebab-case`)
-/// is a config concern, not baked into the formatter API — the same split as the
-/// CLI's `WrapArg` in `cli.rs`.
+/// Keep the TOML spellings for `[format].wrap` separate from the
+/// formatter's [`WrapMode`] API.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum WrapModeConfig {
@@ -264,12 +216,12 @@ impl From<WrapModeConfig> for WrapMode {
 
 /// The `math-wrap` key under `[format]`. A serde-named mirror of [`MathWrap`],
 /// the same split as [`WrapModeConfig`]. Scope: single-formula display math
-/// (`\[…\]`, `$$…$$`, a non-grid `equation`); grid environments and inline
-/// `$…$` are unaffected.
+/// (`\[...\]`, `$$...$$`, a non-grid `equation`); grid environments and inline
+/// `$...$` are unaffected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum MathWrapConfig {
-    /// Derive from the effective `wrap`: `preserve` → `preserve`, else `break`.
+    /// Derive from the effective `wrap`: `preserve` -> `preserve`, else `break`.
     Auto,
     /// Keep authored line breaks inside the body (in-line spacing still
     /// normalized).
@@ -340,11 +292,8 @@ fn default_indent_width() -> u32 {
     DEFAULT_INDENT_WIDTH
 }
 
-/// The `[build]` section: where the TeX compiler leaves its artifacts, and which
-/// file it was run on. Read by the language server only (label-number hover and
-/// document symbols pull resolved numbers from the `.aux`; forward search locates
-/// the compiled PDF); never by the formatter or linter, which stay hermetic (see
-/// `AGENTS.md`).
+/// TeX build artifact locations used by the language server for label
+/// numbers, document symbols, and forward search.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Default, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct BuildConfig {
@@ -365,13 +314,11 @@ pub struct BuildConfig {
     /// carries no extension.
     #[serde(default)]
     pub pdf_filename: Option<String>,
-    /// The project's root document — the file the compiler was run on — resolved
-    /// relative to this `badness.toml`'s directory when not absolute.
+    /// Root document compiled by the TeX engine. Relative paths resolve from
+    /// the directory containing `badness.toml`.
     ///
-    /// Overrides the include-graph scan for a `\documentclass`/`\begin{document}`
-    /// member, which can only see files the server has already loaded: editing
-    /// `chapters/ch1.tex` in a project rooted at `../main.tex` seeds only
-    /// `chapters/`, so the scan finds no root at all.
+    /// Set this when the root is outside the files visible to the language
+    /// server, such as when opening a chapter by itself.
     #[serde(default)]
     pub root: Option<PathBuf>,
 }
@@ -413,23 +360,17 @@ pub struct LintConfig {
 }
 
 impl From<&FormatConfig> for FormatStyle {
-    /// Maps the two width knobs. `wrap` is left at [`WrapMode::default`] as a
-    /// placeholder: the effective wrap is resolved *per file* by the caller (CLI
-    /// flag → configured `wrap` → file-kind default), so this field is always
-    /// overwritten before the style reaches the formatter.
+    /// Leave paragraph wrap at its default here. Callers apply the effective
+    /// setting after combining config and command-line or editor overrides.
     fn from(config: &FormatConfig) -> Self {
         FormatStyle {
             line_width: config.line_width.unwrap_or(DEFAULT_LINE_WIDTH) as usize,
             indent_width: config.indent_width.unwrap_or(DEFAULT_INDENT_WIDTH) as usize,
             item_indent: config.item_indent.into(),
             wrap: WrapMode::default(),
-            // Unlike `wrap`, `math-wrap` has no per-file-kind default: the
-            // configured value (or `Auto`) maps straight through, and `Auto`
-            // resolves against the effective wrap inside the formatter.
+            // Resolve automatic math wrapping against the effective paragraph wrap.
             math_wrap: config.math_wrap.map_or(MathWrap::Auto, Into::into),
-            // Also unlike `wrap`: the same for every file kind, and `Auto` is
-            // resolved per document inside the formatter (from the endings the
-            // source used).
+            // Infer automatic line endings from the document when formatting.
             line_ending: config.line_ending.map_or(LineEnding::Auto, Into::into),
         }
     }
@@ -543,10 +484,7 @@ impl Config {
     fn validate(&self, path: Option<&Path>) -> Result<(), ConfigError> {
         self.format.validate(path)?;
         self.build.validate(path)?;
-        // Resolution *is* the validation: a declaration that breaks a rule must
-        // fail here, at load, rather than quietly parse and then do nothing to
-        // the document. The resolved tier is rebuilt where it is consumed —
-        // config loads once, so the second pass costs nothing worth caching.
+        // Resolve at load time so invalid declarations produce a config error.
         self.declarations()
             .resolve()
             .map(|_| ())
@@ -588,7 +526,7 @@ impl Config {
     /// Config resolution for the CLI and the language server. Precedence:
     /// an explicit `--config` path, then a discovered project `badness.toml`,
     /// then a file named by [`$BADNESS_CONFIG`](CONFIG_ENV_VAR), then the
-    /// [global user config](global_config_path), then built-in defaults.
+    /// global user config, then built-in defaults.
     /// Whole-file fallback, never a merge. `no_config` skips every file
     /// (project, env, and global). CLI flag overrides for the formatter/lint
     /// knobs are applied by the caller after this returns.
@@ -1655,11 +1593,7 @@ mod tests {
         );
     }
 
-    // --- declarations (`AGENTS.md` decision #12)
-    //
-    // The type and its wire spellings are tested in `badness_parser::declarations`;
-    // what these pin is the *TOML* surface, which that crate cannot see (`toml` is
-    // a dependency of this crate only).
+    // Declaration loading.
 
     #[test]
     fn a_project_declares_no_environments_by_default() {
@@ -1691,7 +1625,7 @@ mod tests {
         assert_eq!(entry.end[0].as_str(), "eea");
     }
 
-    /// The `\startmyenv … \endmyenv` shape from issue #109: behavior and
+    /// The `\startmyenv ... \endmyenv` shape from issue #109: behavior and
     /// spellings in one entry, keyed by the environment it is.
     #[test]
     fn parses_an_environment_declared_by_behavior_and_spellings() {
@@ -1735,9 +1669,8 @@ mod tests {
         assert!(rendered.contains("algin"), "{rendered}");
     }
 
-    /// Issue #117: an opener alone is a complete declaration, since the literal
-    /// `\end{eqnarray}` closes it. The TOML surface has to carry that through —
-    /// it used to be a load error.
+    /// Issue #117: an opener alone is a complete declaration because the
+    /// literal `\end{eqnarray}` closes it.
     #[test]
     fn a_declared_opener_without_a_closer_loads() {
         let config = parse("[environments.eqnarray]\nbegin = ['\\bea']\n").expect("loads");

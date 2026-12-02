@@ -1,14 +1,14 @@
 //! Data types collected by the bib [`semantic`](super) model: regular entries,
 //! `@string` definitions, and `@string` uses. The bib analog of
-//! [`crate::semantic::label`] — plain records keyed by position in the model's
+//! [`crate::semantic::label`] -- plain records keyed by position in the model's
 //! vectors, with the resolve-pass flags (`duplicate`, `resolved`) filled in by
 //! [`super::builder`].
 
 use rowan::TextRange;
 use smol_str::SmolStr;
 
-/// A regular bibliographic entry (`@article{key, …}`). Entry type and key are
-/// lowercased and as-authored respectively — `entry_type` is normalized (BibTeX is
+/// A regular bibliographic entry (`@article{key, ...}`). Entry type and key are
+/// lowercased and as-authored respectively -- `entry_type` is normalized (BibTeX is
 /// case-insensitive), `key` keeps its source casing (cite keys are case-sensitive in
 /// practice, though BibTeX folds them; we preserve and compare case-insensitively in
 /// the resolver).
@@ -42,7 +42,7 @@ pub struct StringDef {
     pub range: TextRange,
 }
 
-/// A use of an `@string` macro — a bare (unquoted, unbraced) name inside a field
+/// A use of an `@string` macro -- a bare (unquoted, unbraced) name inside a field
 /// value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StringUse {

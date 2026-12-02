@@ -1,70 +1,17 @@
-//! The token tier: relex one leaf in isolation and splice it in place.
+//! Relex one edited `WORD`, `WHITESPACE`, or `COMMENT` and splice its text.
 //!
-//! # What it does
+//! The splice must preserve the token kinds, parse context, and all grammar
+//! decisions that read leaf text. The leaf kinds admitted here cannot enter or
+//! leave a lexer mode. We relex both joins because a word can merge with the
+//! preceding control word after an edit, for example `\foo1ab` to `\fooaab`.
 //!
-//! An edit that lands strictly inside a single `WORD` / `WHITESPACE` / `COMMENT`
-//! leaf changes that leaf's *text* and nothing else. A math `WORD` may be several
-//! adjacent CST leaves sliced from one lexer token, so that path reconstructs and
-//! relexes the coalesced word before splicing one leaf. Rowan's
-//! [`SyntaxToken::replace_with`] rebuilds only the leaf-to-root spine and shares
-//! every green node off it, so the splice is `O(depth)` rather than `O(file)`.
-//! Diagnostics keep their prefix, shift their suffix, and refuse anything that
-//! touches the leaf.
+//! [`context_admits`](super::leaf::context_admits) excludes definitions and
+//! environment names, where leaf text can affect lexing outside the edit.
+//! [`text_reads_are_inert`](super::leaf::text_reads_are_inert) checks the
+//! grammar's remaining text reads.
 //!
-//! # Why it is sound
-//!
-//! This is the argument a reviewer has to check, so it is written out rather than
-//! implied.
-//!
-//! Everything the parser does is a function of two things: the **token vector**
-//! and the [`ParseCtx`](crate::parser::lexer::ParseCtx). Fix those two and the
-//! grammar is deterministic — the shape gates, the prescan indices, the trivia
-//! binding, and the attachment walk all read tokens, never source offsets. So a
-//! splice reproduces a full parse exactly when it can show that
-//!
-//! 1. the token **kind** sequence is unchanged, and only the one leaf's text moved;
-//! 2. the `ParseCtx` is unchanged;
-//! 3. no decision that reads a token's **text** can flip.
-//!
-//! Each is a guard below.
-//!
-//! **(1) The kind sequence.** [`lex_with`] over ordinary new leaf text alone must
-//! yield exactly one token of the leaf's own kind, and the two join probes must show it
-//! still separates from its neighbours. The isolated relex is faithful because the
-//! lexer's modes cannot be entered or left by a token of these three kinds: every
-//! mode is armed by a control word, a brace, or a `\begin{…}` name — and a leaf
-//! that relexes to a single `WORD`/`WHITESPACE`/`COMMENT` spells none of them.
-//! Conversely the leaf's *presence* in the tree as one of these kinds is what
-//! proves the lexer was in the ordinary regime there: inside `\verb` or a verbatim
-//! body the same bytes would be a `VERB` or `VERBATIM_BODY`. The join probes are
-//! not decoration — `\foo` followed by `WORD("1ab")` is two tokens only because the
-//! word starts with a non-letter, and editing it to `aab` would merge the pair into
-//! one control word.
-//!
-//! **(2) The context.** [`scan_definitions`](crate::semantic::define::scan_definitions)
-//! walks only `COMMAND` nodes whose head names a definition family, so a leaf that
-//! sits under none of them cannot change what the scan found.
-//! [`context_admits`](super::leaf::context_admits) bans those, plus the
-//! environment-name positions and the commands whose *lexing* reads the raw text
-//! after them.
-//!
-//! **(3) The text reads.** [`text_reads_are_inert`](super::leaf::text_reads_are_inert)
-//! enumerates every place the grammar branches on a `WORD`'s text, and the survey in
-//! [`super::leaf`] reads the grammar sources to pin that the enumeration is still the
-//! whole set. A new one appears as a failing test, not as a silent divergence.
-//!
-//! Both live in [`super::leaf`], because they are the same question for any tier
-//! that splices one leaf. Math then adds a structural proof: a leaf directly under
-//! `SCRIPTED`, `SUBSCRIPT`, or `SUPERSCRIPT` must remain one Unicode scalar, while
-//! an unscripted prefix or remainder may change length.
-//!
-//! # What it refuses, and why that is free
-//!
-//! Every guard returns [`None`] and the caller full-parses, so the cost of being
-//! wrong about a guard's *necessity* is speed. The deliberate refusals worth
-//! knowing about: any edit carrying a line terminator, a leaf whose neighbour is
-//! too large to probe cheaply, and a math edit that changes an existing
-//! virtual-atom boundary (which the delimiter-bearing tier gets next).
+//! In math, several leaves can come from one lexer token. Relex their combined
+//! word and require the same scripted atom boundaries before splicing.
 
 use rowan::{GreenToken, NodeOrToken, TextRange, TextSize};
 
@@ -77,7 +24,7 @@ use super::{Edit, ReparseBase, ReparseTier, Reparsed, finish};
 /// How much neighbour text a join probe will relex.
 ///
 /// A probe is `O(neighbour)`, so an unbounded one would make the tier `O(file)` the
-/// moment a leaf sits beside a 100 KB `VERBATIM_BODY` — the exact shape this tier
+/// moment a leaf sits beside a 100 KB `VERBATIM_BODY` -- the exact shape this tier
 /// exists to be cheaper than. Over the cap the tier refuses; a real neighbour is a
 /// newline, a space, or a word.
 const MAX_PROBE_BYTES: usize = 1024;
@@ -173,7 +120,7 @@ fn try_leaf(
             return None;
         }
 
-        // The isolated relex, under the base's own context and flavor — a
+        // The isolated relex, under the base's own context and flavor -- a
         // `\newcommand` the definition scan found must lex the fragment the way it
         // lexed the tree.
         let relexed = lex_with(&new_leaf, base.ctx, base.config);
@@ -297,8 +244,8 @@ enum Side {
 ///
 /// The probe relexes just the pair and demands the same two tokens back. A missing
 /// neighbour is the file edge, where there is nothing to merge with. A neighbour
-/// that does not reproduce itself in isolation — a `VERB`, a `VERBATIM_BODY`, a
-/// `WORD` that is really a sub-slice of one the math split cut up — fails the probe
+/// that does not reproduce itself in isolation -- a `VERB`, a `VERBATIM_BODY`, a
+/// `WORD` that is really a sub-slice of one the math split cut up -- fails the probe
 /// and the tier refuses, which is the conservative answer in every one of those
 /// cases.
 fn joins(

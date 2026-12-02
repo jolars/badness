@@ -1,32 +1,11 @@
-//! `sectioning-level-jump`: a heading that descends more than one sectioning
-//! level below the preceding heading (`\section` straight to `\subsubsection`,
-//! skipping `\subsection`). Modeled on textidote's `sh:secskip`.
+//! Warn when consecutive numbered headings descend more than one level
+//! (TeXtidote sh:secskip). The first heading establishes the baseline.
+//! Chapterless and unknown classes can move directly from part to section.
+//! Run-in and starred headings do not participate in the numbered outline.
 //!
-//! The structural ladder runs from `\part` through `\subsubsection`. `\chapter`
-//! participates only for classes known to provide it, or once the source uses it;
-//! chapterless and unknown classes conservatively place `\section` below `\part`.
-//! `\paragraph` and `\subparagraph` are treated as transparent run-in labels,
-//! matching their common use in contemporary technical papers. Descending the
-//! outline should otherwise step one rung at a time. We flag only *downward* jumps
-//! of more than one level between consecutive structural headings: climbing back
-//! up (closing sections) is normal, and repeated headings at one level are fine.
-//!
-//! The comparison is purely *relative* to the immediately preceding structural
-//! heading, never against an absolute top level. An `article` that opens with
-//! `\section`, or uses `\part` followed by `\section`, is therefore valid. The
-//! first structural heading in the document sets the baseline and is never flagged.
-//!
-//! **Report-only** (no autofix). Fixing a skip means either promoting the offending
-//! heading or inserting an intermediate heading — a structural, meaning-changing
-//! choice that is the author's to make (tenet 1), not a correct-by-construction
-//! textual edit.
-//!
-//! Whole-file rather than node-shape: the finding depends on the *sequence* of
-//! headings in document order, which a per-node `check` (stateless across
-//! elements) cannot track. Classification reads the curated built-in
-//! [`signature`](crate::semantic::signature) DB directly, like
-//! [`outline`](crate::semantic::outline) — sectioning is a static standard set, so
-//! the bulk CWL tier is deliberately not consulted.
+//! The shared stream retains the last structural heading across elements.
+//! Changing levels or inserting a missing heading is an editorial choice, so
+//! the check is report-only.
 
 use std::path::PathBuf;
 
@@ -37,7 +16,7 @@ use crate::syntax::{SyntaxElement, SyntaxKind, SyntaxNode};
 
 use super::{Example, Rule, RuleContext, StreamVisitor};
 
-/// The standard sectioning ladder, indexed by level (`\part` = 0 …
+/// The standard sectioning ladder, indexed by level (`\part` = 0 ...
 /// `\subparagraph` = 6), matching `data/signatures.json`'s `sectioning` values.
 /// Used to name the previous heading and the expected intervening level in the
 /// diagnostic message.
@@ -85,9 +64,7 @@ impl Rule for SectioningLevelJump {
         EXAMPLES
     }
 
-    // Streaming rather than node-shape: the finding depends on the *sequence* of
-    // headings in document order (the previous heading's level), which a stateless
-    // per-element `check` cannot track. Rides the driver's one shared walk.
+    // Keep the previous structural heading in the shared stream.
     fn stream(&self) -> Option<Box<dyn StreamVisitor>> {
         Some(Box::new(SectioningLevelJumpVisitor {
             prev_level: None,
@@ -132,12 +109,8 @@ fn active_level(level: u8, has_chapter: bool) -> u8 {
     }
 }
 
-/// Whether the `COMMAND` node carries a `*` variant token (`\section*`): the star
-/// lexes as a `WORD "*"` sibling right after the `CONTROL_WORD`, before any
-/// argument group. A forward-bound comment run (`DOC_COMMENT`, decision #9) can
-/// sit ahead of the control word, so it is skipped along with trivia; the first
-/// significant element after the control word decides. Reads only static token
-/// shape, no meaning.
+/// Look for the star after the control word. An attached documentary
+/// comment can precede the head.
 fn is_starred(command: &SyntaxNode) -> bool {
     for child in command.children_with_tokens() {
         match child {
@@ -178,11 +151,8 @@ impl StreamVisitor for SectioningLevelJumpVisitor {
         else {
             return;
         };
-        // A starred sectioning command (`\section*`, `\subsubsection*`) is
-        // unnumbered and contributes nothing to the table of contents, so it is
-        // outside the numbered outline: it can neither create a lopsided-ToC jump
-        // nor set the baseline the next numbered heading is measured against. Skip
-        // it entirely (dalcde/cam-notes: 23 false positives, all `\subsubsection*`).
+        // Starred headings are outside the numbered outline and must not set
+        // its baseline (false positives in `dalcde/cam-notes`).
         if is_starred(node) {
             return;
         }
@@ -306,8 +276,6 @@ mod tests {
 
     #[test]
     fn first_heading_sets_baseline_not_flagged() {
-        // A document opening at subsubsection has no preceding heading to skip
-        // against; it is the baseline, so nothing fires.
         assert!(findings("\\subsubsection{A}\n").is_empty());
     }
 
@@ -386,9 +354,9 @@ mod tests {
     #[test]
     fn starred_heading_with_leading_comment_is_not_flagged() {
         // A run of own-line `%` comments binds forward into the command as a
-        // `DOC_COMMENT`, so the star sits after that node, not first — the star
+        // `DOC_COMMENT`, so the star sits after that node, not first - the star
         // check must see past it (dalcde/cam-notes:
-        // `%Here …\n\subsubsection*{Regime 2}`).
+        // `%Here ...\n\subsubsection*{Regime 2}`).
         let src = "\\section{A}\n%a comment\n%another\n\\subsubsection*{B}\n";
         assert!(findings(src).is_empty(), "got: {:?}", findings(src));
     }

@@ -1,13 +1,9 @@
-//! Name-based navigation targets: user **command names** (`\mycmd`) and
-//! **environment names** (`\begin{myenv}`), the fallback tier of
-//! references/rename/goto-definition behind the label/citation key resolution.
+//! Resolve user-defined command and environment names for navigation and
+//! rename. Labels and citations take precedence.
 //!
-//! Occurrences are collected by a request-time walk over the memoized parse tree,
-//! not a salsa query: occurrence ranges shift on every edit above them, so an
-//! Eq-keyed firewall would never backdate, and a whole-file token walk is sub-ms.
-//! Definition sites come from [`scan_definition_sites`], the range-bearing sibling
-//! of the signature scan. Tokens inside comments and verbatim bodies never parse
-//! to `CONTROL_WORD`/`BEGIN`, so protected regions are skipped by construction.
+//! Walk the memoized parse on demand. Occurrence ranges shift with edits above
+//! them, so caching the ranges separately provides little reuse. The parser
+//! keeps comments and verbatim text out of the name tokens.
 //!
 //! [`scan_definition_sites`]: crate::semantic::scan_definition_sites
 
@@ -31,7 +27,7 @@ pub(crate) enum NameKind {
 }
 
 /// The command or environment name under the cursor: the bare name (no `\`), and
-/// the span to report from `prepareRename` — the name text without the backslash,
+/// the span to report from `prepareRename` -- the name text without the backslash,
 /// so the prepare range, the placeholder, and the rename edits all agree.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct NameTarget {
@@ -43,11 +39,11 @@ pub(crate) struct NameTarget {
 /// Resolve the name target at byte `offset`, trying both boundary tokens like
 /// [`environment_pair_ranges`]. Precedence per token:
 /// 1. any token inside a `BEGIN`/`END` (the `\begin` word, braces, or the name
-///    itself) → the delimiter's environment name;
+///    itself) -> the delimiter's environment name;
 /// 2. a token inside the name argument of an environment *definition*
-///    (`\newenvironment{myenv}`), matched by containment against `def_sites` —
+///    (`\newenvironment{myenv}`), matched by containment against `def_sites` --
 ///    plain `WORD` text a `BEGIN`/`END` walk can never see;
-/// 3. a `CONTROL_WORD` → that command name (covers uses, the `\mycmd` inside
+/// 3. a `CONTROL_WORD` -> that command name (covers uses, the `\mycmd` inside
 ///    `\newcommand{\mycmd}`, and `\def\mycmd` alike).
 ///
 /// A `CONTROL_SYMBOL` (`\\`, `\%`) is not a nameable target and falls through.
@@ -111,11 +107,8 @@ pub(crate) fn name_target_under_cursor(
         })
 }
 
-/// Every `\name` control-word token in `root`, as full token ranges (backslash
-/// included, matching [`DefSite::name_range`] for commands so declaration
-/// classification can compare ranges for equality). Definition-site names
-/// (`\newcommand{\name}`, `\def\name`) are themselves `CONTROL_WORD` tokens, so
-/// the walk finds them too.
+/// Collect full command tokens, including definition sites. The backslash
+/// stays in each range so it can be compared with [`DefSite::name_range`].
 pub(crate) fn command_occurrences(root: &SyntaxNode, name: &str) -> Vec<TextRange> {
     root.descendants_with_tokens()
         .filter_map(|element| element.into_token())
@@ -127,12 +120,8 @@ pub(crate) fn command_occurrences(root: &SyntaxNode, name: &str) -> Vec<TextRang
         .collect()
 }
 
-/// Every `\begin{name}`/`\end{name}` name span in `root`. **Name-based, not
-/// pair-based** — each matching delimiter is collected independently (unlike the
-/// pair-based change-environment refactor), so unbalanced files degrade
-/// gracefully. Definition-site names (`\newenvironment{name}`) are *not* found
-/// here; the caller folds those in from [`scan_definition_sites`].
-///
+/// Collect delimiters independently so an unbalanced environment can still
+/// be renamed. The caller adds definition sites from the definition scan.
 /// [`scan_definition_sites`]: crate::semantic::scan_definition_sites
 pub(crate) fn environment_occurrences(root: &SyntaxNode, name: &str) -> Vec<TextRange> {
     root.descendants()
@@ -142,12 +131,9 @@ pub(crate) fn environment_occurrences(root: &SyntaxNode, name: &str) -> Vec<Text
         .collect()
 }
 
-/// The file set a macro name is visible in: the include-graph component of
-/// `origin` **plus package-load reachability in both directions**, as a BFS fixed
-/// point. A `.sty` is usually a singleton include component, so the label
-/// namespace alone would miss it: definitions live in local `.sty`/`.cls` files
-/// reached via `\usepackage` (`loads`), and a rename started *inside* the `.sty`
-/// must reach the documents loading it (`loaded_by`). Sorted for determinism.
+/// Follow includes and local package loads in both directions. A rename
+/// from a `.sty` file must reach documents that load it as well as definitions
+/// in packages those documents use.
 pub(crate) fn macro_namespace(
     includes: &IncludeGraph,
     packages: &PackageGraph,
@@ -173,9 +159,7 @@ pub(crate) fn macro_namespace(
     seen.into_iter().collect()
 }
 
-/// `range` with its leading backslash byte dropped — the bare-name span a rename
-/// edit rewrites (the new name is inserted without a `\`, keeping the backslash
-/// byte untouched).
+/// Drop the leading backslash so replacing the bare name keeps it intact.
 pub(crate) fn strip_backslash(range: TextRange) -> TextRange {
     TextRange::new(
         (range.start() + TextSize::new(1)).min(range.end()),
@@ -268,7 +252,7 @@ mod tests {
 
     #[test]
     fn environment_occurrences_are_name_based() {
-        // Unbalanced: two begins, one end — all three collected independently.
+        // Unbalanced: two begins, one end -- all three collected independently.
         let src = "\\begin{myenv}\n\\begin{myenv}\nx\n\\end{myenv}\n";
         let ranges = environment_occurrences(&root_of(src), "myenv");
         assert_eq!(ranges.len(), 3);

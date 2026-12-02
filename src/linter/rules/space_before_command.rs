@@ -1,45 +1,11 @@
-//! `space-before-command`: a plain space directly before a command whose
-//! preceding space is semantically wrong rather than layout -- `\footnote`,
-//! `\footnotemark`, `\index`, `\label` (ChkTeX 24/42).
+//! Flag a stray space before footnotes, index entries, or labels (ChkTeX 24
+//! and 42). Removing a space changes typesetting and can affect pagination,
+//! so the fix is unsafe.
 //!
-//! These commands should hug the preceding word. A space in front of them is
-//! typeset (or affects pagination) in a way the author almost never wants:
-//!
-//! - `word \footnote{x}` sets a spurious space *before* the footnote mark
-//!   ("word ¹" instead of "word¹").
-//! - `word \index{x}` / `word \label{x}` produce no glyph themselves, so the
-//!   leading space becomes a stray inter-word space next to a zero-width command,
-//!   which can widen a gap and shift the page a `\label`/`\index` records
-//!   (ChkTeX's "delete this space to maintain correct pagereferences").
-//!
-//! The fix deletes the space. It is `Unsafe` (like the sibling spacing rules
-//! `missing-nonbreaking-space`, `swallowed-space`, and `abbreviation-spacing`):
-//! removing the space changes the typeset spacing, which is exactly what
-//! `Applicability::Unsafe` is for (`diagnostic.rs`), so `--fix` leaves it alone
-//! while `--unsafe-fixes` and the editor code action apply it. It is still correct
-//! by construction (tenet 1): deleting an inter-word space leaves the word
-//! directly followed by the command, which re-parses and stays lossless.
-//!
-//! Scope is deliberately tight, mirroring `missing-nonbreaking-space`: only a
-//! same-line `WORD SPACE \cmd` shape is flagged, so a space at line start, after a
-//! `{`, or after another command's `}` is left alone (a false negative, the
-//! conservative direction). Math is skipped -- an inter-token space is
-//! insignificant there, so a space before an in-math `\label` types nothing extra
-//! -- covering both `$…$`/`\[…\]` and parser-recognized math-environment bodies
-//! through [`RuleContext::in_math`]. The environment's `\begin` header stays
-//! outside that shared `MATH`-range index.
-//!
-//! For the zero-width `\index`/`\label` there is a mirror gate on the *other*
-//! side: because they type no glyph, the leading space is a real interword space
-//! bridging the preceding word to whatever follows the group. Deleting it is only
-//! correct when the group is trailed by a break (whitespace, newline, or
-//! paragraph/document end); if visible content abuts the group
-//! (`We write \index{$x$}$x$`), removing the space would merge the word into it,
-//! so the finding is withheld (mirroring the pre-space `WORD` gate).
-//!
-//! The command table lives here, not in `data/signatures.json`: "a space before
-//! this command is wrong" is a lint judgment, not the structural arity/verbatim
-//! fact the signature DB carries (AGENTS.md core decision #2).
+//! Require a preceding word on the same line and proven text mode. A
+//! zero-width index or label can sit inside the only space separating two
+//! visible words, as in `We write \index{$x$}$x$`. Require a break after its
+//! argument so deleting the leading space cannot merge visible content.
 
 use std::path::PathBuf;
 
@@ -115,7 +81,7 @@ impl Rule for SpaceBeforeCommand {
             return;
         }
         // In math the inter-token space is insignificant, so nothing extra is
-        // typeset: stay quiet. Covers `$…$`/`\[…\]` and math environments.
+        // typeset: stay quiet. Covers `$...$`/`\[...\]` and math environments.
         if !ctx.in_text(usize::from(command.text_range().start())) {
             return;
         }
@@ -149,9 +115,6 @@ impl Rule for SpaceBeforeCommand {
         let range = space.text_range();
         let start = usize::from(range.start());
         let end = usize::from(range.end());
-        // Delete the whole space run (lexed as one token). Correct by construction
-        // (tenet 1): the word then directly precedes the command, which re-parses
-        // and stays lossless. Unsafe because it changes the typeset spacing.
         let fix = Fix::unsafe_(
             start,
             end,
@@ -173,13 +136,9 @@ impl Rule for SpaceBeforeCommand {
     }
 }
 
-/// Whether the token immediately after the whole command node (argument group
-/// included) is a break: same-line whitespace, a newline, or end of input
-/// (paragraph/document end). Keeps the zero-width `\index`/`\label` fix from
-/// deleting a load-bearing interword space when visible content abuts the group.
-/// The command node greedily includes its argument group (decision #8), so its
-/// last token is the closing `}` and `next_token()` walks to the token past it
-/// (trailing trivia floats as a sibling, so it is what `next_token()` returns).
+/// Require a break after a zero-width `\index` or `\label` so deleting
+/// the leading space cannot merge visible content around the command.
+/// Inspect the token after the whole node, including attached arguments.
 fn followed_by_break(command: &SyntaxNode) -> bool {
     match command.last_token().and_then(|t| t.next_token()) {
         None => true, // end of input == paragraph/document end
@@ -287,7 +246,7 @@ mod tests {
 
     #[test]
     fn inline_math_label_is_left_alone() {
-        // A space before `\label` in `$…$` types nothing extra.
+        // A space before `\label` in `$...$` types nothing extra.
         assert!(findings("$x = y \\label{eq}$\n").is_empty());
     }
 

@@ -4,9 +4,9 @@
 //! Two halves, both semantics layered on the syntax tree (like
 //! [`define`](super::define)'s definition scan): [`expl3_slots`] derives
 //! per-slot arity from the letters after the final `:` in `\cs_new:Npn`,
-//! `\tl_if_empty:nTF`, …, and [`segment_expl_statements`] applies it to an
+//! `\tl_if_empty:nTF`, ..., and [`segment_expl_statements`] applies it to an
 //! in-region element stream to produce the statement model the formatter's
-//! expl3 layout consumes. Neither builds `Ir` or touches layout policy — a
+//! expl3 layout consumes. Neither builds `Ir` or touches layout policy -- a
 //! wrong answer here can only produce ugly formatting downstream, never a
 //! wrong tree or a lost byte.
 //!
@@ -15,28 +15,28 @@
 //! signature database is involved: the name string alone carries the spec, so
 //! there is nothing to curate and nothing to drift. Only meaningful inside an
 //! expl3 region, where `:`/`_` are catcode-11 and the whole name lexes as one
-//! `CONTROL_WORD` — callers of the segmentation guarantee the stream is
+//! `CONTROL_WORD` -- callers of the segmentation guarantee the stream is
 //! in-region (out-of-region, colon names lex split and everything degrades to
 //! the fallback).
 //!
 //! The letter-by-letter model (interface3's argument specifiers):
 //!
-//! - `N`, `V` → [`Expl3Slot::SingleToken`]: one token, typically a control
+//! - `N`, `V` -> [`Expl3Slot::SingleToken`]: one token, typically a control
 //!   sequence (`V` differs from `N` only in *expansion*, not call-site shape).
-//! - `n`, `c`, `v`, `o`, `x`, `e`, `f` → [`Expl3Slot::Group`]: one braced
-//!   `{…}` group (again, the letters differ only in how the material is
+//! - `n`, `c`, `v`, `o`, `x`, `e`, `f` -> [`Expl3Slot::Group`]: one braced
+//!   `{...}` group (again, the letters differ only in how the material is
 //!   processed, which we never model).
-//! - `T`, `F` → [`Expl3Slot::Branch`]: a braced conditional branch. Sanctioned
-//!   only as a *trailing* run — in a standard argspec `T`/`F` are always last,
+//! - `T`, `F` -> [`Expl3Slot::Branch`]: a braced conditional branch. Sanctioned
+//!   only as a *trailing* run -- in a standard argspec `T`/`F` are always last,
 //!   so a mid-spec `T`/`F` is treated as unknown.
-//! - `p` → [`Expl3Slot::ParameterText`]: TeX parameter text (`#1#2…`), which
+//! - `p` -> [`Expl3Slot::ParameterText`]: TeX parameter text (`#1#2...`), which
 //!   has no fixed token count but a static *end*: TeX's own rule that the
 //!   parameter text runs to the first explicit `{`. The consumer scans by that
 //!   shape.
 //! - `w` (arbitrary delimiters) and `D` (kernel primitive) have no lexically
-//!   derivable call-site shape → the whole name is unrecognized (`None`), as is
+//!   derivable call-site shape -> the whole name is unrecognized (`None`), as is
 //!   any unknown letter (including one added to expl3 after this list was
-//!   written — new letters degrade to unrecognized, never to a wrong arity).
+//!   written -- new letters degrade to unrecognized, never to a wrong arity).
 
 pub mod calls;
 pub mod mode;
@@ -56,12 +56,12 @@ use crate::syntax::{SyntaxElement, SyntaxKind, SyntaxNode, is_collapsible_trivia
 pub enum Expl3Slot {
     /// `N`, `V`: exactly one token, typically a control sequence.
     SingleToken,
-    /// `n`, `c`, `v`, `o`, `x`, `e`, `f`: one braced `{…}` group.
+    /// `n`, `c`, `v`, `o`, `x`, `e`, `f`: one braced `{...}` group.
     Group,
     /// `T`, `F`: a braced conditional branch (a [`Group`](Expl3Slot::Group) a
     /// consumer may lay out specially).
     Branch,
-    /// `p`: TeX parameter text — the tokens up to (not including) the next
+    /// `p`: TeX parameter text -- the tokens up to (not including) the next
     /// explicit `{`.
     ParameterText,
 }
@@ -72,7 +72,7 @@ pub enum Expl3Slot {
 ///
 /// `Some` iff the name contains a `:` and every suffix letter is a fixed-shape
 /// letter per the module docs; an empty suffix (`\scan_stop:`, `\group_end:`)
-/// is `Some(vec![])` — a recognized zero-argument call. `None` for a colonless
+/// is `Some(vec![])` -- a recognized zero-argument call. `None` for a colonless
 /// name (`\def`, `\@ifpackageloaded`), or a spec containing `w`, `D`, a
 /// mid-spec `T`/`F`, or any unknown letter.
 pub fn expl3_slots(name: &str) -> Option<Vec<Expl3Slot>> {
@@ -100,15 +100,15 @@ pub fn expl3_slots(name: &str) -> Option<Vec<Expl3Slot>> {
 
 /// The number of trailing `T`/`F` branch arguments of an expl3 conditional, read
 /// from the command *name*'s argspec (the substring after the final `:`).
-/// `\tl_if_empty:nTF` → `Some(2)`, `\bool_if:nT`/`:nF` → `Some(1)`; `None` for any
-/// name without a `:`-argspec ending in `T`/`F` — a non-conditional expl3 function
+/// `\tl_if_empty:nTF` -> `Some(2)`, `\bool_if:nT`/`:nF` -> `Some(1)`; `None` for any
+/// name without a `:`-argspec ending in `T`/`F` -- a non-conditional expl3 function
 /// (`\seq_new:N`), or a LaTeX2e command with no colon (`\@ifpackageloaded`). In an
 /// expl3 argspec `T`/`F` denote *only* the true/false branch slots, so a trailing
 /// `T`/`F` run is exactly the branch count.
 ///
 /// Deliberately **not** derived from [`expl3_slots`]: this counts the raw
 /// trailing run, so a name whose *earlier* letters make the arity unrecognized
-/// (a hypothetical `:wTF` shape) still reports its branches — the conditional
+/// (a hypothetical `:wTF` shape) still reports its branches -- the conditional
 /// layout keys on the branches alone and must not regress when the full arity
 /// model bows out.
 pub fn conditional_branches(name: &str) -> Option<usize> {

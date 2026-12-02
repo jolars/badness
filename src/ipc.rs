@@ -1,49 +1,17 @@
-//! Inverse search transport: a PDF viewer telling the running language server to
-//! reveal a source position.
+//! Transport for a PDF viewer to ask the language server to reveal a
+//! source position.
 //!
-//! Inverse search is always viewer-initiated, and viewers drive it by running a
-//! command. So `badness inverse-search` is a *client* that has to find the server
-//! belonging to the file the viewer resolved — a different process, started by
-//! the editor, that this one knows nothing about. This module is that rendezvous.
-//! The server half's policy (does this server own the file? what does the editor
-//! get told?) lives in `lsp.rs`.
+//! Each server advertises its address, token, and workspace roots in a
+//! separate file. This lets several editor windows receive inverse
+//! searches without overwriting one another's socket. The client tries
+//! matching workspaces in order of longest root and removes stale
+//! advertisements when a connection fails.
 //!
-//! # Discovery
+//! Unix uses a local socket. Windows uses loopback TCP because the Rust
+//! standard library does not expose Unix sockets there. The token
+//! limits requests to processes that can read the advertisement.
 //!
-//! Each listening server writes an [`Advertisement`] — `<ipc_dir>/<pid>.json` —
-//! naming its transport address, an authentication token, and the workspace roots
-//! it owns. The client reads every advertisement, prefers the server whose root
-//! contains the file (longest match first, so nested workspaces are at least
-//! deterministic), and tries each in turn until one accepts.
-//!
-//! texlab instead binds one fixed `texlab.sock`, `unlink`ing whatever was there.
-//! With two editor windows open — a paper and a thesis, the ordinary case — the
-//! second server silently orphans the first, and inverse search always lands in
-//! whichever started last, which may not even have the file. Advertisements cost
-//! a directory read and remove that failure mode entirely; the flags a viewer is
-//! configured with are identical either way.
-//!
-//! A crashed server leaves a stale advertisement behind. Nothing reaps it on a
-//! timer: the client unlinks any advertisement it cannot connect to, which needs
-//! no liveness probing and no background thread.
-//!
-//! # Transport
-//!
-//! A Unix-domain socket where one exists, and a loopback TCP socket on Windows,
-//! whose port the advertisement already carries. `std` does not expose AF_UNIX on
-//! Windows (texlab reaches for `uds_windows`), and the advertisement makes the
-//! TCP branch about twenty lines rather than a second discovery mechanism.
-//!
-//! A same-user process can read the advertisement either way, so the token is not
-//! a boundary against one. It exists because a *loopback port is reachable
-//! without the file*: without it, another local user could scan ports and make
-//! your editor jump to a path of their choosing.
-//!
-//! # Framing
-//!
-//! One JSON object, one line, one reply. Deliberately not JSON-RPC: both ends are
-//! the same binary at the same version, so a `Content-Length` header and an id
-//! would buy nothing.
+//! Both ends run the same binary and exchange one JSON object per line.
 
 use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
@@ -136,7 +104,7 @@ impl std::fmt::Display for IpcError {
 impl std::error::Error for IpcError {}
 
 /// Where advertisements live: `$BADNESS_IPC_DIR`, else the user's runtime
-/// directory, else the temp directory — plus a user-scoped component.
+/// directory, else the temp directory - plus a user-scoped component.
 ///
 /// The last fallback matters: a bare `/tmp` is shared between users on some
 /// systems, so the directory is named per-user and (on Unix) created `0700`, and
@@ -190,8 +158,8 @@ fn ensure_dir(dir: &Path) -> std::io::Result<()> {
 ///
 /// `RandomState` is seeded from the OS random source; two of them plus the
 /// process id and a monotonic instant give a value another local user cannot
-/// predict. That is the whole bar here — the token guards a loopback port
-/// against port scanning, not a filesystem against its owner — so it is not
+/// predict. That is the whole bar here - the token guards a loopback port
+/// against port scanning, not a filesystem against its owner - so it is not
 /// worth a `rand` dependency.
 fn token() -> String {
     use std::hash::{BuildHasher, Hasher, RandomState};
@@ -342,7 +310,7 @@ pub struct Listener {
 impl Listener {
     /// Bind a socket in `dir` and publish an advertisement claiming `roots`.
     ///
-    /// `None` when the directory or the socket cannot be created — inverse search
+    /// `None` when the directory or the socket cannot be created - inverse search
     /// is a convenience, so a server that cannot listen still serves everything
     /// else.
     pub fn bind_in(dir: &Path, roots: Vec<PathBuf>) -> Option<Self> {

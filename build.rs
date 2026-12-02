@@ -73,7 +73,6 @@ fn generate_man_pages() -> std::io::Result<()> {
         .map(|s| format!("badness-{}", s.get_name()))
         .collect();
 
-    // Main page.
     let man = Man::new(cmd.clone());
     let mut buffer = Vec::new();
     man.render(&mut buffer)?;
@@ -81,7 +80,6 @@ fn generate_man_pages() -> std::io::Result<()> {
         String::from_utf8_lossy(&buffer).into_owned() + &format_see_also(&subcommand_names);
     std::fs::write(out_dir.join("badness.1"), main_content.as_bytes())?;
 
-    // One page per top-level subcommand.
     for subcommand in cmd.get_subcommands() {
         let subcommand_name = subcommand.get_name();
         if subcommand_name == "help" {
@@ -159,7 +157,6 @@ fn main() -> std::io::Result<()> {
     println!("cargo:rerun-if-changed=src/cli.rs");
     println!("cargo:rerun-if-changed=build.rs");
 
-    // Generate shell completions (needs OUT_DIR), man pages, and the CLI markdown.
     if let Some(outdir) = env::var_os("OUT_DIR") {
         generate_completions(&outdir)?;
     }

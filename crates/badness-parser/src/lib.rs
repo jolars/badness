@@ -1,4 +1,4 @@
-//! badness-parser — the lossless CST parser, semantic model, and
+//! badness-parser -- the lossless CST parser, semantic model, and
 //! command-signature database behind [badness](https://badness.dev/), for
 //! LaTeX (`.tex`, `.sty`/`.cls`, `.dtx`, `.ins`) and BibTeX (`.bib`).
 //!

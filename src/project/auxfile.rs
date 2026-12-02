@@ -1,23 +1,10 @@
-//! Read the compiler's `.aux` files: resolved label numbers (`\newlabel`) and
-//! toc entries (`\@writefile{toc}{\contentsline …}`), plus `\@input` links to
-//! per-chapter aux files.
+//! Read resolved label numbers, table-of-contents entries, and chapter
+//! links from TeX build artifacts. Only the language server uses these
+//! facts so formatting and linting stay independent of the last build.
 //!
-//! **LSP-only, like [`super::texmf`].** The `.aux` is a project-local build
-//! artifact read to enrich hover and document symbols with the numbers the last
-//! compile assigned; it must never feed the formatter or linter (the formatter's
-//! output is a pure function of the input — see AGENTS.md, "Non-goals").
-//!
-//! A dedicated line-oriented scanner, deliberately **not** the LaTeX parser: aux
-//! files are machine-generated under `\makeatletter`, so their commands
-//! (`\@input`, `\@writefile`, `\caption@xref`) contain `@`, which the
-//! catcode-faithful lexer treats as a non-letter outside `\makeatletter` regions.
-//! A small brace matcher over the raw text is simpler and immune to that.
-//!
-//! Number extraction mirrors texlab (`crates/base-db/src/semantics/auxiliary.rs`):
-//! from `\newlabel{key}{{num}{page}…}`'s second argument, take the first
-//! top-level `{…}` whose content starts with text (skipping `\caption@xref`-style
-//! command groups and empty groups) and strip any remaining braces, so
-//! ntheorem's `{1.{1}}` yields `1.1`.
+//! Auxiliary files use internal commands such as `\@input` without
+//! explicit `\makeatletter` framing. A line scanner can recognize these
+//! commands without changing the source parser's catcode rules.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -29,25 +16,25 @@ use smol_str::SmolStr;
 /// Aux facts for one document: everything hover and document symbols consume.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AuxData {
-    /// `\newlabel{key}{{num}…}`: label key → resolved number (`"1.2"`).
+    /// `\newlabel{key}{{num}...}`: label key -> resolved number (`"1.2"`).
     pub labels: HashMap<SmolStr, String>,
-    /// `\@writefile{toc}{\contentsline …}` entries, in document order.
+    /// `\@writefile{toc}{\contentsline ...}` entries, in document order.
     pub toc: Vec<TocEntry>,
 }
 
 /// One `\contentsline` written to the toc stream.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TocEntry {
-    /// The sectioning unit name as written (`part`, `chapter`, `section`, …).
+    /// The sectioning unit name as written (`part`, `chapter`, `section`, ...).
     pub level: SmolStr,
-    /// The `\numberline{…}` number; `None` for unnumbered (starred) entries.
+    /// The `\numberline{...}` number; `None` for unnumbered (starred) entries.
     pub number: Option<String>,
     /// The title source after `\numberline`, as written by TeX (may contain
-    /// macros, with TeX's inserted spacing — normalize before matching).
+    /// macros, with TeX's inserted spacing - normalize before matching).
     pub title: String,
 }
 
-/// One parsed `.aux` file: its facts plus the `\@input{…}` targets it pulls in
+/// One parsed `.aux` file: its facts plus the `\@input{...}` targets it pulls in
 /// (per-chapter aux files under `\include`), not yet resolved to paths.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct ParsedAux {
@@ -89,7 +76,7 @@ fn command_at(text: &str, start: usize, name: &str) -> Option<usize> {
     }
 }
 
-/// `\newlabel{key}{{num}{page}…}`: record `key → num`. Returns the offset past
+/// `\newlabel{key}{{num}{page}...}`: record `key -> num`. Returns the offset past
 /// the second group.
 fn newlabel(text: &str, at: usize, out: &mut ParsedAux) -> Option<usize> {
     let (key, at) = group(text, at)?;
@@ -103,9 +90,9 @@ fn newlabel(text: &str, at: usize, out: &mut ParsedAux) -> Option<usize> {
     Some(end)
 }
 
-/// `\@writefile{toc}{\contentsline {level}{\numberline {num}Title}{page}…}`:
+/// `\@writefile{toc}{\contentsline {level}{\numberline {num}Title}{page}...}`:
 /// record a [`TocEntry`] per `\contentsline` in a toc-stream group. Other
-/// streams (`lof`, `lot`, …) are ignored. Returns the offset past the payload.
+/// streams (`lof`, `lot`, ...) are ignored. Returns the offset past the payload.
 fn writefile(text: &str, at: usize, out: &mut ParsedAux) -> Option<usize> {
     let (stream, at) = group(text, at)?;
     let (payload, end) = group(text, at)?;
@@ -146,7 +133,7 @@ fn input(text: &str, at: usize, out: &mut ParsedAux) -> Option<usize> {
     Some(end)
 }
 
-/// The next `{…}` group at or after `at` (skipping ASCII whitespace): its inner
+/// The next `{...}` group at or after `at` (skipping ASCII whitespace): its inner
 /// content and the offset past the closing `}`. `None` when the next
 /// non-whitespace byte is not `{` or the group never closes (truncated file).
 fn group(text: &str, at: usize) -> Option<(&str, usize)> {
@@ -164,7 +151,7 @@ fn group(text: &str, at: usize) -> Option<(&str, usize)> {
         match bytes[i] {
             // Skip the escaped byte so `\{`/`\}` never count. (Skipping one byte
             // inside a multi-byte UTF-8 sequence is safe: continuation bytes are
-            // ≥ 0x80 and match no arm.)
+            // >= 0x80 and match no arm.)
             b'\\' => i += 1,
             b'{' => depth += 1,
             b'}' => {
@@ -182,7 +169,7 @@ fn group(text: &str, at: usize) -> Option<(&str, usize)> {
 
 /// The resolved number inside `\newlabel`'s second argument: the first
 /// top-level group whose content starts with text (not a command or another
-/// group), with any nested braces stripped (`1.{1}` → `1.1`).
+/// group), with any nested braces stripped (`1.{1}` -> `1.1`).
 fn extract_number(value: &str) -> Option<String> {
     let mut at = 0;
     while let Some((content, end)) = group(value, at) {
@@ -199,7 +186,7 @@ fn extract_number(value: &str) -> Option<String> {
     None
 }
 
-/// Split a `\contentsline` heading group into its `\numberline{…}` number (if
+/// Split a `\contentsline` heading group into its `\numberline{...}` number (if
 /// any) and the remaining title source.
 fn split_numberline(heading: &str) -> (Option<String>, &str) {
     let trimmed = heading.trim_start();
@@ -221,12 +208,12 @@ fn split_numberline(heading: &str) -> (Option<String>, &str) {
     }
 }
 
-/// Cap on the `\@input` chain from any one root aux file — real projects nest a
+/// Cap on the `\@input` chain from any one root aux file - real projects nest a
 /// couple of levels at most; the cap only bounds a corrupt or adversarial file.
 const MAX_INPUT_DEPTH: usize = 16;
 
 /// One parsed aux file in the process-global cache, valid while the on-disk
-/// `(mtime, len)` still match — the same freshness idea as the TEXMF index's
+/// `(mtime, len)` still match - the same freshness idea as the TEXMF index's
 /// fingerprint, but per file, so a recompile is picked up on the next request
 /// without any watcher.
 struct CachedFile {
@@ -242,7 +229,7 @@ fn cache() -> &'static Mutex<HashMap<PathBuf, CachedFile>> {
 
 /// Read and parse `path`, through the cache. `None` when the file is missing,
 /// unreadable, or not a regular file. Non-UTF-8 bytes (legacy inputenc) are
-/// replaced lossily — keys and numbers are ASCII in practice.
+/// replaced lossily - keys and numbers are ASCII in practice.
 fn read_aux(path: &Path) -> Option<Arc<ParsedAux>> {
     let meta = std::fs::metadata(path).ok()?;
     if !meta.is_file() {
@@ -273,7 +260,7 @@ fn read_aux(path: &Path) -> Option<Arc<ParsedAux>> {
 }
 
 /// The merged aux facts for a document's label namespace, or `None` when no
-/// `.aux` exists (an uncompiled project — features degrade to numberless).
+/// `.aux` exists (an uncompiled project - features degrade to numberless).
 ///
 /// For each namespace member `foo.tex` the candidates are, first hit wins:
 /// its sibling `foo.aux`; with `aux_dir` configured (resolved against
@@ -504,7 +491,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let main = dir.path().join("main.tex");
         write(&main, "x\n");
-        // main.aux → ch1.aux → main.aux (cycle); ch1 is *not* in the namespace.
+        // main.aux -> ch1.aux -> main.aux (cycle); ch1 is *not* in the namespace.
         write(
             &dir.path().join("main.aux"),
             "\\newlabel{a}{{1}{1}}\n\\@input{ch1.aux}\n",

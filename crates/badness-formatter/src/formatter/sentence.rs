@@ -1,11 +1,6 @@
-//! Sentence-boundary segmentation for the [`Sentence`](super::WrapMode::Sentence)
-//! and [`Semantic`](super::WrapMode::Semantic) wrap modes.
-//!
-//! A small, CST-agnostic rule engine operates on whitespace-separated words,
-//! parameterized by a per-language [`LanguageProfile`]. It never runs a TeX
-//! engine and assigns no macro meaning. It inspects only trailing punctuation.
-//!
-//! The language is chosen from configuration by [`sentence_language_for`].
+//! Sentence segmentation for [`Sentence`](super::WrapMode::Sentence) and
+//! [`Semantic`](super::WrapMode::Semantic) wrapping. Match punctuation
+//! and abbreviations against the configured language profile.
 
 use std::collections::BTreeMap;
 
@@ -102,9 +97,7 @@ impl SentenceLanguage {
     }
 }
 
-/// A built-in language profile plus any user-supplied no-break abbreviations
-/// resolved for the current document. It holds two references, so it is `Copy`
-/// and threads through the lowering exactly like the bare [`super::WrapMode`].
+/// A built-in language profile with the user abbreviations for this document.
 #[derive(Clone, Copy)]
 pub(crate) struct ResolvedProfile<'a> {
     builtin: &'static LanguageProfile,
@@ -124,14 +117,9 @@ impl ResolvedProfile<'static> {
     }
 }
 
-/// The language configuration threaded into a formatting run for the
-/// sentence/semantic wrap modes: a resolved built-in language plus the user's
-/// merged, normalized no-break abbreviations. `Copy` (it borrows the abbreviation
-/// slice), so it rides [`super::context::FormatContext`] without disturbing
-/// [`super::FormatStyle`]'s `Copy`-ness. Build one with [`SentenceOptions::resolve`]
-/// (from a config), [`resolve_owned`] + [`SentenceOptions::from_resolved`] (the LSP,
-/// which stores owned parts on a worker job), or [`SentenceOptions::from_lang`]
-/// (tests / no user extras).
+/// Language and normalized no-break abbreviations for sentence-based wrapping.
+/// Use [`Self::resolve`] to borrow from caller-owned scratch space or
+/// [`Self::from_resolved`] when the caller already has the merged abbreviations.
 #[derive(Clone, Copy, Debug)]
 pub struct SentenceOptions<'a> {
     lang: SentenceLanguage,
@@ -139,7 +127,7 @@ pub struct SentenceOptions<'a> {
 }
 
 impl Default for SentenceOptions<'static> {
-    /// English, no user abbreviations — the profile is only consulted in
+    /// English, no user abbreviations - the profile is only consulted in
     /// sentence/semantic mode, so this is a harmless default for every other run.
     fn default() -> Self {
         Self {
@@ -150,9 +138,7 @@ impl Default for SentenceOptions<'static> {
 }
 
 impl SentenceOptions<'static> {
-    /// Options for a language code (e.g. `"de"`, `"en-GB"`) with no user
-    /// abbreviations. The public constructor tests use to exercise a specific
-    /// built-in profile without a full config.
+    /// Resolve a language code such as `"de"` or `"en-GB"` without user abbreviations.
     pub fn from_lang(lang: Option<&str>) -> Self {
         let normalized = lang.map(str::to_lowercase);
         Self {
@@ -163,10 +149,8 @@ impl SentenceOptions<'static> {
 }
 
 impl<'a> SentenceOptions<'a> {
-    /// Resolve options from a config's `lang` string and `no-break-abbreviations`
-    /// map. `scratch` owns the merged, normalized user entries for the lifetime of
-    /// the returned options (the caller-owned-arena pattern panache uses in
-    /// `resolve_profile`), so the caller keeps it alive across the format call(s).
+    /// Resolve the language and configured no-break abbreviations. The
+    /// returned options borrow the merged, normalized user entries from `scratch`.
     pub fn resolve(
         lang: Option<&str>,
         no_break: &BTreeMap<String, Vec<String>>,

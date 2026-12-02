@@ -1,7 +1,7 @@
 //! The BibTeX parser entry point and its output type.
 //!
-//! `parse` runs the pipeline: [`lex`] → [`grammar::parse`] (the recursive
-//! descent, which emits events + errors) → [`build_tree`] (the green tree).
+//! `parse` runs the pipeline: [`lex`] -> `grammar::parse` (the recursive
+//! descent, which emits events + errors) -> `build_tree` (the green tree).
 //! Syntax errors ride a side channel and never abort the parse.
 
 use rowan::GreenNode;

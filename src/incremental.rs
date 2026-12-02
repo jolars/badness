@@ -1,16 +1,7 @@
-//! Salsa-backed incremental layer: file text → parse tree.
+//! Incremental parsing and project analysis backed by Salsa.
 //!
-//! The CST is cached as a `rowan::GreenNode` (Arc-backed, `Send + Sync`) rather
-//! than a `SyntaxNode` (which holds non-`Send` cursor state and is neither
-//! `Eq` nor `salsa::SalsaValue`). Callers materialize a fresh cursor via
-//! [`parsed_tree_root`] — a cheap atomic clone — so each consumer gets its own
-//! tree without leaking the salsa cell.
-//!
-//! This is the Phase 3 foundation (TODO.md): the salsa harness only. The
-//! per-file semantic-model query, the cross-file firewall queries, and the
-//! project graph that layers on top of this same harness arrive with later
-//! Phase 3 items, once their consumers (linter, LSP) and the `semantic`/`project`
-//! modules exist.
+//! Cache the shareable green tree so each reader can create its own syntax
+//! cursor. Rowan syntax cursors cannot be sent between threads.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -50,56 +41,21 @@ use crate::text::{PositionEncoding, TextBuffer};
 
 #[salsa::input]
 pub struct SourceFile {
-    /// The path this file was tracked under. Set once at creation and never
-    /// mutated, so path-keyed queries (which later items will add) don't re-run
-    /// on a text edit. In-memory files (see [`IncrementalDatabase::add_file`])
-    /// get a unique synthetic path so they never collide.
-    ///
-    /// Constructed at [`Durability::HIGH`](salsa::Durability::HIGH) (it is never
-    /// `set_`), while `text` keeps the `LOW` default because it mutates per
-    /// keystroke. Salsa's per-field revision tracking already keeps a path-only
-    /// query from re-running on a text edit; the `HIGH` marking adds the coarse
-    /// global short-circuit that starts to matter once a genuinely
-    /// rarely-changing input (config, package metadata) is promoted into salsa —
-    /// such inputs must likewise be constructed `HIGH`/`MEDIUM`, or every
-    /// keystroke's `LOW` write would invalidate them.
+    /// The path is immutable and has HIGH durability, so text edits do not
+    /// invalidate path-only queries. In-memory files get unique paths so they
+    /// can share the same query machinery.
     #[returns(ref)]
     pub path: PathBuf,
-    /// The file's current text, as a shared handle rather than a `String`.
-    ///
-    /// A language-server keystroke moves this text through several hands — the
-    /// live buffer, the worker job, the salsa cell, every in-flight read job —
-    /// and each of them only ever reads it. `Arc<str>` makes all but the first
-    /// of those a refcount bump, and gives the staleness guards
-    /// ([`text_is_current`](IncrementalDatabase::text_is_current)) a pointer
-    /// comparison in front of the `O(N)` content compare.
+    /// Share text between the editor buffer, queued jobs, and the database.
+    /// Readers can usually check staleness by pointer before comparing bytes.
     #[returns(ref)]
     pub text: Arc<str>,
 }
 
-/// The project's [`ResolvedDeclarations`] as a salsa input: the one non-text
-/// value the parse is allowed to read (`AGENTS.md` decision #12).
-///
-/// A **singleton** — one cell per database, not one per file — because a
-/// declaration block is a property of the project, and because the readers want
-/// it without threading it through every caller of `parsed_tree_root`. The
-/// language server keys its config resolution per anchor directory, so a session
-/// holding two workspaces with *different* declaration blocks writes this cell
-/// whenever the active document crosses between them, exactly as editing
-/// `badness.toml` does. Declaring nothing is the overwhelmingly common case and
-/// costs nothing — [`IncrementalDatabase::set_declarations`] skips the write
-/// when the value is unchanged, so an undeclaring session never touches the
-/// cell after construction.
-///
-/// Nothing reads this input directly. Both halves of the block reach their
-/// readers through a firewall query — [`parse_declarations`] and
-/// [`semantic_declarations`] — so a write confined to one half leaves the
-/// other's readers standing. See those queries for why the split is what makes
-/// the cost of an edit proportional to what it changed.
-///
-/// Constructed (and always written) at [`Durability::HIGH`](salsa::Durability::HIGH):
-/// left at the `LOW` default, every keystroke's revision bump would invalidate
-/// every parse in the database.
+/// One declaration block per database. The LSP publishes the current
+/// document's block when switching between projects with different declarations.
+/// Readers project out the part they need through [`parse_declarations`] or
+/// [`semantic_declarations`], so edits to the other part leave their memos valid.
 #[salsa::input(singleton)]
 pub struct DeclarationsInput {
     #[returns(ref)]
@@ -129,52 +85,28 @@ pub struct BibliographyAliasesInput {
     pub aliases: Vec<(PathBuf, PathBuf)>,
 }
 
-/// The parse-facing half of the project's declarations — the environment
-/// signature tier ([`ResolvedDeclarations::parse_tier`]).
-///
-/// A **firewall**, and the reason the two halves are not read straight off
-/// [`DeclarationsInput`]. That input is one cell holding both tiers, so any
-/// write to it bumps the revision seen by every reader. This query re-executes
-/// on that bump, projects out the environment tier, and — being an ordinary
-/// `Eq` query, unlike `no_eq` [`parsed_document`] — *backdates* when that half
-/// is unchanged. An edit confined to `[commands]` therefore stops here.
-///
-/// Without the firewall it could not stop anywhere: a command alias provably
-/// cannot change a tree (`command_declarations_do_not_change_the_parse_tree`),
-/// yet renaming one would re-execute every parse in the project and, because
-/// [`PrevParse::is_current`] compares the declarations it parsed under, throw
-/// away every reparse base as well.
+/// Project the environment declarations into an Eq query. If the
+/// environment declarations are unchanged, Salsa keeps downstream parses and
+/// their reparse bases valid even when command aliases change.
 #[salsa::tracked(returns(ref))]
 fn parse_declarations(db: &dyn IncrementalDb, input: DeclarationsInput) -> ResolvedDeclarations {
     input.declarations(db).parse_tier()
 }
 
-/// The semantic-facing half — the command aliases
-/// ([`ResolvedDeclarations::semantic_tier`]).
-///
-/// The counterpart of [`parse_declarations`], and a firewall for the same
-/// reason in the other direction: declaring an environment leaves this half
-/// equal, so it backdates rather than invalidating [`semantic_model`] on its
-/// own account. (The model still rebuilds when its file reparses; what this
-/// prevents is a second, independent invalidation path.)
+/// Project command aliases separately so environment declarations do not
+/// directly invalidate the semantic model. The model still rebuilds if its
+/// syntax tree changes.
 #[salsa::tracked(returns(ref))]
 fn semantic_declarations(db: &dyn IncrementalDb, input: DeclarationsInput) -> ResolvedDeclarations {
     input.declarations(db).semantic_tier()
 }
 
-/// The parse-facing declarations as seen from inside a query, registering the
-/// salsa dependency that makes an edit to `badness.toml`'s `[environments]`
-/// invalidate this parse.
-///
-/// Free function rather than an [`IncrementalDb`] method so the read stays a
-/// tracked call — a trait method returning the value could be implemented
-/// without touching salsa at all, and would then silently drop the dependency.
+/// Read declarations through the tracked query so an environment declaration
+/// change invalidates cached parses.
 fn parse_declarations_of(db: &dyn IncrementalDb) -> &ResolvedDeclarations {
     parse_declarations(db, DeclarationsInput::get(db))
 }
 
-/// The semantic-facing declarations as seen from inside a query. The
-/// [`semantic_declarations`] counterpart of [`parse_declarations_of`].
 fn semantic_declarations_of(db: &dyn IncrementalDb) -> &ResolvedDeclarations {
     semantic_declarations(db, DeclarationsInput::get(db))
 }
@@ -192,20 +124,20 @@ pub enum QueryKind {
     DocumentExpl3Symbols,
     ScopeExpl3Symbols,
     DocumentExpl3Modes,
-    /// A `.dtx` file's documentation↔code associations ([`doc_associations`]).
+    /// Associations between a `.dtx` file's documentation and code ([`doc_associations`]).
     DocAssociations,
     /// A file's range-free inclusion edges ([`include_edges`]).
     IncludeEdges,
     /// A file's range-free package/class load edges ([`package_edges`]).
     PackageEdges,
-    /// A file's sorted, distinct label-name set ([`file_labels`]) — the firewall
+    /// A file's sorted, distinct label-name set ([`file_labels`]) -- the firewall
     /// the cross-file label resolver consumes.
     FileLabels,
-    /// A file's sorted, distinct `\ref`-key set ([`file_refs`]) — the reference
+    /// A file's sorted, distinct `\ref`-key set ([`file_refs`]) -- the reference
     /// firewall the cross-file label resolver consumes for `unreferenced-label`.
     FileRefs,
     /// A file's sorted, distinct glossary/acronym key set
-    /// ([`file_glossary_keys`]) — the firewall glossary key completion consumes.
+    /// ([`file_glossary_keys`]) -- the firewall glossary key completion consumes.
     FileGlossaryKeys,
     /// Whether a file is a document root ([`file_is_document_root`]).
     FileIsDocumentRoot,
@@ -218,7 +150,7 @@ pub enum QueryKind {
     /// The cross-file package-load graph ([`crate::project::package_graph`]); a
     /// project-level query, not keyed on a single file.
     PackageGraph,
-    /// A file's merged signature scope — its own definitions plus those of its
+    /// A file's merged signature scope -- its own definitions plus those of its
     /// transitively loaded local packages ([`scope_signatures`]).
     ScopeSignatures,
     /// The cross-file label resolution ([`crate::project::resolved_labels`]); a
@@ -229,17 +161,17 @@ pub enum QueryKind {
     /// A `.bib` file's per-file entry / cite-key / `@string` model
     /// ([`bib_semantic_model`]).
     BibSemanticModel,
-    /// A `.bib` file's sorted, distinct cite-key set ([`file_cite_names`]) — the
+    /// A `.bib` file's sorted, distinct cite-key set ([`file_cite_names`]) -- the
     /// firewall the cross-file citation resolver consumes.
     FileCiteNames,
     /// A `.tex` file's bibliography-resource targets + `\nocite{*}` flag
-    /// ([`file_cite_facts`]) — the per-file citation firewall.
+    /// ([`file_cite_facts`]) -- the per-file citation firewall.
     FileCiteFacts,
     /// The cross-file citation resolution ([`crate::project::resolved_citations`]);
     /// a project-level query, not keyed on a single file.
     ResolvedCitations,
     /// A `.sty` file's statically-declared option surface
-    /// ([`file_package_option_facts`]) — the firewall the cross-file
+    /// ([`file_package_option_facts`]) -- the firewall the cross-file
     /// package-option resolver consumes.
     FilePackageOptionFacts,
     /// The cross-file package-option model
@@ -251,8 +183,7 @@ pub enum QueryKind {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct QueryLogEntry {
     pub kind: QueryKind,
-    /// The per-file query subject, or `None` for project-level queries (none
-    /// exist yet; the field is reserved so later items slot in mechanically).
+    /// Project-level queries have no file subject.
     pub file: Option<SourceFile>,
 }
 
@@ -263,42 +194,26 @@ pub struct ParseDiagnosticData {
     pub end: usize,
 }
 
-/// A cached parse: the green tree plus parse diagnostics, computed once per
-/// `(db, file)`.
-///
-/// The `GreenNode` is not `Eq`/`salsa::SalsaValue`, so [`parsed_document`] is
-/// `no_eq, unsafe(non_salsa_values)`: salsa never compares parse outputs and
-/// relies purely on input (text) change detection to invalidate. That is sound
-/// because the tree is a pure function of the text.
+/// Cache the green tree and diagnostics together. Salsa tracks the inputs
+/// but cannot compare parse outputs because GreenNode does not implement its
+/// value contract.
 #[derive(Debug, Clone)]
 pub struct ParsedDocument {
     pub green: rowan::GreenNode,
     pub diagnostics: Vec<ParseDiagnosticData>,
 }
 
-/// A cached `.bib` parse: the green tree plus parse diagnostics. The bib analog
-/// of [`ParsedDocument`], `no_eq, unsafe(non_salsa_values)` for the identical
-/// reason — `rowan::GreenNode` is neither `Eq` nor `salsa::SalsaValue`, so
-/// [`parsed_bib_document`] relies purely on text-input change detection to
-/// invalidate.
+/// The BibTeX counterpart of [`ParsedDocument`]. Salsa tracks input changes
+/// because it cannot compare green trees.
 #[derive(Debug, Clone)]
 pub struct ParsedBibDocument {
     pub green: rowan::GreenNode,
     pub diagnostics: Vec<ParseDiagnosticData>,
 }
 
-/// The previous parse an incremental reparse splices against, plus the inputs it
-/// was produced under.
-///
-/// All four inputs are carried, not just the text, because a base is only usable
-/// for a parse that would have used the same ones: `config` is fixed per file by
-/// its extension, `declared` changes when `badness.toml` does, and `ctx` is the
-/// scanned context the tree was parsed with (a tier that relexes a fragment must
-/// use the same one, or a `\newcommand` the scan found makes the fragment's tokens
-/// disagree with the tree's).
-///
-/// `text` is an `Arc<str>` shared with the tracked input and the live editor
-/// buffer, so storing a base costs a refcount bump rather than a copy.
+/// The cached parse and the inputs that produced it. A fragment must use
+/// the base's scanned context so it lexes the same way as the full file.
+/// The base shares the buffer's text allocation.
 #[derive(Debug, Clone)]
 pub struct PrevParse {
     pub text: Arc<str>,
@@ -306,16 +221,13 @@ pub struct PrevParse {
     pub errors: Vec<SyntaxError>,
     pub ctx: ParseCtx,
     pub config: LexConfig,
-    /// The *parse-facing* half of the declarations this base was parsed under
-    /// ([`parse_declarations`]), not the whole block. Storing the whole block
-    /// would make [`is_current`](Self::is_current) reject a base over a
-    /// `[commands]` edit that provably could not have changed the tree.
+    /// Keep only the declarations that can affect the tree, so changing a
+    /// command alias does not invalidate this base.
     pub declared: ResolvedDeclarations,
 }
 
 impl PrevParse {
-    /// Whether this base already *is* the parse being asked for — same text, same
-    /// inputs. The tree can then be handed back whole.
+    /// Reuse the cached tree only when both the text and parse inputs match.
     fn is_current(
         &self,
         text: &Arc<str>,
@@ -324,13 +236,11 @@ impl PrevParse {
     ) -> bool {
         self.config == config
             && &self.declared == declared
-            // `ptr_eq` is the free half: the language server hands the query the
-            // same allocation it wrote. The content compare behind it is what makes
-            // the guard correct for an equal-but-distinct text (a disk re-read).
+            // Editor reads usually share the allocation. A disk reread can have
+            // the same contents at a different address.
             && (Arc::ptr_eq(&self.text, text) || *self.text == **text)
     }
 
-    /// Borrow this base in the shape the parser's reparse entry points take.
     fn as_reparse_base<'a>(&'a self, declared: &'a ResolvedDeclarations) -> ReparseBase<'a> {
         ReparseBase::from_parts(
             &self.text,
@@ -354,29 +264,16 @@ const MAX_CHAIN_INSERT_BYTES: usize = 64 * 1024;
 pub trait IncrementalDb: salsa::Database {
     fn record_query(&self, entry: QueryLogEntry);
 
-    /// The reparse base for `file`, if one is cached.
-    ///
-    /// This and the four methods below are the **side channel**: mutable state read
-    /// from inside an otherwise-pure tracked query. That is sound only because of
-    /// the reparse's governing invariant — `parsed_document` returns exactly what
-    /// `parse(text)` would whatever this cache holds, so a cold, stale, or evicted
-    /// cache costs a full parse and nothing else. Nothing here is a salsa input, and
-    /// nothing here may become one: a base that invalidated on write would defeat
-    /// the point, and one that did not would be a lie to the dependency graph.
-    ///
-    /// Default-implemented so a database without a cache simply always full-parses.
-    /// That keeps the query total for bare test databases and for any future
-    /// non-editor host, without either having to opt out.
+    /// Reparse state is mutable and separate from Salsa's dependency graph.
+    /// The query produces the same parse regardless of whether a cache entry is
+    /// present. The default implementation leaves uncached database hosts on the
+    /// full parse path.
     fn reparse_prev(&self, _file: SourceFile) -> Option<Arc<PrevParse>> {
         None
     }
 
-    /// Append `edits` to `file`'s pending chain, or clear it when `None`.
-    ///
-    /// `None` means "the text changed by a route carrying no edits" — a disk
-    /// reload, a whole-buffer replacement, a sweep. Clearing rather than keeping is
-    /// what makes the chain self-healing: a chain that no longer describes how the
-    /// current text was reached can never describe it again.
+    /// Append a known transform. Clear the chain on `None` because a reload or
+    /// whole-buffer replacement leaves the prior edits anchored to the wrong text.
     fn reparse_stage_edits(&self, _file: SourceFile, _edits: Option<Vec<Edit>>) {}
 
     /// Peek at `file`'s pending chain without draining it.
@@ -401,10 +298,6 @@ pub trait IncrementalDb: salsa::Database {
     ) {
     }
 
-    /// Drop `file`'s base and chain outright.
-    ///
-    /// For the case where the buffer the base describes is *gone* rather than
-    /// merely changed — a `didClose`, a revert to disk.
     fn reparse_evict(&self, _file: SourceFile) {}
 }
 
@@ -436,24 +329,16 @@ pub fn parsed_document(db: &dyn IncrementalDb, file: SourceFile) -> ParsedDocume
     // a letter throughout, and a `.dtx` runs the docstrip mode.
     // `file_kind_or_tex` reads only the path name.
     let config = file_kind_or_tex(file.path(db)).lex_config();
-    // The project's declarations seed the parse context, so a declared `\bea`
-    // pairs here exactly as it does on the CLI's `parse_with_declarations` path.
-    // Reading them registers a `HIGH`-durability dependency on the *parse-facing*
-    // half: editing `[environments]` reparses every file, and nothing else does —
-    // a `[commands]` edit backdates at the firewall.
+    // Depend only on parse-facing declarations. A command alias cannot affect
+    // pairing or lexer modes.
     let declared = parse_declarations_of(db);
     let text = file.text(db);
 
-    // The side channel (see `IncrementalDb::reparse_prev`). Everything below is a
-    // hint: each branch produces exactly what a full parse of `text` would, so a
-    // cold or stale cache costs a parse and nothing else.
     let staged = db.reparse_pending_edits(file);
     let prev = db.reparse_prev(file);
 
-    // The base already *is* this parse. Reached when salsa re-executes after
-    // evicting the memo, or when a write set the text back to what it was. Store
-    // nothing and leave the chain anchored to the base: its net effect on this text
-    // is a no-op, so a later appended edit still describes the whole transform.
+    // The chain's net effect is zero. Keep it anchored to this base so later
+    // edits still replay from the same text.
     if let Some(prev) = prev
         .as_ref()
         .filter(|prev| prev.is_current(text, config, declared))
@@ -464,12 +349,8 @@ pub fn parsed_document(db: &dyn IncrementalDb, file: SourceFile) -> ParsedDocume
         };
     }
 
-    // Replay the staged chain. Deliberately the *only* incremental route: there is
-    // no whole-text `diff_edit` fallback here, because re-deriving an edit the
-    // language server already handed us costs more than the reparse it feeds (fatou
-    // measured ~200 us of a ~500 us keystroke at 1 MB). A text that changed by a
-    // route carrying no edits is a disk reload or a whole-buffer replace — both
-    // shapes a cost guard would decline anyway — so it simply full-parses.
+    // Replay the editor's edit chain. A whole-text diff would scan the input
+    // before the reparser can tell whether a local splice is worthwhile.
     let reparsed = prev
         .as_ref()
         .and_then(|prev| reparse_edits(&prev.as_reparse_base(declared), &staged, text));
@@ -479,8 +360,6 @@ pub fn parsed_document(db: &dyn IncrementalDb, file: SourceFile) -> ParsedDocume
         Some(r) => (r.green, r.errors),
         None => {
             let (parsed, ctx) = parse_with_declarations_resolved(text, config, declared);
-            // Carrying the scanned context out of the parse is what lets the next
-            // reparse relex a fragment under the same one.
             let (green, errors) = (parsed.green, parsed.errors);
             db.reparse_store(
                 file,
@@ -502,17 +381,13 @@ pub fn parsed_document(db: &dyn IncrementalDb, file: SourceFile) -> ParsedDocume
         }
     };
 
-    // A splice keeps the base's context: the tiers only admit edits that cannot
-    // change what the definition scan found, so the context the tree was parsed
-    // under is still the one it holds.
+    // A successful splice proves that the scanned context still applies.
     let ctx = prev
         .as_ref()
         .map(|prev| prev.ctx.clone())
         .unwrap_or_default();
-    // Stored last, after every fallible step, so a panic or a salsa cancellation
-    // can never leave a base whose text and tree disagree. The drain is by
-    // *consumed prefix count* rather than "clear all": a stage can land between the
-    // peek above and this store, and it must survive.
+    // Publish the base only after parsing succeeds. Drain just the consumed
+    // prefix so an edit staged during the parse survives.
     db.reparse_store(
         file,
         PrevParse {
@@ -533,7 +408,6 @@ pub fn parsed_document(db: &dyn IncrementalDb, file: SourceFile) -> ParsedDocume
     }
 }
 
-/// The parser's error currency, in the shape the rest of the crate consumes.
 fn to_diagnostics(errors: &[SyntaxError]) -> Vec<ParseDiagnosticData> {
     errors
         .iter()
@@ -555,16 +429,8 @@ pub fn parsed_tree_root(db: &dyn IncrementalDb, file: SourceFile) -> SyntaxNode 
     SyntaxNode::new_root(parsed_document(db, file).green.clone())
 }
 
-/// The per-file label/reference model, built on the cached parse tree.
-///
-/// Unlike [`parsed_document`], this query is **not** `no_eq`: [`SemanticModel`]
-/// *is* `Eq`, so salsa compares outputs and **backdates** when an edit leaves
-/// the model unchanged (e.g. a prose edit that touches no `\label`/`\ref`),
-/// keeping any downstream query from re-running. (`parsed_document` must be
-/// `no_eq` only because its `GreenNode` is neither `Eq` nor `salsa::SalsaValue`, so
-/// salsa cannot compare parses and falls back to text-input change detection.)
-/// This is the same firewall [`include_edges`] uses; the future cross-file label
-/// resolver is its first consumer.
+/// Build the per-file semantic model from the cached parse. Salsa can retain
+/// downstream memos when the model stays equal after an edit.
 #[salsa::tracked(returns(ref))]
 pub fn semantic_model(db: &dyn IncrementalDb, file: SourceFile) -> SemanticModel {
     db.record_query(QueryLogEntry {
@@ -577,15 +443,8 @@ pub fn semantic_model(db: &dyn IncrementalDb, file: SourceFile) -> SemanticModel
     )
 }
 
-/// The file's scanned user-definition signatures — `\newcommand`,
-/// `\newenvironment`, and the xparse `\NewDocument…` family
-/// ([`crate::semantic::scan_definitions`]) — built on the cached parse tree.
-///
-/// Like [`semantic_model`] (and unlike [`parsed_document`]) this is **not**
-/// `no_eq`: [`SignatureDb`] is `Eq`, so salsa backdates when an edit defines no
-/// new command/environment (e.g. a prose or `\ref` edit), keeping completion's
-/// consumer from re-running. Its first consumer is the language server's
-/// completion request, which unions these scanned names with the built-in DB.
+/// Scan user-defined command and environment signatures. When the scanned
+/// signatures stay equal, a prose edit leaves completion's memo valid.
 #[salsa::tracked(returns(ref))]
 pub fn document_signatures(db: &dyn IncrementalDb, file: SourceFile) -> SignatureDb {
     db.record_query(QueryLogEntry {
@@ -595,19 +454,10 @@ pub fn document_signatures(db: &dyn IncrementalDb, file: SourceFile) -> Signatur
     scan_definitions(&parsed_tree_root(db, file))
 }
 
-/// The file's merged **signature scope**: the scanned definitions of every package
-/// it transitively loads (local `.sty`/`.cls` members of `project`), unioned in
-/// load order, with the file's *own* [`document_signatures`] overlaid on top so a
-/// document redefinition wins over any package. Built from the cross-file
-/// [`package_graph`](crate::project::package_graph) and the per-file
-/// [`document_signatures`] firewall, with the project's declarations
-/// ([`DeclarationsInput`]) folded in last.
-///
-/// Like [`document_signatures`] this is **not** `no_eq`: [`SignatureDb`] is `Eq`,
-/// so it backdates when no definition-relevant edit occurred anywhere in the
-/// loaded set. Its consumers are the formatter (package-defined arities/verbatim)
-/// and completion. A name like `amsmath` with no sibling `amsmath.sty` simply
-/// contributes nothing — resolution is local-only.
+/// Merge local package signatures in load order, then document definitions,
+/// then explicit project declarations. This lets users override inferred
+/// signatures. The equality check prevents unrelated text edits from causing
+/// downstream work.
 #[salsa::tracked(returns(ref))]
 pub fn scope_signatures(db: &dyn IncrementalDb, file: SourceFile) -> SignatureDb {
     db.record_query(QueryLogEntry {
@@ -617,7 +467,6 @@ pub fn scope_signatures(db: &dyn IncrementalDb, file: SourceFile) -> SignatureDb
 
     let project = workspace_project(db);
     let graph = package_graph(db);
-    // Map each member's path back to its tracked input, to fetch its scan.
     let by_path: HashMap<&Path, SourceFile> = project
         .members
         .iter()
@@ -637,14 +486,9 @@ pub fn scope_signatures(db: &dyn IncrementalDb, file: SourceFile) -> SignatureDb
             }
         }
     }
-    // The document's own definitions are applied last, so they win over packages
-    // (and clear any package origin for a shadowed name).
     merged.merge_from(document_signatures(db, file), None);
-    // Except the project's declarations, the top tier: a declaration is the user
-    // explicitly correcting an inference. Same order as the disk-backed
-    // `collect_package_signatures`, so the two scope builders cannot disagree.
-    // The parse-facing half is the whole of it here: `merge_declarations` reads
-    // only the signature tier, so a `[commands]` edit must not rebuild a scope.
+    // Use the same precedence as the disk-backed signature collector.
+    // Command aliases do not change argument signatures.
     merged.merge_declarations(parse_declarations_of(db));
     merged
 }
@@ -702,14 +546,8 @@ pub fn scope_expl3_symbols(db: &dyn IncrementalDb, file: SourceFile) -> Vec<Expl
         .collect()
 }
 
-/// The file's `.dtx` documentation↔code associations
-/// ([`crate::semantic::doc_associations`]) — each documented `macro`/`environment`
-/// or `\DescribeMacro`/`\DescribeEnv` paired with the `macrocode` it brackets.
-///
-/// Like [`semantic_model`] (and unlike [`parsed_document`]) this is **not** `no_eq`:
-/// `Vec<DocAssociation>` is `Eq`, so salsa backdates when an edit changes no
-/// documented construct. The query runs on any file; a non-`.dtx` source simply
-/// carries none of the ltxdoc vocabulary, so the result is empty.
+/// Pair ltxdoc documentation with the code it describes. Salsa preserves
+/// dependent results when the associations stay equal.
 #[salsa::tracked(returns(ref))]
 pub fn doc_associations(db: &dyn IncrementalDb, file: SourceFile) -> Vec<DocAssociation> {
     db.record_query(QueryLogEntry {
@@ -719,12 +557,9 @@ pub fn doc_associations(db: &dyn IncrementalDb, file: SourceFile) -> Vec<DocAsso
     build_doc_associations(&parsed_tree_root(db, file))
 }
 
-/// The file's inclusion edges, range-free
-/// ([`crate::project::collect_include_edge_keys`]), as a tracked query. Resolves
-/// relative targets against the file's own directory (`path.parent()`); the path
-/// is an input field set once, so this re-runs only on a text edit and backdates
-/// when the edges are unchanged — the firewall that keeps a body edit from
-/// rebuilding the cross-file [`crate::project::project_graph`].
+/// Keep include targets without ranges so edits that only shift offsets
+/// do not invalidate the project graph. Resolve relative names from the
+/// source file's directory.
 #[salsa::tracked(returns(ref))]
 pub fn include_edges(db: &dyn IncrementalDb, file: SourceFile) -> Vec<IncludeEdgeKey> {
     db.record_query(QueryLogEntry {
@@ -735,12 +570,8 @@ pub fn include_edges(db: &dyn IncrementalDb, file: SourceFile) -> Vec<IncludeEdg
     collect_include_edge_keys(&root, file.path(db).parent())
 }
 
-/// The file's package/class load edges, range-free
-/// ([`crate::project::collect_package_edge_keys`]), as a tracked query — the
-/// load-graph analog of [`include_edges`]. Resolves relative `.sty`/`.cls` targets
-/// against the file's own directory; backdates when the load edges are unchanged,
-/// the firewall that keeps a body edit from rebuilding
-/// [`crate::project::package_graph`].
+/// Keep local package targets without ranges. Edits that leave the loads
+/// unchanged do not invalidate the package graph.
 #[salsa::tracked(returns(ref))]
 pub fn package_edges(db: &dyn IncrementalDb, file: SourceFile) -> Vec<PackageEdgeKey> {
     db.record_query(QueryLogEntry {
@@ -751,17 +582,8 @@ pub fn package_edges(db: &dyn IncrementalDb, file: SourceFile) -> Vec<PackageEdg
     collect_package_edge_keys(&root, file.path(db).parent())
 }
 
-/// The file's distinct `\label` names, sorted — a range-free, ref-free
-/// projection of [`semantic_model`].
-///
-/// This is the per-file firewall the cross-file
-/// [`crate::project::resolved_labels`] resolver consumes. Stripping ranges and
-/// refs means a prose edit, or a
-/// `\ref` edit, or a body edit that shifts a `\label`'s offset, leaves this
-/// `Vec` *equal* — salsa backdates and the project-level union is not rebuilt.
-/// Unlike [`project_graph`](crate::project::project_graph) it is **not** `no_eq`:
-/// `Vec<SmolStr>` is `Eq`, which is exactly what makes the firewall hold (same
-/// reasoning as [`semantic_model`]).
+/// Keep only distinct label names, sorted for stable equality. Prose edits
+/// and edits that only move definitions leave cross-file resolution valid.
 #[salsa::tracked(returns(ref))]
 pub fn file_labels(db: &dyn IncrementalDb, file: SourceFile) -> Vec<SmolStr> {
     db.record_query(QueryLogEntry {
@@ -771,17 +593,8 @@ pub fn file_labels(db: &dyn IncrementalDb, file: SourceFile) -> Vec<SmolStr> {
     document_label_names(semantic_model(db, file))
 }
 
-/// The file's distinct `\ref`-family key names, sorted — a range-free projection
-/// of [`semantic_model`], the reference mirror of [`file_labels`].
-///
-/// This is the per-file firewall the cross-file
-/// [`crate::project::resolved_labels`] resolver consumes for `unreferenced-label`
-/// (a label with no reference anywhere in its namespace). Stripping ranges means
-/// a prose edit, or a body edit that only shifts a `\ref`'s offset, leaves this
-/// `Vec` *equal* — salsa backdates and the project union is not rebuilt. Adding or
-/// removing a `\ref` key *does* change it, so the resolution rebuilds (that is
-/// exactly the dependency `unreferenced-label` needs). `Eq` for the same firewall
-/// reason as [`file_labels`].
+/// Track distinct reference keys without ranges so `unreferenced-label`
+/// is recomputed only when the set of references changes.
 #[salsa::tracked(returns(ref))]
 pub fn file_refs(db: &dyn IncrementalDb, file: SourceFile) -> Vec<SmolStr> {
     db.record_query(QueryLogEntry {
@@ -791,15 +604,8 @@ pub fn file_refs(db: &dyn IncrementalDb, file: SourceFile) -> Vec<SmolStr> {
     document_ref_names(semantic_model(db, file))
 }
 
-/// The file's distinct glossary/acronym keys, sorted — a range-free projection
-/// of [`semantic_model`], the glossary analog of [`file_labels`].
-///
-/// The per-file firewall glossary key completion consumes: a prose or `\gls`
-/// edit leaves this `Vec` *equal*, so salsa backdates and the completion path's
-/// per-member reads stay memoized. Cross-file union needs no dedicated resolver —
-/// the namespace is the same include-graph component
-/// [`crate::project::resolved_labels`] already computes, so the LSP layer walks
-/// `namespace_members` and unions these per-file sets directly.
+/// Track glossary keys without ranges so prose edits leave the completion
+/// namespace unchanged. Completion unions the sets over the include component.
 #[salsa::tracked(returns(ref))]
 pub fn file_glossary_keys(db: &dyn IncrementalDb, file: SourceFile) -> Vec<SmolStr> {
     db.record_query(QueryLogEntry {
@@ -830,12 +636,8 @@ pub fn file_is_document_root(db: &dyn IncrementalDb, file: SourceFile) -> &bool 
     }
 }
 
-/// A `.sty` file's statically-declared option surface
-/// ([`crate::project::package_option_facts`]), or `None` for any other file
-/// kind — the per-file firewall the cross-file package-option resolver
-/// consumes. `Eq` for the same reason as [`file_labels`]: a body edit that
-/// leaves the `\DeclareOption` set and the dynamic-processor signals unchanged
-/// backdates, and the project-level model is not rebuilt.
+/// Keep the option declarations and processing flags used in cross-file
+/// resolution. A body edit that changes neither leaves that resolution valid.
 #[salsa::tracked(returns(ref))]
 pub fn file_package_option_facts(
     db: &dyn IncrementalDb,
@@ -852,15 +654,9 @@ pub fn file_package_option_facts(
     )
 }
 
-/// A `.bib` file's cached parse: the green tree plus parse diagnostics. The bib
-/// analog of [`parsed_document`].
-///
-/// `no_eq, unsafe(non_salsa_values)` for the same reason — `GreenNode` is neither
-/// `Eq` nor `salsa::SalsaValue`, so salsa never compares parses and relies on
-/// text-input change detection. The same [`SourceFile`] input feeds both this and
-/// [`parsed_document`]: queries dispatch on the function, not the path, so a
-/// buffer's `.bib`-ness is decided by which query the caller runs, not by the
-/// input's synthetic extension.
+/// Salsa tracks changes to the text because green trees cannot be
+/// compared. The caller chooses this query for BibTeX, including buffers
+/// whose synthetic paths have no extension.
 #[salsa::tracked(returns(ref), no_eq, unsafe(non_salsa_values))]
 pub fn parsed_bib_document(db: &dyn IncrementalDb, file: SourceFile) -> ParsedBibDocument {
     db.record_query(QueryLogEntry {
@@ -895,12 +691,8 @@ pub fn parsed_bib_tree_root(db: &dyn IncrementalDb, file: SourceFile) -> BibSynt
     BibSyntaxNode::new_root(parsed_bib_document(db, file).green.clone())
 }
 
-/// The per-file bib model (entries, `@string` defs/uses), built on the cached
-/// `.bib` parse.
-///
-/// Like [`semantic_model`] and unlike [`parsed_bib_document`] this is **not**
-/// `no_eq`: [`crate::bib::semantic::Model`] is `Eq`, so salsa backdates when an
-/// edit leaves the model unchanged.
+/// Build the BibTeX semantic model. Salsa retains dependent results when
+/// the model stays equal after an edit.
 #[salsa::tracked(returns(ref))]
 pub fn bib_semantic_model(db: &dyn IncrementalDb, file: SourceFile) -> BibModel {
     db.record_query(QueryLogEntry {
@@ -910,15 +702,8 @@ pub fn bib_semantic_model(db: &dyn IncrementalDb, file: SourceFile) -> BibModel 
     BibModel::build(&parsed_bib_tree_root(db, file))
 }
 
-/// A `.bib` file's distinct cite keys, sorted — a range-free projection of
-/// [`bib_semantic_model`].
-///
-/// The per-file firewall the cross-file [`crate::project::resolved_citations`]
-/// resolver consumes (the bib analog of [`file_labels`]). Stripping ranges means
-/// an edit that shifts a `@entry`'s offset, or touches a field but not a key,
-/// leaves this `Vec` *equal* — salsa backdates and the project-level union is not
-/// rebuilt. Like [`file_labels`] it is **not** `no_eq`: `Vec<SmolStr>` is `Eq`,
-/// which is what makes the firewall hold.
+/// Keep distinct cite keys without ranges so edits to entry fields or
+/// positions preserve the cross-file citation memo.
 #[salsa::tracked(returns(ref))]
 pub fn file_cite_names(db: &dyn IncrementalDb, file: SourceFile) -> Vec<SmolStr> {
     db.record_query(QueryLogEntry {
@@ -928,15 +713,9 @@ pub fn file_cite_names(db: &dyn IncrementalDb, file: SourceFile) -> Vec<SmolStr>
     document_cite_names(bib_semantic_model(db, file))
 }
 
-/// A `.tex` file's citation facts: its bibliography-resource targets
-/// (`\bibliography`/`\addbibresource`) and whether it carries a `\nocite{*}`
-/// wildcard. The per-file firewall feeding [`crate::project::resolved_citations`]
-/// on the `.tex` side (the document-root flag reuses [`file_is_document_root`]).
-///
-/// `Eq` for the same firewall reason as [`file_labels`]: a prose or `\cite` edit
-/// changes neither the resource targets nor the wildcard, so it backdates and the
-/// cross-file resolution memo holds. Resolves relative targets against the file's
-/// own directory (`path.parent()`), like [`include_edges`].
+/// Keep the bibliography paths, root flag, and wildcard used in cross-file
+/// citation resolution. When they stay equal, edits to prose and cite keys
+/// leave the project memo valid.
 #[derive(Debug, Clone, PartialEq, Eq, salsa::SalsaValue)]
 pub struct FileCiteFacts {
     pub bib_targets: Vec<BibTarget>,
@@ -956,24 +735,18 @@ pub fn file_cite_facts(db: &dyn IncrementalDb, file: SourceFile) -> FileCiteFact
     }
 }
 
-/// One file's entry in the [`ReparseCache`].
 #[derive(Default)]
 struct FileReparseState {
     prev: Option<Arc<PrevParse>>,
     pending: Vec<Edit>,
     /// Logical timestamp of the last store, for LRU ordering.
     used: u64,
-    /// Whether this entry has ever shown it benefits — an editor staged a real
-    /// chain, or a splice actually landed. See [`ReparseCache::evict_if_full`].
+    /// A staged editor edit or successful splice marks the entry hot.
     hot: bool,
 }
 
-/// Reparse bases and pending edit chains, keyed by file.
-///
-/// Base and chain live under **one** lock because a store must advance both
-/// atomically: the store runs on whichever thread demanded the parse while a stage
-/// runs on the language server's worker, and a drain that raced a stage would
-/// either lose an edit or keep a stale one.
+/// Keep the base and pending edits under one lock so storing a new base
+/// and draining its consumed edits cannot race a stage.
 #[derive(Default)]
 struct ReparseCache {
     files: HashMap<SourceFile, FileReparseState>,
@@ -986,14 +759,8 @@ impl ReparseCache {
         self.clock
     }
 
-    /// Drop entries until at most [`MAX_REPARSE_BASES`] remain, **cold ones first**.
-    ///
-    /// The class matters because most parses in this database are not editor
-    /// keystrokes. A `package_graph` or `scope_signatures` sweep parses every
-    /// workspace member, each storing a base it will never hit; under a plain LRU
-    /// one project-wide query would cost every open buffer its base and turn the
-    /// next keystroke in each of them into a full parse. An entry becomes hot only
-    /// by demonstrating use, so a sweep can never evict a buffer being edited.
+    /// Evict cold entries first. Project-wide queries can parse many files
+    /// once, and those parses should not displace bases for active buffers.
     fn evict_if_full(&mut self) {
         if self.files.len() <= MAX_REPARSE_BASES {
             return;
@@ -1003,9 +770,7 @@ impl ReparseCache {
             .iter()
             .map(|(&file, state)| (state.hot, state.used, file))
             .collect();
-        // Cold before hot, then least-recently-used first. Keyed rather than a bare
-        // sort because `SourceFile` is a salsa handle with no `Ord` — and its
-        // identity must not decide evictions anyway.
+        // Sort by reuse class and timestamp because a file handle has no ordering.
         stamps.sort_unstable_by_key(|&(hot, used, _)| (hot, used));
         let excess = self.files.len() - MAX_REPARSE_BASES;
         for (_, _, file) in stamps.into_iter().take(excess) {
@@ -1022,14 +787,11 @@ pub struct IncrementalDatabase {
     /// execution would retain one entry per invalidated query indefinitely.
     query_log_enabled: Arc<AtomicBool>,
     query_log: Arc<Mutex<Vec<QueryLogEntry>>>,
-    /// Path → input mapping, so repeated edits to the same path reuse the same
-    /// `SourceFile` input (and thus its cached queries) instead of creating a
-    /// fresh one each time. Seeds the cross-file project graph (later items).
+    /// Map paths to stable inputs so successive edits reuse the same query
+    /// memos and project membership.
     files: Arc<Mutex<HashMap<PathBuf, SourceFile>>>,
-    /// The incremental-reparse side channel: previous parses to splice against,
-    /// plus the edits staged since. Shared across database clones exactly as the
-    /// path map is, so a read job off the worker thread sees the base the worker
-    /// stored. Never a salsa input — see [`IncrementalDb::reparse_prev`].
+    /// Share reparse bases and pending edits with cloned database handles.
+    /// [`IncrementalDb::reparse_prev`] explains why the cache is outside Salsa.
     reparse_cache: Arc<Mutex<ReparseCache>>,
 }
 
@@ -1042,13 +804,8 @@ impl Default for IncrementalDatabase {
             files: Arc::new(Mutex::new(HashMap::new())),
             reparse_cache: Arc::new(Mutex::new(ReparseCache::default())),
         };
-        // Create the declarations singleton eagerly, declaring nothing. Every
-        // reader goes through `DeclarationsInput::get`, which panics on an
-        // uncreated cell; creating it here — the type's only constructor — is
-        // what makes that unconditional. A lazy `try_get`-with-fallback would be
-        // worse than a panic: the fallback registers no dependency, so a parse
-        // taken before the cell existed would never be invalidated by its
-        // arrival.
+        // Create the singleton before any parse. Falling back to defaults
+        // before it exists would leave the parse without a tracked dependency.
         let _ = DeclarationsInput::builder(ResolvedDeclarations::default())
             .declarations_durability(salsa::Durability::HIGH)
             .new(&db);
@@ -1064,14 +821,8 @@ impl Default for IncrementalDatabase {
     }
 }
 
-/// Cloning yields a second handle onto the *same* salsa storage (a cheap
-/// `Arc`-bump of the shared `Zalsa`, plus the shared path→input map and query
-/// log). This is how the language server runs read-only queries off the lint
-/// thread: the owner mints a short-lived clone, hands it to a worker, and the
-/// clone is dropped promptly. Salsa is single-writer — a clone outstanding when
-/// the owner performs a write blocks that write until the clone drops (and trips
-/// `salsa::Cancelled` in any read still in flight), so clones must never be held
-/// across a write or parked long-term.
+/// Clones share the Salsa storage and path map. Keep them short-lived:
+/// a write cancels outstanding reads and waits for their snapshots to drop.
 impl Clone for IncrementalDatabase {
     fn clone(&self) -> Self {
         Self {
@@ -1091,24 +842,15 @@ impl std::fmt::Debug for IncrementalDatabase {
     }
 }
 
-/// Recover a mutex guard even when the lock was poisoned by a panic in another
-/// thread. The `files` and `query_log` mutexes each guard a plain map/vec that a
-/// single access mutates atomically (one `insert`/`get`/`remove`/`push`), so a
-/// panic can leave no half-updated invariant behind — taking the inner guard is
-/// safe. This keeps a read-pool job that panics while holding one of these locks
-/// from cascading into a poisoned mutex that would then kill the writer thread on
-/// its next `.lock()` (see the language server's single-writer worker).
+/// Recover locks after a read job panics so that poisoning cannot stop the
+/// writer. The maps and vectors are changed in single operations and have
+/// no partially updated relationship to repair.
 fn recover_poison<T>(err: std::sync::PoisonError<T>) -> T {
     err.into_inner()
 }
 
-/// Lexically normalize `path` for use as a deduplication key: absolutize it
-/// (against the current directory, without touching the filesystem) and collapse
-/// `.` / `..` segments. Purely textual — no symlink resolution, no existence
-/// check — so it is stable for not-yet-saved buffers and never blocks on I/O.
-/// `a.tex`, `./a.tex`, and a sibling resolved as `dir/../a.tex` all map to one
-/// key, so the language server's `\input`-resolved siblings collapse onto the
-/// same input as the buffer the editor opened.
+/// Normalize path keys lexically so unsaved files deduplicate without
+/// filesystem access or symlink resolution.
 pub fn normalize_path(path: &Path) -> PathBuf {
     use std::path::Component;
     let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
@@ -1148,32 +890,14 @@ impl IncrementalDatabase {
         file.set_text(self).to(text.into());
     }
 
-    /// The project's declarations as currently tracked.
     pub fn declarations(&self) -> &ResolvedDeclarations {
         DeclarationsInput::get(self).declarations(self)
     }
 
-    /// Replace the project's declarations. Returns whether the write actually
-    /// happened.
-    ///
-    /// What the write invalidates is decided downstream, by which half of the
-    /// block changed: the [`parse_declarations`] and [`semantic_declarations`]
-    /// firewalls each backdate when their own half is equal, so an edit to
-    /// `[commands]` alone costs no parse and an edit to `[environments]` alone
-    /// costs no semantic model beyond the reparse it forces anyway.
-    ///
-    /// Skipped when the value is unchanged, for the same reason
-    /// [`upsert_file`](Self::upsert_file) skips an unchanged text: setting an
-    /// input bumps the revision unconditionally, and re-running both firewalls on
-    /// every job the language server dispatches is waste the caller can avoid for
-    /// free.
-    ///
-    /// The durability is restated on the write. Salsa would inherit the field's
-    /// existing one, so this is a guard rather than a requirement: it keeps the
-    /// `HIGH` claim legible at the site that could silently demote it, which
-    /// would cost every parse in the database its `HIGH`-durability standing and
-    /// with it the global short-circuit that keeps a keystroke from reaching them
-    /// at all.
+    /// Replace declarations and return whether the input changed. Skip equal
+    /// values because a Salsa write bumps the revision even when the value is
+    /// unchanged. Separate parse and semantic projections limit invalidation
+    /// when just one declaration tier changes.
     pub fn set_declarations(&mut self, declared: ResolvedDeclarations) -> bool {
         let input = DeclarationsInput::get(self);
         if input.declarations(self) == &declared {
@@ -1206,7 +930,6 @@ impl IncrementalDatabase {
         true
     }
 
-    /// The real file already published for `requested`, if any.
     pub fn bibliography_alias(&self, requested: &Path) -> Option<&Path> {
         let requested = normalize_path(requested);
         let aliases = BibliographyAliasesInput::get(self).aliases(self);
@@ -1231,15 +954,8 @@ impl IncrementalDatabase {
             .copied();
         match existing {
             Some(file) => {
-                // Skip the write when the text is unchanged: setting an input
-                // unconditionally bumps the revision and would re-run every
-                // downstream query (a sibling file re-read on each keystroke).
-                // Salsa's setter does no equality check of its own, so this
-                // guard is the only thing standing between a redundant upsert
-                // and a full reanalysis — hence the `ptr_eq` fast path *in front
-                // of* the content compare, never instead of it: the language
-                // server hands us the same allocation it already wrote, while a
-                // re-read from disk is a fresh one that may still be equal.
+                // Salsa setters bump the revision even for equal text. Try the shared
+                // pointer first, then compare bytes for separately loaded copies.
                 let unchanged = {
                     let tracked = file.text(self);
                     Arc::ptr_eq(tracked, &text) || **tracked == *text
@@ -1315,26 +1031,16 @@ impl IncrementalDatabase {
         files.get(&normalize_path(path)).copied()
     }
 
-    /// Stop tracking `path`, returning the `SourceFile` it was mapped to (if
-    /// any). Best-effort eviction for the language server's `didClose`: salsa has
-    /// no true input delete, so the input cell and its query memos linger in
-    /// storage as unreachable garbage; dropping the map entry is what releases the
-    /// strong handle and lets a later `didOpen` mint a *fresh* input rather than
-    /// reusing the closed one.
-    ///
-    /// Caveat: a closed file that another open document `\input`s is no longer
-    /// resolvable by path until it is reopened. That is acceptable today — there
-    /// is no cross-file label resolver yet (see TODO.md), and [`include_edges`]
-    /// re-resolves targets from disk.
+    /// Stop tracking a path and return its input. Removing it from the path
+    /// map ensures reopening the path creates a fresh input. Salsa retains the
+    /// old input in its storage.
     pub fn remove_file(&mut self, path: &Path) -> Option<SourceFile> {
         let removed = self
             .files
             .lock()
             .unwrap_or_else(recover_poison)
             .remove(&normalize_path(path));
-        // The buffer this file's reparse base described is gone, and a later
-        // `didOpen` mints a fresh input anyway, so the entry could never be hit
-        // again — it would just occupy a slot until the LRU noticed.
+        // The old base can never be reused because reopening creates a fresh input.
         if let Some(file) = removed {
             self.sync_project_files();
             self.reparse_evict(file);
@@ -1342,12 +1048,8 @@ impl IncrementalDatabase {
         removed
     }
 
-    /// How many files currently hold a reparse base or a pending chain.
-    ///
-    /// Observability for tests and diagnostics only. Reuse is invisible in a
-    /// query's *value* by construction — the whole contract is that a splice and a
-    /// full parse agree — so the cache's own state is the only honest observable,
-    /// and a test that only checked the value would prove nothing about it.
+    /// Count reparse cache entries for tests. Parse results are identical
+    /// whether the cache was used or not.
     pub fn reparse_cache_len(&self) -> usize {
         self.reparse_cache
             .lock()
@@ -1356,27 +1058,18 @@ impl IncrementalDatabase {
             .len()
     }
 
-    /// The text currently tracked for `file`.
     pub fn file_text(&self, file: SourceFile) -> &str {
         file.text(self)
     }
 
-    /// Whether the text currently tracked for `file` *is* `text`.
-    ///
-    /// The language server asks this of every read job, to decide between the
-    /// snapshot's cached parse and a reparse of the buffer it captured. Both
-    /// sides of the comparison normally come from the same [`Arc<str>`] the
-    /// buffer handed to [`upsert_file`](Self::upsert_file), so the fat-pointer
-    /// test settles the common case without touching a byte; the content
-    /// compare behind it is what keeps the answer correct for a text that
-    /// arrived by another route (a disk re-read, a test).
+    /// Check whether a read job can reuse the cached parse for its captured
+    /// text. Shared allocations match by pointer, disk rereads by content.
     pub fn text_is_current(&self, file: SourceFile, text: &str) -> bool {
         let tracked: &str = file.text(self);
         let same_bytes = std::ptr::eq(tracked.as_ptr(), text.as_ptr());
         (same_bytes && tracked.len() == text.len()) || tracked == text
     }
 
-    /// The path `file` is tracked under.
     pub fn file_path(&self, file: SourceFile) -> &Path {
         file.path(self)
     }
@@ -1406,7 +1099,7 @@ impl IncrementalDatabase {
         document_signatures(self, file)
     }
 
-    /// The file's `.dtx` documentation↔code associations.
+    /// Associations between documentation and code in the `.dtx` file.
     pub fn doc_associations(&self, file: SourceFile) -> &[DocAssociation] {
         doc_associations(self, file)
     }
@@ -1458,23 +1151,14 @@ impl IncrementalDatabase {
         self.query_log.lock().unwrap_or_else(recover_poison).clone()
     }
 
-    /// Mint a read-only [`Analysis`] snapshot: a short-lived db clone wrapped so
-    /// callers can only *read*. Drop it promptly — an outstanding clone blocks
-    /// the next write (salsa is single-writer; see the [`Clone`] impl).
+    /// Take a read-only snapshot. An outstanding snapshot delays writes.
     pub fn snapshot(&self) -> Analysis {
         Analysis(self.clone())
     }
 }
 
-/// A read-only handle onto the incremental database, à la rust-analyzer's
-/// `Analysis` (vs. its writer `AnalysisHost`). Wraps a short-lived clone of the
-/// worker thread's [`IncrementalDatabase`] and exposes *only* read queries, so a
-/// read job cannot call `upsert_file` / salsa setters — the single-writer
-/// invariant is encoded in the type system rather than left to convention.
-///
-/// Handed to the language server's read jobs (formatting, the parse-diagnostics
-/// read-phase); the `&mut`-capable [`IncrementalDatabase`] stays private to the
-/// worker thread.
+/// Read-only database handle. Restrict writes to the worker that owns the
+/// [`IncrementalDatabase`], and drop snapshots promptly so writes can proceed.
 pub struct Analysis(IncrementalDatabase);
 
 impl Analysis {
@@ -1488,19 +1172,15 @@ impl Analysis {
         file_buffer(&self.0, file, encoding)
     }
 
-    /// The `SourceFile` input currently tracked for `path`, if any.
     pub fn lookup_file(&self, path: &Path) -> Option<SourceFile> {
         self.0.lookup_file(path)
     }
 
-    /// The text currently tracked for `file`.
     pub fn file_text(&self, file: SourceFile) -> &str {
         self.0.file_text(file)
     }
 
-    /// Whether the text currently tracked for `file` *is* `text` — the read
-    /// jobs' "is this snapshot still the buffer I captured?" guard. See
-    /// [`IncrementalDatabase::text_is_current`].
+    /// Check whether this snapshot has the text the read job captured.
     pub fn text_is_current(&self, file: SourceFile, text: &str) -> bool {
         self.0.text_is_current(file, text)
     }
@@ -1515,10 +1195,8 @@ impl Analysis {
         self.0.tracked_files()
     }
 
-    /// The project's declarations. The cached queries already carry them, so this
-    /// is for the read jobs' *fallback* paths — the ones that reparse from the
-    /// captured buffer when the snapshot is stale or a write cancels them, and
-    /// which would otherwise answer declaration-blind.
+    /// Fallback parses use these declarations so a stale snapshot still
+    /// applies project overrides.
     pub fn declarations(&self) -> &ResolvedDeclarations {
         self.0.declarations()
     }
@@ -1538,7 +1216,7 @@ impl Analysis {
         self.0.semantic_model(file)
     }
 
-    /// Whether `file` carries a `\documentclass` / `\begin{document}` — label
+    /// Whether `file` carries a `\documentclass` / `\begin{document}` -- label
     /// hover's anchor for the aux root (the directory the compiler ran in).
     pub fn file_is_document_root(&self, file: SourceFile) -> bool {
         self.0.file_is_document_root(file)
@@ -1639,12 +1317,8 @@ impl IncrementalDb for IncrementalDatabase {
         let mut cache = self.reparse_cache.lock().unwrap_or_else(recover_poison);
 
         let Some(edits) = edits else {
-            // An unknown transform. Clear the chain, and deliberately do *not* mark
-            // the entry hot: a sweep and a disk revert look identical from here, and
-            // neither is evidence that a splice would pay off. A file with no entry
-            // has no chain to clear, and must not gain one: the language server
-            // pairs every `upsert_file` with a stage, and most of those writes are
-            // project seeding, which would otherwise mint an entry per sibling.
+            // An unknown transform clears the chain. Seeding or rereading a file
+            // should neither allocate an empty entry nor count as an editor edit.
             if let Some(state) = cache.files.get_mut(&file) {
                 state.pending.clear();
             }
@@ -1655,11 +1329,8 @@ impl IncrementalDb for IncrementalDatabase {
         state.hot = true;
         state.pending.extend(edits);
 
-        // Budget the chain where it is *staged*, not where it is read. Under pull
-        // diagnostics the worker stages an edit per keystroke and may demand no
-        // parse for a long time, so a read-side budget would grow one edit per
-        // keypress. Over budget, the chain is abandoned and the next parse is a full
-        // one — the base is still good, only the shortcut is gone.
+        // Enforce the budget while staging because pull diagnostics can leave
+        // edits queued for many keystrokes without requesting a parse.
         let inserted: usize = state.pending.iter().map(|e| e.insert.len()).sum();
         if state.pending.len() > MAX_CHAIN_EDITS || inserted > MAX_CHAIN_INSERT_BYTES {
             state.pending.clear();
@@ -1689,12 +1360,9 @@ impl IncrementalDb for IncrementalDatabase {
 
         state.prev = Some(Arc::new(prev));
         state.used = used;
-        // A landed splice is the other way an entry earns its hot class.
         state.hot |= tier.is_some();
-        // Drain the prefix the caller consumed, unconditionally — including when the
-        // chain went unused. A chain kept back because it did not splice is stale
-        // forever after: it describes a transform out of a text the base no longer
-        // holds, so it would fail to verify on every later parse and poison them all.
+        // Drain consumed edits even if the splice failed. The newly stored base
+        // already includes them, so they cannot replay against it.
         let consumed = consumed.min(state.pending.len());
         state.pending.drain(..consumed);
 
@@ -1806,7 +1474,6 @@ mod tests {
             }]),
         );
         let peeked = db.reparse_pending_edits(file).len();
-        // The race: another stage arrives before the store.
         db.reparse_stage_edits(
             file,
             Some(vec![Edit {
@@ -1829,8 +1496,6 @@ mod tests {
         let mut db = IncrementalDatabase::default();
         db.upsert_file(Path::new("a.tex"), "before".to_owned());
 
-        // Poison the `files` mutex from another thread by panicking while its
-        // guard is held.
         let files = Arc::clone(&db.files);
         let poisoned = std::thread::spawn(move || {
             let _guard = files.lock().expect("first lock is unpoisoned");
@@ -1840,8 +1505,6 @@ mod tests {
         assert!(poisoned.is_err(), "the helper thread should have panicked");
         assert!(db.files.is_poisoned(), "the lock should now be poisoned");
 
-        // Every accessor must still work despite the poison, rather than
-        // re-panicking on the `.expect(... poisoned)` the old code used.
         assert!(db.lookup_file(Path::new("a.tex")).is_some());
         db.upsert_file(Path::new("b.tex"), "after".to_owned());
         assert_eq!(db.tracked_files().len(), 2);

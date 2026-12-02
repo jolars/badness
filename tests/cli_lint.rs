@@ -14,7 +14,7 @@ use std::process::{Command, Output, Stdio};
 
 use tempfile::TempDir;
 
-/// Triggers the `ellipsis` rule, which carries a safe fix (`...` → `\dots`).
+/// Triggers the `ellipsis` rule, which carries a safe fix (`...` -> `\dots`).
 const FIXABLE: &str = "Wait ... what\n";
 const CLEAN: &str = "Nothing to see here.\n";
 const OPT_IN_DASH: &str = "A global--local search.\n";
@@ -560,7 +560,7 @@ fn fix_leaves_stdin_alone() {
 }
 
 /// The pretty report is piped here (`Stdio::piped`), so `--color auto` must
-/// resolve to plain — the same contract `format --check` keeps for its diff.
+/// resolve to plain - the same contract `format --check` keeps for its diff.
 #[test]
 fn pretty_is_not_colored_when_redirected() {
     let dir = repo_dir();
@@ -607,8 +607,8 @@ fn json_is_never_colored() {
     assert!(!stdout.contains('\x1b'), "got:\n{stdout:?}");
 }
 
-/// A declaration block naming an environment the document's own text gives no
-/// way to recognize as verbatim (`AGENTS.md` decision #12).
+/// Recognize a custom verbatim environment from project configuration
+/// when its type cannot be inferred from the document.
 const DECLARES_VERBATIM: &str = "[environments.mycode]\nlike = 'lstlisting'\n";
 
 /// The same `...` the `ellipsis` rule flags in prose, inside that environment.
@@ -642,7 +642,7 @@ fn lint_honors_declared_environments() {
 }
 
 /// The `--fix` fixpoint loop reparses each round through its own entry
-/// (`check_document_fixable`), so it needs the declarations too — otherwise a
+/// (`check_document_fixable`), so it needs the declarations too - otherwise a
 /// clean report and a rewritten file would disagree.
 #[test]
 fn fix_honors_declared_environments() {

@@ -128,15 +128,10 @@ fn empty_env_config_counts_as_unset() {
     );
 }
 
-// --- the global config flags reach every subcommand -------------------------
-//
-// `--config`/`--no-config` are declared `global = true`, so clap accepts them on
-// any subcommand. A subcommand that resolves config but ignores them answers
-// under a config the user explicitly turned off — and since `[environments]`
-// reaches the *parser* (`AGENTS.md` decision #12), for `parse` that means
-// dumping a tree no other subcommand would produce.
+// The parse command must honor global config flags so its CST matches
+// the tree used by the formatter and linter.
 
-/// A declaration that visibly changes the tree: `\bea … \eea` becomes an
+/// A declaration that visibly changes the tree: `\bea ... \eea` becomes an
 /// `ENVIRONMENT` instead of two plain commands.
 const ALIAS_CONFIG: &str = "[environments.eqnarray]\nbegin = ['\\bea']\nend = ['\\eea']\n";
 const ALIAS_DOC: &str = "\\bea a = b \\eea\n";

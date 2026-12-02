@@ -1,4 +1,5 @@
-//! Report incompatible types on literal variable operands of recognized expl3 kernel operations.
+//! Check variable suffixes against the operand roles of recognized kernel
+//! calls. Restrict the check to literal operands with known roles.
 
 use crate::linter::diagnostic::Diagnostic;
 use crate::linter::expl3::VariableFinding;

@@ -1,25 +1,7 @@
-//! `primitive-command`: raw plain-TeX primitives discouraged in LaTeX documents,
-//! reported with the LaTeX construct that supersedes them (ChkTeX 41, lacheck,
-//! l2tabu). A sibling of [`deprecated_command`](super::deprecated_command): that
-//! rule handles the obsolete two-letter font *switches*, this one the underlying
-//! TeX *primitives* people should not reach for in LaTeX source.
-//!
-//! Most entries are **report-only**: their LaTeX replacement *restructures
-//! arguments* (`a \over b` becomes `\frac{a}{b}`, `\centerline{x}` becomes a
-//! `\centering` declaration or a `center` environment), so no textual edit set
-//! can rewrite them correctly by construction — a fix would have to decide
-//! where the surrounding operands begin and end and move them, which is
-//! layout, not our job (tenet 1). We still report the finding.
-//!
-//! A few entries carry a **`Safe` fix**: a 1:1 control-word swap for a primitive
-//! whose LaTeX form is a single, meaning-identical token (`\sb`/`\sp`, the plain
-//! TeX subscript/superscript aliases, become `_`/`^`). The swap replaces exactly
-//! the `CONTROL_WORD` token, leaving operands untouched, so it is correct by
-//! construction and stays lossless.
-//!
-//! The table lives here, not in `data/signatures.json`: "this primitive is
-//! discouraged in LaTeX" is a lint judgment, not the structural arity/verbatim
-//! fact the signature DB carries (AGENTS.md core decision #2).
+//! Suggest LaTeX equivalents for discouraged TeX primitives (ChkTeX 41).
+//! A rewrite such as `a \over b` to `\frac{a}{b}` requires inferring the
+//! operands, so report it without a fix. The script aliases `\sb` and `\sp`
+//! can become `_` and `^` without moving the operands.
 
 use std::path::PathBuf;
 
@@ -30,8 +12,8 @@ use crate::syntax::{SyntaxElement, SyntaxKind};
 use super::{Example, Rule, RuleContext, in_reference_position};
 
 /// A discouraged primitive: its control word (backslash stripped), the LaTeX
-/// construct named in the message, and — where a 1:1 meaning-identical
-/// replacement exists — the swap text for a `Safe` control-word fix.
+/// construct named in the message, and - where a 1:1 meaning-identical
+/// replacement exists - the swap text for a `Safe` control-word fix.
 struct Primitive {
     /// Control word without the leading backslash (e.g. `"over"`).
     name: &'static str,
@@ -45,8 +27,8 @@ struct Primitive {
 }
 
 /// The discouraged-primitive table. Report-only rows leave `swap: None`; the
-/// argument-restructuring replacements (`\over`, `\centerline`, …) can only be
-/// suggested, not mechanically applied (tenet 1).
+/// argument-restructuring replacements (`\over`, `\centerline`, ...) can only be
+/// suggested, not mechanically applied.
 /// Implicit braces (`\bgroup` and `\egroup`) are intentionally excluded because
 /// literal braces can change macro argument and definition boundaries.
 const PRIMITIVES: &[Primitive] = &[
@@ -159,8 +141,8 @@ impl Rule for PrimitiveCommand {
         let Some(primitive) = PRIMITIVES.iter().find(|p| p.name == name) else {
             return;
         };
-        // A name the file redefines (`\renewcommand\sp{\mathrm{sp}}`, `\def\sp{…}`)
-        // is the user's macro, not the primitive, at *every* occurrence — including
+        // A name the file redefines (`\renewcommand\sp{\mathrm{sp}}`, `\def\sp{...}`)
+        // is the user's macro, not the primitive, at *every* occurrence - including
         // the definition site, whose `\sp` must never become `^`. Suppress the
         // finding entirely; the reference-only `\let`/`\ifx` forms fall through and
         // are handled by the fix-withholding gate below.
@@ -171,13 +153,9 @@ impl Rule for PrimitiveCommand {
         // the caret sits tightly on the primitive.
         let control_word = control_word_range(command);
         let range = control_word.unwrap_or_else(|| command.text_range());
-        // A Safe fix only when the table gives a 1:1 swap *and* we can isolate
-        // the control word: the span covers exactly the `CONTROL_WORD` token, the
-        // replacement is a single meaning-identical token, so it is correct by
-        // construction (tenet 1). It is withheld for report-only primitives
-        // (argument-restructuring replacements) and in a *reference* position
-        // (`\let\x\sp`, `\ifx\sp\y`), where the swap would rewrite `\sp` to a bare
-        // `^`/`_` that TeX cannot bind or compare. The finding still stands.
+        // Require the exact control-word span and a meaning-preserving swap.
+        // Leave references such as `\let\x\sp` report-only because TeX
+        // cannot bind or compare a bare script operator.
         let fix = primitive
             .swap
             .zip(control_word)
@@ -300,7 +278,7 @@ mod tests {
     #[test]
     fn reference_position_reports_without_a_fix() {
         // In `\let\x\sp` and `\ifx\sp\y` the primitive is aliased or compared, not
-        // executed, so the swap `\sp`→`^` would produce a bare superscript TeX cannot
+        // executed, so the swap `\sp` -> `^` would produce a bare superscript TeX cannot
         // bind or compare. `\let`/`\ifx` carry no body, so `scan_definitions` does not
         // record them: the finding stands, but the harmful Safe fix is withheld.
         for src in [
@@ -320,7 +298,7 @@ mod tests {
     #[test]
     fn redefinition_is_fully_suppressed() {
         // A name the file redefines with a body is the user's macro, not the
-        // primitive, at every occurrence — including the definition site and later
+        // primitive, at every occurrence - including the definition site and later
         // uses. No finding anywhere.
         for src in [
             "\\renewcommand\\sp{\\mathrm{sp}}\n$\\sp(n)$\n",
@@ -333,9 +311,8 @@ mod tests {
 
     #[test]
     fn redefined_definee_is_not_rewritten_even_unsafe() {
-        // Regression: with `--unsafe-fixes`, the `\sp` definee must not become `^`
-        // (`\renewcommand^{…}` is broken source). Suppression removes the finding, so
-        // there is no fix to apply.
+        // Rewriting the command being defined would create an invalid
+        // `\renewcommand^{...}`.
         use crate::linter::fix::apply_fixes;
 
         let src = "\\renewcommand\\sp{\\mathrm{sp}}\n$\\sp(n)$\n";

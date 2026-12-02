@@ -62,7 +62,7 @@ pub fn child_token<T: AstToken>(parent: &SyntaxNode) -> Option<T> {
 
 // --- Free-function shims (see module docs) -----------------------------------
 //
-// These stay *kind-agnostic* — they read whatever relevant child a node has rather
+// These stay *kind-agnostic* -- they read whatever relevant child a node has rather
 // than requiring the node's own kind, because callers rely on that latitude (dtx
 // `\begin{macro}{\foo}` calls `nth_group` on a `BEGIN`; an xparse default body handed
 // to `group_inner_source` may be an `OPTIONAL`). The typed wrapper *methods* are
@@ -102,7 +102,7 @@ pub fn nth_group(command: &SyntaxNode, n: usize) -> Option<SyntaxNode> {
 }
 
 /// The byte range of `command` spanning its control word through the end of its
-/// first `{…}` group; the full command range when the first group is absent.
+/// first `{...}` group; the full command range when the first group is absent.
 pub fn first_group_range(command: &SyntaxNode) -> TextRange {
     match children::<Group>(command).next() {
         Some(group) => TextRange::new(
@@ -138,7 +138,7 @@ pub fn group_inner_source(group: &SyntaxNode) -> String {
     nodes::inner_source_of(group)
 }
 
-/// The environment name of a `BEGIN` or `END` node — the text of its `NAME_GROUP`
+/// The environment name of a `BEGIN` or `END` node -- the text of its `NAME_GROUP`
 /// child, braces dropped.
 ///
 /// Mirrors [`Begin::name`] on the `BEGIN` side, including its fallback to the bare

@@ -1,49 +1,20 @@
-//! Static recognition of TeX conditional control words — which `\if…`-named
-//! command *opens* a `\fi`-terminated conditional, and which `\else`/`\or`/`\fi`
-//! divides or closes one.
+//! Recognize conditional control words for the parser and linter.
 //!
-//! Shared by the grammar (which builds [`SyntaxKind::CONDITIONAL`] nodes behind
-//! a shape gate) and the linter's `ConditionalIndex` (which derives branch paths
-//! for `duplicate-label`/`duplicate-package`), so the two read the *same* name
-//! sets and the *same* state machine — the same arrangement as
-//! [`super::lexer::expl_toggle`].
+//! Both consumers share opener classification. The parser sees every token
+//! and suppresses nodes in expl3 regions. The linter reads commands and skips
+//! definitions, so an operand or closer stored in a definition cannot affect
+//! live conditionals.
 //!
-//! What that buys is precise, and worth stating precisely: the two can never
-//! disagree about **what an opener is**. They can still reach different verdicts
-//! on a given token, because each feeds this scan a different stream on purpose.
-//! The parser walks every token and suppresses openers inside an expl3 region
-//! (in-region layout is the formatter's); the linter walks `COMMAND` nodes and
-//! skips definition-command spans wholesale (`\def\stopit{\fi}` carries a `\fi`,
-//! it does not run one), which the parser has no need to do because its own brace
-//! anchor already refuses to pair across the body's group. Those are deliberate
-//! per-consumer filters layered *around* a shared recognizer, not two recognizers.
+//! A lowercase `if` prefix identifies candidate openers. `NOT_FI_TERMINATED`
+//! excludes brace-argument tests such as `\ifnumgreater`, which could otherwise
+//! steal a real conditional's `\fi` (see latexindent issue #250).
 //!
-//! Recognition is **pair-and-trust**: a lowercase-`if`-prefixed name opens a
-//! conditional unless it is a known brace-argument macro. That leaves two
-//! families to subtract, both measured over latex2e/latex3/pgf/latexindent:
-//!
-//! - [`NOT_FI_TERMINATED`] — `\ifthenelse`, `\iftoggle`, the etoolbox test
-//!   family (102 occurrences). These take `{true}{false}` arguments and are never
-//!   `\fi`-terminated. Subtracting them is load-bearing rather than cosmetic:
-//!   shape alone does not merely *fail* on one, it *mis-pairs*. In
-//!   `latexindent`'s `test-cases/ifelsefi/issue-250.tex` an `\ifnumgreater` nests
-//!   inside a real `\ifluatex`, so trusting it would steal the enclosing
-//!   conditional's `\fi`.
-//! - [`OPERAND_SKIPS`] — `\newif\if@foo` (574 occurrences) and
-//!   `\let\ifpdf\iftrue`, where the `\ifX` sits in an *operand* slot and is data
-//!   being declared or aliased, not live control flow.
-//!
-//! Both are curated compiled-in facts, on the same footing as the verbatim and
-//! math environment tables: static lexical knowledge, never the mutable signature
-//! database (`AGENTS.md` decision #8). A missing entry costs a desynced stack in
-//! the linter and a demoted (never a mis-built) node in the parser, so the set
-//! extends freely.
-//!
-//! [`SyntaxKind::CONDITIONAL`]: crate::syntax::SyntaxKind::CONDITIONAL
+//! `OPERAND_SKIPS` excludes words used as data, such as `\if@foo` in
+//! `\newif\if@foo` and both operands of `\let\ifpdf\iftrue`.
 
 /// `if*`-named control words that are **not** `\fi`-terminated conditionals:
 /// ordinary macros taking brace arguments (`{true}{false}`), which must not open
-/// a conditional. Curated — amsmath's `\iff` arrow, ifthen's `\ifthenelse`,
+/// a conditional. Curated -- amsmath's `\iff` arrow, ifthen's `\ifthenelse`,
 /// babel's `\iflanguage`, and etoolbox's test family.
 const NOT_FI_TERMINATED: &[&str] = &[
     "iff",        // amsmath: the ⟺ arrow, not a conditional
@@ -102,7 +73,7 @@ const OPERAND_SKIPS: &[(&str, u8)] = &[
     ("let", 2),
 ];
 
-/// The `\ifcsname` … `\endcsname` pair, whose body names a control sequence
+/// The `\ifcsname` ... `\endcsname` pair, whose body names a control sequence
 /// character by character and so contains no live conditionals.
 const CSNAME_OPENER: &str = "ifcsname";
 const CSNAME_CLOSER: &str = "endcsname";
@@ -110,11 +81,11 @@ const CSNAME_CLOSER: &str = "endcsname";
 /// A control word that divides or closes a conditional.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FlowWord {
-    /// `\else` — opens the alternative branch.
+    /// `\else` -- opens the alternative branch.
     Else,
-    /// `\or` — opens the next `\ifcase` branch.
+    /// `\or` -- opens the next `\ifcase` branch.
     Or,
-    /// `\fi` — closes the conditional.
+    /// `\fi` -- closes the conditional.
     Fi,
 }
 
@@ -133,7 +104,7 @@ pub fn flow_word(name: &str) -> Option<FlowWord> {
 /// is a known brace-argument macro. Reads the *name*, no leading backslash.
 ///
 /// Positional context (an operand slot, an `\ifcsname` body) is **not** checked
-/// here — that needs the running state [`OpenerScan`] carries.
+/// here -- that needs the running state [`OpenerScan`] carries.
 pub fn is_conditional_opener(name: &str) -> bool {
     name.starts_with("if") && !NOT_FI_TERMINATED.contains(&name)
 }
@@ -160,27 +131,16 @@ pub enum Word {
     Suppressed,
 }
 
-/// The running state that turns [`is_conditional_opener`] into a positional
-/// decision: the operand-slot countdown and the `\ifcsname` body.
-///
-/// Feed the control words in document order through [`Self::visit`] — the parser
-/// in a pre-pass over the token stream, the linter walking `COMMAND` nodes in
-/// preorder.
-///
-/// The state is a running countdown, so *whether* a word is visited is itself a
-/// decision, and the two consumers make it differently on purpose (module doc).
-/// The rule is which question the filter answers. Tokens the document does not
-/// **execute** must not be visited at all — the linter withholds the whole span of
-/// a `\def` body, because a `\let` carried inside one must not arm the countdown
-/// for the code after it. Tokens that merely have no *node* to build are visited
-/// and then discarded from the result — the parser does this for expl3 regions,
-/// so an in-region `\ifcsname` still opens and closes its skip window for the
-/// words that follow.
+/// Track operand slots and `\ifcsname` bodies while visiting control words
+/// in source order. The linter filters out definition bodies before visiting
+/// them because a stored `\let` must not claim operands outside its body.
+/// The parser visits words in expl3 regions before filtering the result so
+/// region boundaries do not leave the countdown or `\ifcsname` state stale.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct OpenerScan {
     /// Remaining control words claimed as operands by an earlier command.
     pending_skips: u8,
-    /// Inside an `\ifcsname` … `\endcsname` body.
+    /// Inside an `\ifcsname` ... `\endcsname` body.
     in_csname: bool,
 }
 

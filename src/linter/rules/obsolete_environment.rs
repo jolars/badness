@@ -1,18 +1,6 @@
-//! `obsolete-environment`: math environments the LaTeX community has superseded,
-//! reported with their modern replacement.
-//!
-//! The canonical case is `eqnarray`, which `amsmath` replaced with `align`
-//! decades ago (it mis-spaces relations and is a perennial l2tabu/chktex
-//! warning). As with [`deprecated_command`](super::deprecated_command), the
-//! replacement is a near-mechanical swap carried as a `Safe` autofix: one
-//! atomic two-edit [`Fix`] rewriting the `\begin`/`\end` names in place, so the
-//! body is untouched, it is correct by construction (tenet 1), and it never
-//! touches layout. The fix is withheld on the rare shape where the pair is not
-//! cleanly matched (an unterminated or recovery-paired environment).
-//!
-//! The table lives here, not in `data/signatures.json`: "this environment is
-//! obsolete" is a lint judgment, not the structural arity/math fact the signature
-//! DB carries (AGENTS.md core decision #2).
+//! Suggest replacements for obsolete environments, such as `align` for
+//! `eqnarray`, which mis-spaces relations. Rename both delimiters atomically
+//! only when the CST proves they form a matching pair.
 
 use std::path::PathBuf;
 
@@ -23,7 +11,7 @@ use crate::linter::diagnostic::{Diagnostic, Edit, Fix, Severity};
 
 use super::{Example, Rule, RuleContext};
 
-/// Obsolete environment name → its modern replacement.
+/// Obsolete environment name -> its modern replacement.
 const OBSOLETE: &[(&str, &str)] = &[("eqnarray", "align"), ("eqnarray*", "align*")];
 
 const EXAMPLES: &[Example] = &[Example {
@@ -75,7 +63,7 @@ impl Rule for ObsoleteEnvironment {
         let Some((_, replacement)) = OBSOLETE.iter().find(|(obs, _)| *obs == name) else {
             return;
         };
-        // Underline the name inside `\begin{…}`, not the whole environment.
+        // Underline the name inside `\begin{...}`, not the whole environment.
         let range = begin
             .name_group()
             .map(|g| g.syntax().text_range())
@@ -93,13 +81,9 @@ impl Rule for ObsoleteEnvironment {
     }
 }
 
-/// A `Safe` swap of an environment's name at both ends (`eqnarray` → `align`):
-/// one atomic [`Fix`] carrying two edits, one per name span, so the body is
-/// never touched and the rename can't half-apply. The edit owes only
-/// correctness, never layout (tenet 1). Withheld unless the pair is cleanly
-/// matched — no `\end` (unterminated), or an `\end` naming a different
-/// environment (parser recovery) would make a symmetric swap corrupt the
-/// source, so those stay report-only.
+/// Rename only the two delimiter spans. Recovery can leave a missing
+/// or different closing name, so verify the exact pair before offering
+/// an atomic rename.
 fn environment_swap_fix(
     env: &Environment,
     begin: &Begin,

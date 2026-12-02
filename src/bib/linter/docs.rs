@@ -1,14 +1,6 @@
-//! Rendering the bib linter-rules reference from rule metadata.
-//!
-//! The bib analog of [`crate::linter::docs`], sharing its section renderer
-//! ([`render_rule_section`]) so the two references cannot drift in shape.
-//! [`render_rule_doc`] and [`render_reference_page`] are the single source of
-//! truth shared by the snapshot test (`tests/bib_rule_docs.rs`) and the docs
-//! generator (`examples/docgen.rs`), so the committed
-//! `docs/src/reference/bib-linter-rules.md` and the pinned snapshots can never
-//! diverge from behavior. Every example is linted by the *real* bib driver
-//! ([`demo_diagnostics`]), so the rendered diagnostics and the autofix
-//! before/after always reflect the current rules.
+//! Render the BibTeX rule reference. Share the section format with the
+//! LaTeX reference and lint each example so the generated findings and
+//! fixes reflect actual rule behavior.
 
 use std::path::PathBuf;
 
@@ -19,15 +11,11 @@ use crate::bib::semantic::Model;
 use crate::linter::diagnostic::Diagnostic;
 use crate::linter::docs::{RuleDocSection, render_rule_section};
 
-/// The synthetic path an example snippet is linted under. Every bib rule is
-/// single-file-sound, so one fixed name serves all of them (no per-rule
-/// `example_path` the way path-gated LaTeX rules need).
+/// A single filename suffices because the examples and rules are file-local.
 fn example_path() -> PathBuf {
     PathBuf::from("references.bib")
 }
 
-/// Lint `source` as a self-contained `.bib` file: parse, build the semantic
-/// [`Model`], and run every built-in bib rule.
 pub fn demo_diagnostics(source: &str) -> Vec<Diagnostic> {
     let path = example_path();
     let root = parse(source).syntax();
@@ -35,9 +23,8 @@ pub fn demo_diagnostics(source: &str) -> Vec<Diagnostic> {
     lint_document(&path, &root, &model)
 }
 
-/// Render the reference *section* for a single bib rule: an `## \`id\``
-/// heading, the rule's `description()`, and each example rendered with its live
-/// diagnostics and (for a safe autofix) the after state.
+/// Render one rule and execute its examples to show current diagnostics
+/// and safe fixes.
 pub fn render_rule_doc(rule: &dyn BibRule) -> String {
     let path = example_path();
     render_rule_section(
@@ -54,10 +41,8 @@ pub fn render_rule_doc(rule: &dyn BibRule) -> String {
     )
 }
 
-/// Render the reference section for the bib rule with `id`, or `None` if no
-/// built-in bib rule has that id. Backs `badness lint --explain <rule>` (after
-/// the LaTeX registry misses), reusing the same live-linted rendering as the
-/// docs page.
+/// Use the same rule section for the reference and `badness lint --explain`.
+/// Return `None` if the BibTeX registry has no matching ID.
 pub fn explain_rule(id: &str) -> Option<String> {
     all_rules()
         .iter()
@@ -65,9 +50,7 @@ pub fn explain_rule(id: &str) -> Option<String> {
         .map(|rule| render_rule_doc(rule.as_ref()))
 }
 
-/// The full `bib-linter-rules.md` reference page: a static preamble, one
-/// generated section per rule (registry order), and a static configuration
-/// footer.
+/// Render the complete BibTeX reference in registry order.
 pub fn render_reference_page() -> String {
     let mut out = String::from(PREAMBLE);
     for rule in all_rules() {

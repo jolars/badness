@@ -1,8 +1,8 @@
 //! CLI-level tests for `badness debug format`, the invariant-check command the
 //! smoke-test workflow (`.github/workflows/smoke-test.yml`) drives per file.
 //!
-//! These pin the output contracts the workflow greps — the parenthesized
-//! failure labels, the report header, and the sanitized dump-file names — by
+//! These pin the output contracts the workflow greps - the parenthesized
+//! failure labels, the report header, and the sanitized dump-file names - by
 //! running the real binary (`CARGO_BIN_EXE_badness`). Every invocation passes
 //! `--no-config` so a developer's own `badness.toml` cannot leak in.
 
@@ -78,7 +78,7 @@ fn dump_passes_writes_sanitized_artifact_names() {
 
     assert!(output.status.success(), "stderr: {}", stderr(&output));
     // The stem is the path as passed, sanitized exactly like the workflow's
-    // `sed 's/[^[:alnum:]._-]/_/g'` — this is the artifact-lookup contract.
+    // `sed 's/[^[:alnum:]._-]/_/g'` - this is the artifact-lookup contract.
     let dumps = dir.path().join("dumps");
     let input = std::fs::read_to_string(dumps.join("sub_dir_a_b.tex.idempotency.input.txt"))
         .expect("input dump exists");
@@ -158,17 +158,9 @@ fn trivia_check_counts_skipped_bib_files_separately() {
 #[test]
 fn trivia_check_fires_on_a_known_hybrid() {
     let dir = TempDir::new().unwrap();
-    // A known convergence failure, delta-debugged down from latex3's
-    // `l3packages/xparse/xparse-generic.tex` (one of the `non-fixed-point`
-    // entries in `tests/gate_baselines/*.trivia.txt`): under the
-    // `all-newlines-to-spaces` variant the expl3 layout picks a different set of
-    // statement boundaries, so the formatted perturbed output is not a fixed
-    // point. The trivia check must fail on it — and only under `--checks trivia`,
-    // never `all`, which sees no losslessness or idempotency problem.
-    //
-    // Every layout hybrid is a column-arithmetic accident, so the exact shape is
-    // load-bearing: tidying the braces or renaming the control sequences makes it
-    // converge again. Do not "clean it up" — reduce a fresh corpus failure instead.
+    // The all-newlines-to-spaces variant changes expl3 statement boundaries.
+    // Preserve the exact whitespace because the original formats to a fixed
+    // point while the perturbed variant does not.
     std::fs::write(dir.path().join("hybrid.tex"), HYBRID_TEX).unwrap();
 
     let output = badness(
@@ -219,20 +211,9 @@ fn trivia_check_fires_on_a_known_hybrid() {
 #[test]
 fn trivia_strict_check_fires_where_an_authored_break_is_preserved() {
     let dir = TempDir::new().unwrap();
-    // Two *un-signatured* top-level commands separated by an authored newline.
-    // The residual command-only-line rule keeps that break, but glues the pair
-    // when the same gap is a space — the same bytes to the next parse, so a
-    // read of the lone-newline predicate. The read is sanctioned Tier 2
-    // (preservation-only; the fixed-point argument is on
-    // `line_is_command_only`), but sanctioned or not only the strict survey can
-    // see it. Curated block commands (`\usepackage`, …) no longer reach that
-    // rule — they are intercepted as block-level statements via
-    // `CommandSig::block` — so the probe uses names no signature tier knows,
-    // whose block-ness only the authored break can carry.
-    //
-    // Neither `all` nor `trivia` can see it: both spellings are self-consistent
-    // fixed points that round-trip losslessly, which is the whole reason the
-    // strict oracle earns a CLI surface.
+    // Use unknown commands so signatures cannot force either statement to
+    // be a block. Both inputs are independently idempotent, but the
+    // authored newline is retained only in the newline variant.
     std::fs::write(
         dir.path().join("preserved.tex"),
         "\\zzalpha{a}\n\\zzbeta{b}\nalpha\nbeta gamma\n",
@@ -260,8 +241,8 @@ fn trivia_strict_check_fires_where_an_authored_break_is_preserved() {
         report.contains("### 1. `preserved.tex` (trivia-strict)"),
         "report: {report}"
     );
-    // The reported reproducer must be a localized `flip@…` gap, not one of the
-    // two whole-file bulk variants that are generated first — a mega-line diff
+    // The reported reproducer must be a localized `flip@...` gap, not one of the
+    // two whole-file bulk variants that are generated first - a mega-line diff
     // names no construct.
     assert!(
         report.contains("variants diverged, reported: flip@"),
@@ -269,7 +250,7 @@ fn trivia_strict_check_fires_where_an_authored_break_is_preserved() {
     );
 
     // Neither other check sees it, and no `trivia-strict` label may leak into
-    // `all` — the smoke-test workflow classifies failures by grepping for its
+    // `all` - the smoke-test workflow classifies failures by grepping for its
     // own three labels.
     for checks in ["all", "trivia"] {
         let output = badness(
@@ -320,8 +301,8 @@ fn trivia_strict_check_counts_skipped_bib_files_separately() {
 fn dtx_doc_margin_frame_survives_reflow() {
     let dir = TempDir::new().unwrap();
     // A `.dtx` whose documentation prose sits either side of a margin-framed
-    // `macrocode` chunk holding expl3 code. Reflow — now the default for every
-    // file kind — must not join the `%    \begin{macrocode}` frame line onto the
+    // `macrocode` chunk holding expl3 code. Reflow - now the default for every
+    // file kind - must not join the `%    \begin{macrocode}` frame line onto the
     // prose above it: the frame's `%` would leave column 0, stop being a comment
     // at package-load time, and the next pass would not parse. Both checks pass.
     std::fs::write(
@@ -352,18 +333,9 @@ fn dtx_doc_margin_frame_survives_reflow() {
     }
 }
 
-/// The reduced hybrid behind [`trivia_check_fires_on_a_known_hybrid`]. Kept as a
-/// literal so the exact whitespace survives editing.
-///
-/// Fuzz-reduced from the `\exp_after:wN`-chain family that survives the arity
-/// migration (`l3fp-trig.dtx` and kin — the reduction is of the *family*, not
-/// of a baseline entry: those files re-fill to a fixed point whole, which is
-/// why none of them is recorded in `tests/gate_baselines`. The previous
-/// xparse-generic reduction, and each subsequent corpus carve, converged as
-/// structural argument ownership stabilized more shapes). Every head is
-/// `w`-underivable, so both lines are fallback statements; the greedy refill
-/// of the `all-newlines-to-spaces` variant lands the mid-line groups at
-/// widths the next pass segments differently.
+/// This fixture needs fallback expl3 heads and exact whitespace. With
+/// newlines replaced by spaces, the first refill puts groups at widths
+/// that the next pass segments differently.
 const HYBRID_TEX: &str = r#"\ExplSyntaxOn
 {
 \module_aux:w { \scan_stop: }

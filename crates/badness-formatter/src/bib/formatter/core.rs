@@ -1,46 +1,19 @@
-//! The BibTeX formatter entry points and the CST → [`Ir`] lowering.
+//! BibTeX-specific lowering for the shared layout engine.
 //!
-//! This module supplies BibTeX-specific lowering for the shared Wadler-style
-//! layout engine.
+//! Entry types and field names are lowercased. Citation keys retain their
+//! spelling because they are case sensitive. Field order is independent
+//! of entry-type validation.
 //!
-//! The BibTeX-specific style is fixed:
-//! - **Case:** entry types and field names are lowercased; cite keys are preserved
-//!   verbatim (case-sensitive identifiers); `@string` macro names are preserved
-//!   (BibTeX references them case-insensitively, so changing case is cosmetic).
-//! - **Layout:** one field per line, the field block indented one `indent_width`
-//!   step, the opening delimiter trailing the header and the closing delimiter
-//!   flush; normally one blank line between top-level blocks. A structured lint
-//!   directive stays adjacent to the entry or region boundary it governs.
-//! - **`=` alignment:** field names are padded to the longest field name in the entry.
-//! - **Field order:** a shared title-first sequence, with unlisted fields alphabetized
-//!   afterward. Entry-type validation does not determine display order.
-//! - **Value delimiters:** in a regular field, a top-level `"…"` value piece is
-//!   rewritten to `{…}` when safe (balanced inner braces). A bare `LITERAL` (a macro
-//!   reference or a number) is **never** wrapped — that would change its meaning —
-//!   and a `Verbatim`-category value (`url`, `doi`, `eprint`, `file`) is never
-//!   reshaped. `@string` and `@preamble` values are also left as authored (their
-//!   conventional quoting is kept). `#` concatenation structure is preserved,
-//!   normalized to ` # `.
-//! - **Value reflow:** a long single-piece value is wrapped to `line_width` with a
-//!   hanging indent under the `=`, gated by field category (a *correctness* boundary,
-//!   not a preference — `line_width` alone tunes it). `Literal` prose (`title`,
-//!   `abstract`, …) reflows at any inter-word whitespace; a `Name` value
-//!   (`author`/`editor`) reflows **only** at top-level ` and ` boundaries, breaking
-//!   *after* "and" so the next name starts the continuation line. Verbatim, date,
-//!   concatenated, bare literal, and unescaped-`%` values are not reflowed.
-//! - **Trailing comma:** none after the last field.
-//! - **`%` comments:** an own-line comment travels with the field below it, and an
-//!   end-of-line comment travels with the field on its line. An own-line comment
-//!   past the last field prints just above the closing delimiter. A
-//!   `@string` / `@preamble` / field-less entry that carries a comment has nowhere
-//!   to hang it, so the whole block is emitted verbatim rather than losing it.
+//! Key syntax determines which edits are safe. Quoted pieces in regular
+//! fields can use braces when their inner braces balance. Bare values
+//! must remain bare because they can be string macro references or
+//! numbers. Field categories distinguish prose and names from verbatim
+//! values and dates. Name lists may wrap at top-level `and` separators.
 //!
-//! Protected regions are emitted byte-exact: `@comment` bodies and inter-entry
-//! `JUNK` are spliced through untouched (only the blank-line spacing *around* them
-//! is normalized), the same sanctioned exception as LaTeX verbatim/comments.
-//!
-//! Like the LaTeX formatter, this refuses any input the parser flagged — parsing is
-//! the parser's job, and the formatter never reshapes around a parse error.
+//! Comments and lint directives stay with their entries or fields. A
+//! block with a comment that cannot be attached to a field is reproduced
+//! verbatim. Protected regions, `@comment` bodies, and inter-entry text
+//! also keep their contents. The input must parse without errors.
 
 use std::collections::HashMap;
 
@@ -282,7 +255,7 @@ fn format_suppressions(root: &SyntaxNode) -> (Vec<TextRange>, bool) {
 }
 
 /// State threaded through the lowering: the built-in field/entry DB (consulted for
-/// field categories). `Copy`, like the LaTeX `LowerCtx`. There is no `wrap` field —
+/// field categories). `Copy`, like the LaTeX `LowerCtx`. There is no `wrap` field -
 /// value reflow is driven entirely by the printer's `line_width` and the per-field
 /// category (no per-value wrap mode), so the DB is all the lowering needs.
 #[derive(Clone, Copy)]
@@ -310,7 +283,7 @@ fn lower_block(node: &SyntaxNode, cx: Lower) -> Ir {
     }
 }
 
-/// The open/close delimiter the entry was authored with — `{ }` or `( )` — preserved
+/// The open/close delimiter the entry was authored with - `{ }` or `( )` - preserved
 /// rather than normalized (surprise-free; a "normalize to braces" toggle is a clean
 /// later add). Detected by the presence of an `L_PAREN` among the entry's tokens.
 fn entry_delimiters(entry: &SyntaxNode) -> (&'static str, &'static str) {
@@ -321,7 +294,7 @@ fn entry_delimiters(entry: &SyntaxNode) -> (&'static str, &'static str) {
     if is_paren { ("(", ")") } else { ("{", "}") }
 }
 
-/// A regular entry `@type{key, field, …}`.
+/// A regular entry `@type{key, field, ...}`.
 fn lower_entry(entry: &SyntaxNode, cx: Lower) -> Ir {
     let etype = ast::entry_type(entry).unwrap_or_default().to_lowercase();
     let key = ast::cite_key(entry)
@@ -340,7 +313,7 @@ fn lower_entry(entry: &SyntaxNode, cx: Lower) -> Ir {
         trailing,
     } = place_comments(entry);
 
-    // A keyless and/or fieldless entry stays on a single line: `@misc{key}` — unless
+    // A keyless and/or fieldless entry stays on a single line: `@misc{key}` - unless
     // it carries a comment, which then has no field to bind to and no line to sit on.
     if fields.is_empty() {
         if trailing.is_empty() {
@@ -444,11 +417,11 @@ fn lower_field(field: &SyntaxNode, name_lc: &str, width: usize, last: bool, cx: 
     let prefix = Ir::text(format!("{name_lc}{pad} = "));
     // The value column = `name<pad> = ` width = `width + len(" = ")`. A pure function
     // of the entry's (lowercased) field-name set, so it is recomputed identically on
-    // every run — the hanging indent stays stable under reflow (idempotent).
+    // every run - the hanging indent stays stable under reflow (idempotent).
     let prefix_width = width + " = ".len();
 
-    // Regular fields normalize quotes → braces, except `Verbatim`-category fields
-    // (url/doi/…), whose value is never reshaped.
+    // Regular fields normalize quotes -> braces, except `Verbatim`-category fields
+    // (url/doi/...), whose value is never reshaped.
     let category = cx.db.category(name_lc);
     let normalize = category != FieldCategory::Verbatim;
     let value = match ast::field_value(field) {
@@ -461,21 +434,11 @@ fn lower_field(field: &SyntaxNode, name_lc: &str, width: usize, last: bool, cx: 
     Ir::concat([prefix, value, comma])
 }
 
-/// Lower a field value, reflowing it to `line_width` when the field's category and
-/// shape make wrapping meaning-safe; otherwise fall back to the byte-exact
-/// [`lower_value`]. The guards (in order):
+/// Reflow a single braced or safely braceable value when its field is prose
+/// or a name list. Names wrap only at top-level `and` separators.
 ///
-/// 1. `Verbatim`/`Date` categories never reflow.
-/// 2. A `#`-concatenated value (more than one piece) never reflows — the ` # `
-///    structure is layout, not prose whitespace.
-/// 3. A single bare `LITERAL` (macro reference or number) never reflows — wrapping
-///    would change its meaning.
-/// 4. A single `BRACE_GROUP` (or a `QUOTED` piece that safely rewrites to braces)
-///    reflows: `Literal` as prose, `Name` at ` and ` boundaries only —
-/// 5. …unless the content carries an unescaped `%`. A `%` is an ordinary character
-///    to BibTeX but a *comment* to the LaTeX that finally typesets the value, so
-///    where the line breaks fall decides what is typeset. Reflow moves them, so it
-///    would silently change output.
+/// Keep an unescaped `%` on its authored line. BibTeX passes it through,
+/// but LaTeX treats the rest of that line as a comment.
 fn lower_value_reflowed(
     value: &SyntaxNode,
     normalize: bool,
@@ -543,7 +506,7 @@ fn reflow_prose_value(inner: &str, prefix_width: usize) -> Ir {
 /// boundaries only ([`split_top_level_and`]); each whole name is an unbreakable atom.
 /// The separator carries the literal " and" followed by an [`Ir::Line`], so the fill
 /// breaks *after* "and" (it stays at the line end; the next name starts the
-/// continuation line). A single name (or none) emits intact — there is no structural
+/// continuation line). A single name (or none) emits intact - there is no structural
 /// break point. Outer braces and the hanging indent match [`reflow_prose_value`].
 fn reflow_name_value(inner: &str, prefix_width: usize) -> Ir {
     let names = split_top_level_and(inner);
@@ -594,7 +557,7 @@ fn quoted_inner_if_safe(piece: &SyntaxNode, normalize: bool) -> Option<String> {
 }
 
 /// Split prose into reflowable words at **brace-/math-depth-0 whitespace runs**. A
-/// token that spans a `{…}` group or a `$…$` math span stays one unbreakable atom, so
+/// token that spans a `{...}` group or a `$...$` math span stays one unbreakable atom, so
 /// inner braces never straddle a wrap and math is never broken mid-formula. Every
 /// whitespace run (space, newline, or newline+indent) collapses to a single break, so
 /// a value the formatter already wrapped re-splits into the identical word list
@@ -643,7 +606,7 @@ fn split_brace_aware(s: &str) -> Vec<String> {
 }
 
 /// Split a `Name` value into whole names at top-level ` and ` boundaries. Tokenizes
-/// with [`split_brace_aware`] (so an "and" inside braces — `{Barnes and Noble}` — is
+/// with [`split_brace_aware`] (so an "and" inside braces - `{Barnes and Noble}` - is
 /// part of one atom and never a separator), then groups the words into names,
 /// closing the current name at each standalone `and` token. Each name's words rejoin
 /// with single spaces, normalizing source hard-wraps inside the list. An empty
@@ -668,7 +631,7 @@ fn split_top_level_and(s: &str) -> Vec<String> {
 }
 
 /// `@string{name = value}` on a single line. Both the macro name and the value are
-/// preserved as authored — the value is *not* quote→brace normalized, since `@string`
+/// preserved as authored - the value is *not* quote->brace normalized, since `@string`
 /// definitions conventionally use quotes and rebracing them reads oddly (e.g.
 /// `@string{jan = "January"}` stays quoted rather than becoming `{January}`).
 fn lower_string_entry(entry: &SyntaxNode) -> Ir {
@@ -694,7 +657,7 @@ fn lower_string_entry(entry: &SyntaxNode) -> Ir {
 }
 
 /// `@preamble{value}` on a single line. The value is preserved as authored (not
-/// quote→brace normalized): a quoted preamble such as `"\newcommand{\x}{}"` stays
+/// quote->brace normalized): a quoted preamble such as `"\newcommand{\x}{}"` stays
 /// quoted rather than becoming the visually odd double-braced `{{\newcommand{\x}{}}}`.
 fn lower_preamble_entry(entry: &SyntaxNode) -> Ir {
     let etype = ast::entry_type(entry).unwrap_or_default().to_lowercase();
@@ -719,7 +682,7 @@ fn lower_preamble_entry(entry: &SyntaxNode) -> Ir {
 
 /// A field value: its `LITERAL` / `QUOTED` / `BRACE_GROUP` pieces joined by ` # `
 /// (concatenation structure preserved, spacing normalized). `normalize` enables the
-/// quote→brace rewrite of `QUOTED` pieces; callers pass `false` to leave a value's
+/// quote->brace rewrite of `QUOTED` pieces; callers pass `false` to leave a value's
 /// delimiters exactly as authored (`@string` / `@preamble` values).
 fn lower_value(value: &SyntaxNode, normalize: bool) -> Ir {
     let pieces = value
@@ -736,7 +699,7 @@ fn lower_value(value: &SyntaxNode, normalize: bool) -> Ir {
 
 fn lower_value_piece(piece: &SyntaxNode, normalize: bool) -> Ir {
     match piece.kind() {
-        // A bare macro reference or number — never wrapped (wrapping would change
+        // A bare macro reference or number - never wrapped (wrapping would change
         // its meaning). It is a single token, so it carries no newline.
         SyntaxKind::LITERAL => Ir::text(piece.to_string()),
         // An already-braced group: emitted byte-exact (may span lines).
@@ -747,11 +710,11 @@ fn lower_value_piece(piece: &SyntaxNode, normalize: bool) -> Ir {
     }
 }
 
-/// Lower a `QUOTED` value piece, rewriting `"…"` → `{…}` when `normalize` is set and
+/// Lower a `QUOTED` value piece, rewriting `"..."` -> `{...}` when `normalize` is set and
 /// the conversion is safe. SAFE requires the quoted content's braces to be balanced,
 /// so the result is a well-formed group with identical meaning (`"` is an ordinary
-/// character inside braces, so any inner `"` survives). Otherwise — and whenever
-/// `normalize` is `false` (verbatim fields, `@string` / `@preamble`) — the piece is
+/// character inside braces, so any inner `"` survives). Otherwise - and whenever
+/// `normalize` is `false` (verbatim fields, `@string` / `@preamble`) - the piece is
 /// emitted verbatim.
 fn lower_quoted(piece: &SyntaxNode, normalize: bool) -> Ir {
     let raw = piece.to_string();
@@ -766,7 +729,7 @@ fn lower_quoted(piece: &SyntaxNode, normalize: bool) -> Ir {
     Ir::verbatim(raw)
 }
 
-/// Whether `s` contains a `%` that LaTeX would read as starting a comment — i.e. one
+/// Whether `s` contains a `%` that LaTeX would read as starting a comment - i.e. one
 /// not escaped as `\%`. A preceding `\\` is itself an escaped backslash, so the `%` in
 /// `\\%` is live.
 fn has_unescaped_percent(s: &str) -> bool {
@@ -822,7 +785,7 @@ mod tests {
 
     #[test]
     fn glues_braced_and_math_spans() {
-        // A `{…}` group and a `$…$` span never split, so inner braces and math stay
+        // A `{...}` group and a `$...$` span never split, so inner braces and math stay
         // intact across a wrap.
         assert_eq!(
             split_brace_aware("a {Protected group} b"),

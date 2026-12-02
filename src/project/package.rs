@@ -3,8 +3,8 @@
 //! LaTeX assembles a document's macro vocabulary by loading a class and packages:
 //! `\usepackage`/`\RequirePackage` pull in a `.sty`; `\documentclass`/`\LoadClass`/
 //! `\LoadClassWithOptions` pull in a `.cls`. This is the load-graph analog of the
-//! source-include extraction in [`super::include`] — the same shape, with different
-//! commands and default extensions — and it resolves **local** `.sty`/`.cls` only.
+//! source-include extraction in [`super::include`] - the same shape, with different
+//! commands and default extensions - and it resolves **local** `.sty`/`.cls` only.
 //! There is no kpathsea/TEXMF search: a name like `amsmath` simply stays unresolved
 //! unless a sibling `amsmath.sty` is itself an analyzed member.
 //!
@@ -14,7 +14,7 @@
 //! [`crate::project::graph::PackageGraph::build`]. When no generated `.sty`/`.cls`
 //! is a member, resolution falls back to the package's literate `.dtx` source (see
 //! [`dtx_source_of`]); the generated file is preferred when both exist. Options
-//! (`\usepackage[opt]{name}`) are not modeled here — `nth_group_text` reads the
+//! (`\usepackage[opt]{name}`) are not modeled here - `nth_group_text` reads the
 //! `{name}` group and skips the `[opt]` optional, and the load graph never needs
 //! them.
 
@@ -69,7 +69,7 @@ pub enum PackageTarget {
     Dynamic,
 }
 
-/// A load edge stripped of its byte range — the part the cross-file graph depends
+/// A load edge stripped of its byte range - the part the cross-file graph depends
 /// on. Carries no positional data, so a body edit that merely shifts a command's
 /// offset leaves it unchanged and the package-graph memo holds (the firewall this
 /// feeds). It also satisfies `salsa::SalsaValue`, which [`PackageEdge`] cannot because
@@ -103,8 +103,8 @@ impl PackageEdge {
 /// Collect package/class load edges in `root`. `base_dir` is the directory of the
 /// file being scanned; relative literal targets are resolved against it.
 ///
-/// Like [`super::include::collect_include_edges`] this walks the whole tree — a
-/// `\RequirePackage` is valid anywhere in a `.sty`/`.cls`, not just the preamble —
+/// Like [`super::include::collect_include_edges`] this walks the whole tree - a
+/// `\RequirePackage` is valid anywhere in a `.sty`/`.cls`, not just the preamble -
 /// so any recognized command in the CST is a candidate edge.
 pub fn collect_package_edges(root: &SyntaxNode, base_dir: Option<&Path>) -> Vec<PackageEdge> {
     root.descendants()
@@ -114,7 +114,7 @@ pub fn collect_package_edges(root: &SyntaxNode, base_dir: Option<&Path>) -> Vec<
 }
 
 /// Like [`collect_package_edges`] but projected onto range-free
-/// [`PackageEdgeKey`]s — the form the cross-file graph query consumes.
+/// [`PackageEdgeKey`]s - the form the cross-file graph query consumes.
 pub fn collect_package_edge_keys(
     root: &SyntaxNode,
     base_dir: Option<&Path>,
@@ -135,8 +135,8 @@ fn package_edges_of(command: &SyntaxNode, base_dir: Option<&Path>) -> Vec<Packag
         return Vec::new();
     };
     // `\string\usepackage{tikz}` (typically inside a `\message`/`\typeout` string)
-    // names the load command as *text* — `\string` renders the next control word
-    // literally, expanding nothing — so it pulls in no package. Suppress the edge so
+    // names the load command as *text* - `\string` renders the next control word
+    // literally, expanding nothing - so it pulls in no package. Suppress the edge so
     // it cannot masquerade as a real (or duplicate) load.
     if preceded_by_string(command) {
         return Vec::new();
@@ -186,7 +186,7 @@ fn package_edges_of(command: &SyntaxNode, base_dir: Option<&Path>) -> Vec<Packag
 /// Whether `command`'s control word is the token immediately following a `\string`
 /// (across only trivia). `\string\usepackage` makes the load a printed name, not a
 /// real load; `\string` affects exactly the next token, so only intervening
-/// whitespace/comments — never other content — count as "immediately after".
+/// whitespace/comments - never other content - count as "immediately after".
 fn preceded_by_string(command: &SyntaxNode) -> bool {
     let Some(first) = command.first_token() else {
         return false;
@@ -219,7 +219,7 @@ pub struct OptionArg {
 
 /// The literal options of `command`'s first `[...]`, split on commas. `None`
 /// when there is no optional at all, or when it holds non-literal content (any
-/// child node — a macro or group makes the whole bracket dynamic, matching
+/// child node - a macro or group makes the whole bracket dynamic, matching
 /// [`nth_group_text`]'s posture). Empty segments (`[,]`, `[ ]`) are dropped, so
 /// `Some(vec![])` means "an options bracket with nothing usable in it".
 ///

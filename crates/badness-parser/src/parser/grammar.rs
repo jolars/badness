@@ -89,7 +89,7 @@ const PARSER_STEP_LIMIT: u32 = 15_000_000;
 enum Block {
     /// The whole document; ends at EOF.
     Document,
-    /// An environment body; ends at the next `\end` (any name — the caller
+    /// An environment body; ends at the next `\end` (any name -- the caller
     /// checks the name and decides whether to consume it).
     Environment,
     /// A `.dtx` `macrocode` body: macro code, so a bare `\end` in the code is a
@@ -154,27 +154,13 @@ struct Parser<'t> {
     /// The cursor position at the last [`Self::step`] tick; the budget resets
     /// whenever `pos` has advanced past it (i.e. real progress was made).
     last_step_pos: std::cell::Cell<usize>,
-    /// One entry per lexically enclosing math body (`$…$`, `\[…\]`, `\(…\)`,
-    /// math environments), innermost last, holding that level's *flavor*:
-    /// `true` for a `$…$`/`$$…$$` (dollar-delimited) level, `false` for
-    /// `\[…\]`/`\(…\)` and math environments.
+    /// Stack of enclosing math regions, innermost last. `true` means
+    /// dollar-delimited math, where a top-level `$` closes the region.
     ///
-    /// Its **depth** ([`Self::in_math`]) is read where the `math` routing flags
-    /// threaded through the grammar are not enough: it *persists* into the
-    /// text-mode body of an unknown environment nested inside math
-    /// (`\[ … \begin{myaligned} … \]`), where the grammar can't verify the body
-    /// is math but the enclosing delimiters are a static lexical fact, and
-    /// optional-argument attachment uses it to treat a spaced `[` as content
-    /// (see [`Self::attach_arguments`]).
-    ///
-    /// Its **last entry** ([`Self::enclosing_math_is_dollar`]) is read by
-    /// [`Self::bracket_closes_before_math_end`]: inside dollar math a `$` is the
-    /// closer (a boundary), whereas inside `\[…\]` a `$` opens a genuine nested
-    /// inline region (`\inferrule*[right=$\Pi$-eq]`), so the two must be scanned
-    /// differently.
-    ///
-    /// Not every `MATH` node pushes here: [`Self::left_right`] opens one without
-    /// a push, because a `\left…\right` always sits inside math already.
+    /// This lexical state persists into unknown environments even when their
+    /// bodies use text parsing. Bracket attachment still needs to know that
+    /// it is inside math there. A `\left...\right` pair inherits the current
+    /// region.
     math_dollar: Vec<bool>,
     /// True while parsing the attached arguments of a definition-body command
     /// ([`is_definition_body_command`], issues #45/#55). Those groups are
@@ -187,7 +173,7 @@ struct Parser<'t> {
     in_def_body: bool,
     /// Environment names whose `\begin` the brace-group gate demoted to a plain
     /// command ([`Self::environment_escapes_group`]). Their `\end` is then an
-    /// orphan by construction — the gate removed its partner, not the author — so
+    /// orphan by construction -- the gate removed its partner, not the author -- so
     /// [`Self::end_orphans_a_demoted_begin`] demotes it in the same way instead of
     /// letting it unwind (and falsely un-close) every enclosing environment.
     demoted_envs: std::collections::HashSet<String>,
@@ -216,8 +202,8 @@ struct Parser<'t> {
     macrocode_end: Option<usize>,
     /// Brace tokens inside the current `macrocode` body with no match within
     /// the chunk. A `macrocode` chunk is macro code: a definition regularly
-    /// opens a `{` in one chunk and closes it in a later one (`\def\foo#1{%` …
-    /// frame … `bar}`), so an unmatched brace is an ordinary token — no
+    /// opens a `{` in one chunk and closes it in a later one (`\def\foo#1{%` ...
+    /// frame ... `bar}`), so an unmatched brace is an ordinary token -- no
     /// `GROUP`, no unclosed/unmatched diagnostic. Matched pairs still parse as
     /// groups. Computed per chunk by [`Self::macrocode_body`].
     plain_braces: std::collections::HashSet<usize>,
@@ -227,9 +213,9 @@ struct Parser<'t> {
     /// expl3 catcode-mode toggle tokens, ascending: `(token index, state after
     /// the toggle)`. The same fixed toggle set the lexer flips
     /// ([`expl_toggle`]), pre-scanned once so [`Self::in_expl_region`] is a
-    /// binary search. An expl3 region is *code* — token lists pass
-    /// `\begin`/`\end` around as data (`\tl_set:Nn { \begin{longtable} … }`,
-    /// issue #60) — so inside one, `\begin`/`\end` parse as plain commands
+    /// binary search. An expl3 region is *code* -- token lists pass
+    /// `\begin`/`\end` around as data (`\tl_set:Nn { \begin{longtable} ... }`,
+    /// issue #60) -- so inside one, `\begin`/`\end` parse as plain commands
     /// exactly as in a definition body ([`Self::plain_env`]). `.dtx` doc-margin
     /// lines are exempt: a region regularly spans macrocode chunks, and the
     /// doc-layer markup between them (`\begin{macro}`, the frames) must keep
@@ -238,8 +224,8 @@ struct Parser<'t> {
     /// The `.dtx` doc-margin lines, as `(first DOC_MARGIN on the line, the line's
     /// terminating NEWLINE)`, ascending and disjoint. Pre-scanned once so
     /// [`Self::on_doc_margin_line`] is a binary search rather than a walk back to
-    /// the previous newline. **Empty for every non-`.dtx` file** — only that lexer
-    /// mode emits `DOC_MARGIN` — so the predicate costs nothing there.
+    /// the previous newline. **Empty for every non-`.dtx` file** -- only that lexer
+    /// mode emits `DOC_MARGIN` -- so the predicate costs nothing there.
     doc_margin_lines: Vec<(usize, usize)>,
     /// Token indices of the `CONTROL_WORD`s that are *live* conditional openers:
     /// `\if`-prefixed, not one of the brace-argument `if*` macros, and not
@@ -249,11 +235,8 @@ struct Parser<'t> {
     /// the recursive-descent walk cannot carry, and because both
     /// [`Self::element`] and [`Self::conditional_pairs`] need the same verdict.
     ///
-    /// Openers inside an expl3 region are excluded outright: in-region layout is
-    /// the formatter's, owned through `semantic::expl3`'s statement segmentation
-    /// (`AGENTS.md`, expl3 code formatting), and a `CONDITIONAL` node there would
-    /// contend with it. The exclusion also keeps the `\else:`/`\or:`/`\fi:`
-    /// spellings out of scope. Recognition itself is shared with the linter's
+    /// Skip openers in expl3 regions because the formatter segments their
+    /// statements. Recognition itself is shared with the linter's
     /// `ConditionalIndex` ([`conditional::OpenerScan`]) so the two cannot drift.
     conditional_openers: std::collections::HashSet<usize>,
     /// Dollar tokens in a `\def`-family parameter text. TeX reads these as
@@ -261,8 +244,8 @@ struct Parser<'t> {
     /// Pre-scanned once because a false opener can otherwise pair with a later
     /// definition's delimiter and swallow both bodies (issue #129).
     def_parameter_dollars: std::collections::HashSet<usize>,
-    /// Token indices of *environment-alias openers* — bare control words whose
-    /// definition body is exactly `\begin{X}` — mapped to the target environment
+    /// Token indices of *environment-alias openers* -- bare control words whose
+    /// definition body is exactly `\begin{X}` -- mapped to the target environment
     /// `X` (issue #109). Pre-scanned in [`Self::new`] for the same reason as
     /// [`Self::conditional_openers`]: the definee filter is a running state over
     /// the stream that the recursive walk cannot carry.
@@ -274,10 +257,10 @@ struct Parser<'t> {
     /// reaches [`Self::element`] as an ordinary sibling command at brace depth 0
     /// with `in_macro_code` false. Unfiltered, the dispatch fires on it, the scan
     /// finds `\def\eea`'s definee at the same depth, and the two *definition lines*
-    /// pair into an `ENVIRONMENT` — lossless and silent, but layout is destroyed.
+    /// pair into an `ENVIRONMENT` -- lossless and silent, but layout is destroyed.
     /// `\let\oldbea\bea` is the same failure one slot over: the *source* operand
     /// is a mention, not a call, and left live it pairs with a later `\eea` and
-    /// swallows the prose in between. The braced `\newcommand{\bea}{…}` form is
+    /// swallows the prose in between. The braced `\newcommand{\bea}{...}` form is
     /// covered by `in_def_body` instead. Expl3 regions are excluded outright, as
     /// for conditionals.
     alias_openers: std::collections::HashMap<usize, SmolStr>,
@@ -287,7 +270,7 @@ struct Parser<'t> {
     /// mapped to that `X` (issue #117).
     ///
     /// A begin alias stands in for `\begin{X}`, so what closes it is whatever
-    /// closes an `X` — a closer alias, and equally the `\end{X}` an author
+    /// closes an `X` -- a closer alias, and equally the `\end{X}` an author
     /// writes out. Kept a separate map from [`Self::alias_closers`] because the
     /// two are consumed differently: this one's token is a `\end` carrying a
     /// `NAME_GROUP`, so [`Self::alias_environment`] emits the same two-token
@@ -301,59 +284,31 @@ struct Parser<'t> {
     /// The largest index in [`Self::alias_closers`] or
     /// [`Self::literal_alias_closers`], or `None` when the file has neither.
     /// [`Self::alias_closer`] can only ever return an index in one of those two
-    /// maps, so this bounds its forward scan — which is what keeps a file of
+    /// maps, so this bounds its forward scan -- which is what keeps a file of
     /// openers that never pair linear instead of quadratic.
     last_alias_closer: Option<usize>,
-    /// The `last_alias_closer` treatment, generalized (`TODO.md`, container
-    /// stack C0): each shape gate succeeds only at one closer token shape, so
-    /// truncating its scan at the last occurrence of that shape is
-    /// verdict-preserving — past it, every path is a refusal, whether by anchor
-    /// or by running out of range — and a file with none refuses without
-    /// scanning at all. Recording may *over*-approximate (a `\fi` inside an
-    /// expl3 region, a `\right` inside a brace group): a bound only needs to be
-    /// at or past the last index that could ever succeed.
-    ///
-    /// This one is the last `]`, bounding [`Self::bracket_closes_in_text`] and
-    /// [`Self::bracket_closes_before_math_end`].
+    /// Last possible `]` closer for text and math bracket gates. A gate can
+    /// stop at the last token with the required shape without changing its
+    /// verdict. The token need not pass the gate's other checks.
     last_r_bracket: Option<usize>,
-    /// Last `\]` — bounds [`Self::delim_math_closes`] for a `\[` opener.
+    /// Last `\]` -- bounds [`Self::delim_math_closes`] for a `\[` opener.
     last_display_math_closer: Option<usize>,
-    /// Last `\)` — bounds [`Self::delim_math_closes`] for a `\(` opener.
+    /// Last `\)` -- bounds [`Self::delim_math_closes`] for a `\(` opener.
     last_inline_math_closer: Option<usize>,
-    /// Last `\right` — bounds [`Self::left_right_closes`].
+    /// Last `\right` -- bounds [`Self::left_right_closes`].
     last_right: Option<usize>,
-    /// Last `}` — bounds [`Self::environment_escapes_group`], whose only `true`
-    /// is a `}` at depth 0. Rarely effective (every `\begin{…}` opener carries a
-    /// `}` in its own name group, so this index usually sits near EOF), but
-    /// sound and free; the gate's residual quadratic shape is recorded in
-    /// `TODO.md` (container stack, C2).
+    /// Last `}`, which bounds [`Self::environment_escapes_group`]. An opener's
+    /// own name group usually puts a closing brace near the end of the file.
     last_r_brace: Option<usize>,
-    /// Last `\fi`-flavored flow word — bounds [`Self::conditional_closer`].
+    /// Last `\fi`-flavored flow word -- bounds [`Self::conditional_closer`].
     last_fi: Option<usize>,
-    /// Last `$` — bounds [`Self::dollar_closes`]. The weakest of these bounds by
-    /// construction, since this gate's closer is its opener's own token kind: in
-    /// the adversarial shape (a file of `$` openers) the last one *is* an
-    /// opener, so the bound cuts nothing. Recorded anyway, because the driver's
-    /// contract is that every gate names the last index that could settle an
-    /// entry, and a file whose `$`s all sit before a long tail does get the cut.
+    /// Last `$`, which bounds [`Self::dollar_closes`] when there is a dollar-free
+    /// tail. Openers and closers share the same token kind.
     last_dollar: Option<usize>,
-    /// The most recent `ConditionalGate` batch ([`Self::gate_batch`]),
-    /// memoized with the walk state its scan read. A lookup hits only when
-    /// that key matches the walk's current state *and* the queried opener was
-    /// settled by the batch; anything else re-batches from the queried opener.
-    /// One slot is all the reuse there is: [`Self::element`] queries each
-    /// opener once, in ascending order, under a stable state between
-    /// re-batches. `RefCell` because the gate is `&self` — the pattern the
-    /// alias gate's pre-batch memo used, with a map of settled openers where
-    /// that one kept a single verdict.
+    /// Conditional gate verdicts keyed by the walk state at the time of the
+    /// scan. One batch suffices because the walk visits openers in order.
     conditional_batch: std::cell::RefCell<Option<GateBatch>>,
-    /// Tokens visited by the shape-gate scans, summed over the whole parse. A
-    /// measurement hook for the linearity regression tests in this file's
-    /// `mod tests` — never a budget (`TODO.md` rejects scan budgets as
-    /// hard-coded special cases). `Cell` because the gates take `&self`, and
-    /// `cfg(test)` because the counter is pure measurement: ticking it once per
-    /// scanned token is a real cost in the driver's hottest loop, paid for
-    /// nothing in a release build.
+    /// Counts tokens visited by shape gates so tests can detect quadratic scans.
     #[cfg(test)]
     scan_work: std::cell::Cell<usize>,
     /// The `EnvGate` twin of [`Self::conditional_batch`]. Its verdicts are
@@ -361,37 +316,32 @@ struct Parser<'t> {
     /// pre-checks (the group depth, the `.dtx` doc-margin exemption) are applied
     /// at query time, so a batch entry never carries them.
     env_batch: std::cell::RefCell<Option<GateBatch>>,
-    /// The `AliasGate` twin of [`Self::conditional_batch`]. Both
-    /// [`Self::starts_block_env`] and the [`Self::element`] dispatch ask about
-    /// the same opener at the same cursor position, so even before the batch
-    /// settled its neighbors this slot was load-bearing: without it every
-    /// opener paid for its walk twice.
+    /// Shares a scan between block detection and element dispatch, which ask
+    /// about the same alias opener.
     alias_batch: std::cell::RefCell<Option<GateBatch>>,
     /// The `LeftRightGate` twin of [`Self::conditional_batch`]. Its openers
-    /// nest densely — a `\left` whose `\right` the walk cannot reach is retried
-    /// as a plain command and every `\left` after it asked in turn — so the
+    /// nest densely -- a `\left` whose `\right` the walk cannot reach is retried
+    /// as a plain command and every `\left` after it asked in turn -- so the
     /// batch is what keeps a run of them from being quadratic.
     left_right_batch: std::cell::RefCell<Option<GateBatch>>,
-    /// The `TextBracketGate` twin of [`Self::conditional_batch`]. A `[` the
-    /// gate refuses stays an ordinary token the walk steps over, and the next
-    /// command-abutting `[` is asked in turn, so a run of them re-scanned per
-    /// opener before the batch.
+    /// Shares a scan across adjacent command-abutting brackets. When the gate
+    /// demotes one `[`, the walk resumes at the next candidate.
     text_bracket_batch: std::cell::RefCell<Option<GateBatch>>,
     /// The paragraph-permissive text-bracket twin. It stays separate because
     /// paragraph anchoring is part of a batch's policy, not its walk-state key.
     long_text_bracket_batch: std::cell::RefCell<Option<GateBatch>>,
-    /// The `MathBracketGate` twin, keyed like the others — including on the
+    /// The `MathBracketGate` twin, keyed like the others -- including on the
     /// enclosing math's flavor, which this gate alone reads (`WalkKey`).
     math_bracket_batch: std::cell::RefCell<Option<GateBatch>>,
     /// The arity-directed expl3 scan's matching-brace table
-    /// ([`expl3::BraceMatches`]). Not a gate batch — it settles *pairings*
-    /// rather than verdicts — but the same trade for the same reason: nested
+    /// ([`expl3::BraceMatches`]). Not a gate batch -- it settles *pairings*
+    /// rather than verdicts -- but the same trade for the same reason: nested
     /// call sites ask about spans their enclosing ones already covered.
     brace_matches: std::cell::RefCell<Option<expl3::BraceMatches>>,
     /// Token index of the alias closer bounding the environment body currently
     /// being parsed, if any. Saved and restored around the body in
-    /// [`Self::alias_environment`]. An alias environment has no `\end{…}` to stop
-    /// at, so this positional bound is what terminates it — read by
+    /// [`Self::alias_environment`]. An alias environment has no `\end{...}` to stop
+    /// at, so this positional bound is what terminates it -- read by
     /// [`Self::at_block_end`], [`Self::trivia_run_is_separator`], and
     /// [`Self::binding_run`].
     alias_end: Option<usize>,
@@ -399,9 +349,9 @@ struct Parser<'t> {
     /// `statementBody` body ([`ParseCtx::is_statement_environment`], the
     /// TikZ/pgf picture family), so [`Self::parse_block`]'s run loop wraps each
     /// run up to a top-level `;`-carrying `WORD` in a `STATEMENT` node. Saved
-    /// and restored around every environment body — a nested non-statement
+    /// and restored around every environment body -- a nested non-statement
     /// environment turns it off for its own body, a nested `scope` turns it
-    /// back on — and never inherited by a `group()`/`conditional()` element
+    /// back on -- and never inherited by a `group()`/`conditional()` element
     /// loop, which is what keeps recognition to the body's own top level.
     in_statement_body: bool,
 }
@@ -462,8 +412,8 @@ impl<'t> Parser<'t> {
     }
 
     /// The conditional divider or closer at token `idx`, if any. Flow words are
-    /// classified from the name alone — `\else`/`\or`/`\fi` are never anything
-    /// else — but never inside an expl3 region, where the openers are excluded
+    /// classified from the name alone -- `\else`/`\or`/`\fi` are never anything
+    /// else -- but never inside an expl3 region, where the openers are excluded
     /// too (see [`Self::conditional_openers`]).
     ///
     /// Total in `idx`: `Parser::pos` is one past the last token at EOF, and
@@ -491,7 +441,7 @@ impl<'t> Parser<'t> {
     /// Answered from the pre-scanned [`Self::doc_margin_lines`], the same posture
     /// as [`Self::in_expl_region`]. This used to walk back to the preceding
     /// `NEWLINE`, justified by doc lines being short and [`Self::in_macro_code`]
-    /// reaching it only for a token already inside an expl3 region — but
+    /// reaching it only for a token already inside an expl3 region -- but
     /// [`Self::doc_margin_exempt`] calls it *unconditionally*, and that runs from
     /// [`Self::environment_escapes_group`] and its `\end` mirror for every
     /// `\begin`/`\end` in the file. On a document written as one long line the
@@ -499,7 +449,7 @@ impl<'t> Parser<'t> {
     fn on_doc_margin_line(&self, idx: usize) -> bool {
         // The candidate is the last line whose margin opens strictly before
         // `idx`; the lines are disjoint, so no earlier one can reach. It reaches
-        // when `idx` is still on it — at or before its terminating newline, which
+        // when `idx` is still on it -- at or before its terminating newline, which
         // is where the backward scan would have stopped.
         let n = self.doc_margin_lines.partition_point(|&(m, _)| m < idx);
         n > 0 && self.doc_margin_lines[n - 1].1 >= idx
@@ -510,14 +460,14 @@ impl<'t> Parser<'t> {
     /// mirror): it sits on a documentation line *and* every group open around it
     /// was opened by the code layer.
     ///
-    /// The exemption exists for braces the *code* layer stranded — a
+    /// The exemption exists for braces the *code* layer stranded -- a
     /// `\iffalse{\fi` editor-balance hack, a `` \char`{ `` constant, a
-    /// catcode-swapped region — which keep a group open for the rest of the
+    /// catcode-swapped region -- which keep a group open for the rest of the
     /// file and would otherwise unnest the whole doc layer behind them. A
     /// group the documentation layer opened itself is not stranded: it is right
     /// there on a doc line, so a `\begin`/`\end` inside it really is inside it
     /// and the gates apply as they do in code (theorem.dtx's
-    /// `% \def\deflist#1{\begin{list}…}` / `% \def\enddeflist{\end{list}}`
+    /// `% \def\deflist#1{\begin{list}...}` / `% \def\enddeflist{\end{list}}`
     /// split definition, issue #71).
     fn doc_margin_exempt(&self, idx: usize) -> bool {
         self.on_doc_margin_line(idx)
@@ -532,8 +482,8 @@ impl<'t> Parser<'t> {
     /// ([`Self::demoted_envs`]) and no environment of that name is open here.
     ///
     /// The gate turns a `\begin` into a plain command, and a lone `\end` then
-    /// unwinds every enclosing environment on its way to the root — one gated
-    /// `\begin` inside a `\lowercase{…}` group un-closes the whole `document`
+    /// unwinds every enclosing environment on its way to the root -- one gated
+    /// `\begin` inside a `\lowercase{...}` group un-closes the whole `document`
     /// (amsldoc.tex, issue #71). Demoting the `\end` too keeps the gate's two
     /// halves consistent. A genuine typo (`\end{itemiz}`) is untouched: nothing
     /// demoted that name, so it stays a stray `\end`.
@@ -550,14 +500,13 @@ impl<'t> Parser<'t> {
     /// True when token `idx` sits in *macro code*: inside a definition body
     /// (issues #45/#55) or inside an expl3 region (issue #60; `.dtx` doc-margin
     /// lines exempt, see [`Self::expl_toggles`]). There `\begin`/`\end` are
-    /// plain commands that need not pair, and an orphan `\]`/`\)` is data
-    /// (`AGENTS.md` decision #1).
+    /// plain commands that need not pair, and an orphan `\]` or `\)` is data.
     fn in_macro_code(&self, idx: usize) -> bool {
         self.in_def_body || (self.in_expl_region(idx) && !self.on_doc_margin_line(idx))
     }
 
-    /// True when the cursor sits lexically inside a math body — including inside
-    /// a text-mode block (unknown environment, `\text{…}`-style group) nested in
+    /// True when the cursor sits lexically inside a math body -- including inside
+    /// a text-mode block (unknown environment, `\text{...}`-style group) nested in
     /// one. See the [`Self::math_dollar`] field.
     fn in_math(&self) -> bool {
         !self.math_dollar.is_empty()
@@ -573,7 +522,7 @@ impl<'t> Parser<'t> {
 
     /// Tick the stuck-loop guard, called from every lookahead primitive. Resets
     /// the budget whenever the cursor has advanced since the last tick (real
-    /// progress — via `bump` or the math-word slicing path, both of which move
+    /// progress -- via `bump` or the math-word slicing path, both of which move
     /// `pos`), so the surviving count is the number of *consecutive* peeks with no
     /// token consumed. Exceeding [`PARSER_STEP_LIMIT`] means the parser is wedged
     /// in a non-advancing loop; abort loudly rather than hang. This can only fire
@@ -625,13 +574,13 @@ impl<'t> Parser<'t> {
     /// environment delimiter: a `{` follows across trivia, without crossing a
     /// blank line, and the name inside is name-shaped. Macro code uses the
     /// bare TeX primitive and delimiter patterns (`\let\end\@@end`,
-    /// `\long\def\@gobble@nv#1\end#2{…}`, `\expandafter\end`, xparse's
-    /// `\begin \end {#3}` argument data — issue #60) at least as often as
+    /// `\long\def\@gobble@nv#1\end#2{...}`, `\expandafter\end`, xparse's
+    /// `\begin \end {#3}` argument data -- issue #60) at least as often as
     /// prose omits the brace by mistake, so a brace-less `\begin`/`\end` is a
     /// plain command everywhere: no environment, no diagnostic, and no
     /// recovery anchor. Likewise a name group holding a parameter or control
-    /// word (`\end{#2}`, `\edef…{\noexpand\end{\reserved@a}}`) is computed
-    /// macro data — statically unpairable — so it too stays a plain command
+    /// word (`\end{#2}`, `\edef...{\noexpand\end{\reserved@a}}`) is computed
+    /// macro data -- statically unpairable -- so it too stays a plain command
     /// (the group attaches as an ordinary argument).
     fn env_name_follows(&self, pos: usize) -> bool {
         let s = self.scan_trivia(pos + 1, CommentMode::Skip);
@@ -641,7 +590,7 @@ impl<'t> Parser<'t> {
         // Scan the name up to the closing `}` on the same line: a parameter
         // (`#`), a control word/symbol, or a nested `{` before it is macro
         // data, not a name. An *unterminated* name (line end or EOF first) is
-        // an in-progress edit — stay optimistic so `\begin{ali` still parses
+        // an in-progress edit -- stay optimistic so `\begin{ali` still parses
         // as a `BEGIN` + `NAME_GROUP` and environment-name completion sees it.
         for t in &self.tokens[s.next + 1..] {
             match t.kind {
@@ -671,7 +620,7 @@ impl<'t> Parser<'t> {
     ///
     /// Deliberately *not* routed through [`Self::at_command`]: that ticks the
     /// stuck-loop budget ([`Self::step`]), which is a peek counter for the walk,
-    /// and this form is called once per token from inside the gate scans — where
+    /// and this form is called once per token from inside the gate scans -- where
     /// a visit is progress, not a non-advancing peek. Indexes directly, as every
     /// call site did before.
     fn env_begin_at(&self, idx: usize) -> bool {
@@ -720,7 +669,7 @@ impl<'t> Parser<'t> {
 
     /// Report an error at an explicit byte range. Used for *unclosed*-delimiter
     /// errors, which are detected at the closing anchor (a recovery token or EOF)
-    /// but belong on the *opener* (`{`, `$`, `\[`, `\left`, `\begin{…}`)—the
+    /// but belong on the *opener* (`{`, `$`, `\[`, `\left`, `\begin{...}`) -- the
     /// token the reader must fix. Pointing them at the detection site would land
     /// every unclosed error on EOF (a zero-width span at end of file).
     fn error_at(&mut self, range: (usize, usize), message: impl Into<String>) {
@@ -744,14 +693,14 @@ impl<'t> Parser<'t> {
         self.parse_block(Block::Document);
     }
 
-    /// Whether the construct at token `idx` opens a *block* environment — one
+    /// Whether the construct at token `idx` opens a *block* environment -- one
     /// [`parse_block`](Self::parse_block) leaves bare rather than wrapping in a
     /// `PARAGRAPH`. Block-ness is read from the built-in signature DB
     /// ([`ParseCtx::is_block_environment`]), never from a name list here.
     ///
     /// Covers both spellings, so an alias formats like the environment it stands
-    /// for: `\bea … \eea` must not be wrapped in a `PARAGRAPH` when the identical
-    /// `\begin{eqnarray} … \end{eqnarray}` is not. The alias arm re-runs the shape
+    /// for: `\bea ... \eea` must not be wrapped in a `PARAGRAPH` when the identical
+    /// `\begin{eqnarray} ... \end{eqnarray}` is not. The alias arm re-runs the shape
     /// gate, since a demoted opener is a plain command and must keep its paragraph.
     fn starts_block_env(&self, idx: usize) -> bool {
         if self.tokens.get(idx).is_some_and(|t| t.text == BEGIN_CMD) {
@@ -765,7 +714,7 @@ impl<'t> Parser<'t> {
     }
 
     /// Whether the construct at token `idx` will parse as a genuine
-    /// `ENVIRONMENT` — a paired `\begin{…}` or a pairing alias opener. In a
+    /// `ENVIRONMENT` -- a paired `\begin{...}` or a pairing alias opener. In a
     /// `statementBody` body this is a **statement boundary**: an environment is
     /// a sibling of the statements around it, never statement content, so the
     /// run loop abandons its pending `STATEMENT` checkpoint here (the elements
@@ -773,7 +722,7 @@ impl<'t> Parser<'t> {
     ///
     /// Mirrors [`Self::element`]'s dispatch exactly, gate verdicts included
     /// (memoized, so re-asking is cheap): a *demoted* `\begin` is a plain
-    /// command there and stays statement content here — the same
+    /// command there and stays statement content here -- the same
     /// gate-mirrors-the-walk discipline every shape gate carries.
     fn statement_boundary(&self, idx: usize) -> bool {
         if self.in_macro_code(idx) {
@@ -789,12 +738,11 @@ impl<'t> Parser<'t> {
     /// the trivia before `comment_start`, group the bound `%` run into a
     /// `DOC_COMMENT` node, parse the construct at `construct_pos`, and extend
     /// the construct's own node back over the comments
-    /// ([`extend_back`] — the construct self-opens, so its kind is only
+    /// ([`extend_back`] -- the construct self-opens, so its kind is only
     /// known afterwards).
     ///
-    /// The bound run becomes a named node rather than bare leaves — the
-    /// named-trivia enrichment `AGENTS.md` #9 reserved — so downstream
-    /// (LSP/formatter) sees the doc comment as one unit.
+    /// One `DOC_COMMENT` node lets the formatter and language server treat the
+    /// bound run as a unit.
     ///
     /// Shared by [`Self::parse_block`] and [`Self::conditional`], which differ
     /// only in what they check *before* calling (a conditional divider is not
@@ -824,7 +772,7 @@ impl<'t> Parser<'t> {
                 break;
             }
             // Separator trivia (blank lines / trailing whitespace) is emitted
-            // directly, never wrapped in a paragraph — except a trailing own-line
+            // directly, never wrapped in a paragraph -- except a trailing own-line
             // comment run that binds into the construct after it: stop before that
             // comment so the construct (next iteration) absorbs it as leading.
             if self.kind().is_some_and(Self::is_trivia) && self.trivia_run_is_separator(block) {
@@ -836,10 +784,10 @@ impl<'t> Parser<'t> {
                 }
                 continue;
             }
-            // Otherwise we're at paragraph content (guaranteed ≥1 token, so no
+            // Otherwise we're at paragraph content (guaranteed >=1 token, so no
             // empty paragraph and no infinite loop). Parse the run first, then
             // splice in the `PARAGRAPH` wrapper afterwards (the `precede` idiom,
-            // cf. `math_scripted`) — unless the run's only non-trivia element is a
+            // cf. `math_scripted`) -- unless the run's only non-trivia element is a
             // lone block environment, which we leave bare. Block-ness is read from
             // the signature data (`ParseCtx::is_block_environment`).
             let checkpoint = self.events.len();
@@ -924,7 +872,7 @@ impl<'t> Parser<'t> {
             || match block {
                 Block::Document => false,
                 Block::Environment => {
-                    // An alias environment has no `\end{…}`: its body ends at the
+                    // An alias environment has no `\end{...}`: its body ends at the
                     // closer the gate located. Checked first because
                     // `math_environment_body` hardcodes `Block::Environment`, so
                     // this one bound terminates both the math and the prose body.
@@ -939,18 +887,18 @@ impl<'t> Parser<'t> {
     }
 
     /// Whether the cursor is on a *closer alias* for the environment innermost
-    /// open here — the mirror of the literal closer [`Self::closer_target`]
+    /// open here -- the mirror of the literal closer [`Self::closer_target`]
     /// admits (issue #117).
     ///
     /// `\def\eeq{\end{equation}}` expands to `\end{equation}`, so it closes a
     /// spelled-out `\begin{equation}` just as it closes an alias-opened one. The
     /// alias-opened direction already stops at [`Self::alias_end`], the index its
-    /// gate positively located; this arm is what a `\begin{…}` needs, which pairs
+    /// gate positively located; this arm is what a `\begin{...}` needs, which pairs
     /// by default and locates nothing.
     ///
     /// Deliberately *not* generalized past the innermost environment: an alias
     /// closer naming some outer environment is a plain command here, exactly as
-    /// a mismatched `\end{…}` is left for the caller to unwind.
+    /// a mismatched `\end{...}` is left for the caller to unwind.
     fn alias_end_for_open_env(&self, idx: usize) -> bool {
         self.alias_closers.get(&idx).is_some_and(|target| {
             !self.in_macro_code(idx) && self.open_envs.last().is_some_and(|open| open == target)
@@ -983,8 +931,8 @@ impl<'t> Parser<'t> {
                     && (self.env_end_at(s.next)
                             // The alias twin: the run reaches the located closer.
                             || self.alias_end.is_some_and(|end| s.next >= end)
-                            // …or a closer alias for the environment open here,
-                            // which is what an unlocated `\begin{…}` stops at.
+                            // ...or a closer alias for the environment open here,
+                            // which is what an unlocated `\begin{...}` stops at.
                             || self.alias_end_for_open_env(s.next))
             }
             Some(_) => false,
@@ -1005,7 +953,7 @@ impl<'t> Parser<'t> {
                 if !self.in_macro_code(self.pos) && self.at_env_begin() {
                     // Shape-gated like `\[`: an environment cannot outlive the
                     // brace group it opened in, so one whose `\end` is not
-                    // reachable before that group closes is macro code — a
+                    // reachable before that group closes is macro code -- a
                     // plain command, no diagnostic (issue #71).
                     if self.environment_escapes_group(self.pos) {
                         if let Some(name) = peek_end_name(self.tokens, self.pos) {
@@ -1045,7 +993,7 @@ impl<'t> Parser<'t> {
                     .flatten()
                 {
                     // Shape-gated like `\[` and `\begin`: an `\if` whose own
-                    // `\fi` is not reachable is macro code — a plain command,
+                    // `\fi` is not reachable is macro code -- a plain command,
                     // no diagnostic ([`Self::conditional_closer`]).
                     self.conditional(closer);
                 } else {
@@ -1057,7 +1005,7 @@ impl<'t> Parser<'t> {
                 match sym.as_str() {
                     // Shape-gated like `$` ([`Self::delim_math_closes`]): an
                     // opener with no reachable closer is macro-code data
-                    // (`\expandafter\@tempa\[\@nil`, issue #65) — an ordinary
+                    // (`\expandafter\@tempa\[\@nil`, issue #65) -- an ordinary
                     // token, no math, no diagnostic.
                     "\\[" => {
                         if self.delim_math_closes(self.pos, "\\]") {
@@ -1077,8 +1025,8 @@ impl<'t> Parser<'t> {
                         // In macro code (a definition body, macrocode chunk,
                         // or expl3 region) an orphan closer is data, not a
                         // stray delimiter (`\char_set_catcode_letter:N \)`,
-                        // issue #60) — an ordinary token, no diagnostic. In
-                        // prose it still diagnoses, catching a `\[…\]` typo'd
+                        // issue #60) -- an ordinary token, no diagnostic. In
+                        // prose it still diagnoses, catching a `\[...\]` typo'd
                         // across a paragraph break on its closer.
                         if !self.in_macro_code(self.pos) {
                             self.error(format!("unmatched `{sym}`"));
@@ -1087,7 +1035,7 @@ impl<'t> Parser<'t> {
                     }
                     // `\\` line break, with its tightly-bound `*` / `[len]`.
                     "\\\\" => self.line_break(),
-                    // Any other bare control symbol (`\,`, `\%`, `\;`, …). Surface
+                    // Any other bare control symbol (`\,`, `\%`, `\;`, ...). Surface
                     // model: emit as a token; these take no arguments.
                     _ => self.bump(),
                 }
@@ -1118,7 +1066,7 @@ impl<'t> Parser<'t> {
                     self.dollar_math();
                 } else {
                     // No reachable closer: this dollar is macro-code data
-                    // (`>{$}`, `{ $ }`), not a math delimiter — an ordinary
+                    // (`>{$}`, `{ $ }`), not a math delimiter -- an ordinary
                     // token, no math, no diagnostic. Each `$` of an ungated
                     // `$$` re-enters here and is gated independently.
                     self.bump();
@@ -1157,14 +1105,9 @@ impl<'t> Parser<'t> {
             .then_some(end)
     }
 
-    /// `\foo` followed by its greedily-attached argument groups.
-    ///
-    /// Arity is unknown without the semantic layer, so we attach every trailing
-    /// `{…}` / `[…]` group (see `AGENTS.md`, Core decision #8, and
-    /// [`Self::attach_arguments`] for the `[…]` shape gates). The one curated
-    /// exception: a delimiter-size command (`\Big`, `\bigl`, …) never takes a
-    /// `[…]` argument — its `[` is the delimiter it sizes (`\Big[ x \Big]`),
-    /// mirroring the `\left`/`\right` special case.
+    /// Attach groups by shape. A delimiter-sizing command such as `\Big`
+    /// takes the following `[` as the delimiter, so it cannot start an optional
+    /// argument.
     fn command(&mut self) {
         let head = self.text();
         let builtin_args = builtin_command_args(head);
@@ -1183,8 +1126,7 @@ impl<'t> Parser<'t> {
         self.in_def_body = saved || is_definition_body_command(self.text());
         let consumes_control_symbol_name =
             is_def_prefix_command(self.text()) || is_command_definition_command(self.text());
-        // Arity-directed expl3 attachment (decision #8's sanctioned
-        // deviation): resolve the head's argspec and scan the whole unit
+        // For arity-directed expl3 attachment, resolve the head's argspec and scan the whole unit
         // *before* any event is emitted; the replay below consumes exactly
         // the plan, so the scan mirrors the walk by construction. A
         // colon-carrying head is never a def-prefix or definition-body name
@@ -1201,8 +1143,8 @@ impl<'t> Parser<'t> {
         }
         // A command definer may take its name as the next unbraced control
         // sequence. Consume a control-symbol name here as a plain token so it
-        // is never misparsed as live syntax (`\def\[{…}` and
-        // `\DeclareRobustCommand\[{…}` are not math openers). The attached
+        // is never misparsed as live syntax (`\def\[{...}` and
+        // `\DeclareRobustCommand\[{...}` are not math openers). The attached
         // replacement group is then a macro-code body: the stacks-project
         // redefinition opens `trivlist` in `\def\[`'s body and closes it in
         // `\def\]`'s (issue #65), the same no-balance fact as
@@ -1226,16 +1168,16 @@ impl<'t> Parser<'t> {
     /// The `\\` line break and its tightly-bound modifiers: an optional `*`
     /// (no-page-break variant) and an optional `[length]` (`\\`, `\\*`,
     /// `\\[2ex]`, `\\*[2ex]`). These bind to the `\\` only when they *directly*
-    /// abut it — no intervening trivia is crossed — so a lone `\\` at end of line
+    /// abut it -- no intervening trivia is crossed -- so a lone `\\` at end of line
     /// stays bare and the modifiers are never pulled across a break. Grouping
     /// them into one `LINE_BREAK` node (rather than leaving loose tokens) is what
     /// lets the formatter treat `\\[2ex]` as one unit instead of stranding the
     /// `[2ex]` on the next line.
     ///
-    /// Unlike `command`, this attaches *no* `{…}` arguments (`\\` takes none) and
+    /// Unlike `command`, this attaches *no* `{...}` arguments (`\\` takes none) and
     /// does not skip trivia. The `*` is recognized only as its own `WORD` token
     /// (the lexer glues `*` into following letters, so `\\*foo` keeps the star on
-    /// the word — a vanishingly rare form we deliberately leave alone).
+    /// the word -- a vanishingly rare form we deliberately leave alone).
     fn line_break(&mut self) {
         let line_break = self.open(SyntaxKind::LINE_BREAK);
         self.bump(); // \\
@@ -1248,43 +1190,18 @@ impl<'t> Parser<'t> {
         self.close(line_break);
     }
 
-    /// Greedily attach trailing `{…}` / `[…]` argument groups to the currently
-    /// open node, allowing intervening trivia but ordinarily stopping at a
-    /// paragraph break. Shared by `\foo` commands and `\begin{env}` (see
-    /// `AGENTS.md`, Core decision #8). Arity is unknown without the semantic
-    /// layer.
+    /// Attach adjacent argument groups without consulting signature arity.
+    /// A bracket attaches only when its matching `]` is reachable (issues
+    /// #43 and #60). This keeps bracket tokens in macro code and intervals
+    /// from consuming later syntax.
     ///
-    /// `[…]` attachment is additionally shape-gated (issue #43) — `[`/`]` are
-    /// not real grouping in TeX, so a bracket is an argument only when it reads
-    /// as one:
-    /// - **Lexically inside math, only when it directly abuts.** Real math
-    ///   optionals are written tight (`\sqrt[3]{x}`, `\\[2ex]`); a spaced `[`
-    ///   is a delimiter or interval (`\bE [ x ]`). This uses [`Self::in_math`],
-    ///   so it also covers text-mode bodies of unknown environments nested in
-    ///   math (`\[ … \begin{myaligned} \Big [ … \]`).
-    /// - **Inside math, only when [`Self::bracket_closes_before_math_end`]
-    ///   finds its `]`**; otherwise it is left for the math loop as an ordinary
-    ///   atom, so open-interval notation (`$]0;\num{0.5}[$`) does not swallow
-    ///   the math closer as an optional-argument body.
-    /// - **In text mode, only when [`Self::bracket_closes_in_text`] finds its
-    ///   `]`** (issue #60): macro code tests for and re-emits lone brackets
-    ///   (`\@ifnextchar [\@xmpar\@ympar`), so a `[` whose closer is not
-    ///   reachable stays an ordinary token — no `OPTIONAL`, no diagnostic —
-    ///   mirroring the `$` shape gate ([`Self::dollar_closes`]).
-    /// - **Per the caller's [`BracketPolicy`]:** `Tight` (a curated math
-    ///   environment's `\begin` — its math body starts right after, so a
-    ///   detached `[` is content: `\begin{align}` + newline + `[a]_1`) demands
-    ///   a directly-abutting `[` even outside math; `Forbid` (the
-    ///   delimiter-size commands, [`Self::command`]) never attaches one.
-    ///   `Greedy` — everything else — keeps decision #8's trivia-crossing
-    ///   attachment, which the semantic layer legitimizes downstream (the
-    ///   xparse-signature glue relies on a next-line `[Warning]` still
-    ///   attaching to `\begin{note}`).
-    /// - **Across a paragraph, only in the tight `[…]{…}` shape.** Both
-    ///   delimiter junctions must abut, and the bracket gate must locate the
-    ///   `]` before structural recovery anchors. This admits long mixed
-    ///   optional/mandatory slots without consulting signature arity, while a
-    ///   standalone long `[…]` remains ordinary text.
+    /// In math and under the tight policy, `[` must touch the preceding
+    /// token. A spaced bracket is normally math content. Commands that size
+    /// delimiters exclude brackets because the bracket is itself a delimiter.
+    ///
+    /// Across a paragraph break, require the tight `\cmd[...]{...}` shape
+    /// and a closer before any structural recovery anchor. The two tight
+    /// junctions distinguish a long optional argument from separate text.
     fn attach_arguments(&mut self, bracket: BracketPolicy, args: Option<&[ArgSpec]>) {
         let mut slot = 0usize;
         loop {
@@ -1295,7 +1212,7 @@ impl<'t> Parser<'t> {
             match next {
                 Some(SyntaxKind::L_BRACE) => {
                     // A chunk-unmatched macrocode brace is a plain token, never
-                    // an argument group (`\gdef\foo{%` … next chunk).
+                    // an argument group (`\gdef\foo{%` ... next chunk).
                     let scan = self.scan_trivia(self.pos, CommentMode::Skip);
                     if self.plain_braces.contains(&scan.next) {
                         break;
@@ -1357,12 +1274,12 @@ impl<'t> Parser<'t> {
                         .map_or(ArgumentDomain::Unknown, |spec| spec.domain);
                     self.argument_optional(domain, allow_paragraphs);
                 }
-                // A verbatim-argument command's body (`\url{…}`, `\lstinline|…|`,
+                // A verbatim-argument command's body (`\url{...}`, `\lstinline|...|`,
                 // the final arg of `\mintinline{lang}{code}`) is lexed as a single
                 // `VERB` token immediately following the command, so attach it as a
-                // child like any other argument (decision #8) instead of leaving it
-                // a sibling. A *standalone* `\verb…`/`\verb*…` token (its text starts
-                // with `\`) is self-contained and belongs to no command — never
+                // child like any other argument instead of leaving it
+                // a sibling. A *standalone* `\verb...`/`\verb*...` token (its text starts
+                // with `\`) is self-contained and belongs to no command -- never
                 // capture it. `lex_verbatim_command` emits its non-`\` `VERB`
                 // *directly* after its own command tokens, so only a directly
                 // abutting `VERB` attaches: a spaced one is a doc short-verb span
@@ -1384,8 +1301,8 @@ impl<'t> Parser<'t> {
                     self.bump(); // the VERB argument
                 }
                 // A starred-variant marker `*` folds into the invocation so the
-                // arguments that follow it still attach (`\section*{…}`,
-                // `\inferrule*[…]`, `\\*[2pt]`).
+                // arguments that follow it still attach (`\section*{...}`,
+                // `\inferrule*[...]`, `\\*[2pt]`).
                 Some(SyntaxKind::WORD) if self.at_star_variant_marker() => {
                     self.bump(); // the `*`
                 }
@@ -1397,13 +1314,13 @@ impl<'t> Parser<'t> {
     /// Whether the next token is a *starred-variant marker* to fold into the
     /// command invocation: a lone `*` tight to the command, itself followed by
     /// an argument opener (`[`/`{`). LaTeX's `\@ifstar` commands carry the star
-    /// before their arguments (`\section*{…}`, mathpartir's `\inferrule*[…]`,
+    /// before their arguments (`\section*{...}`, mathpartir's `\inferrule*[...]`,
     /// the `\\*[2pt]` line break), so folding it lets those arguments attach
-    /// (decision #8) instead of the `*` breaking the run. Gating on a *following
-    /// argument* keeps a math operator (`\pi*r`, `\Gamma * x`) — a `*` with no
-    /// argument after it — from being mistaken for a marker. The `*` must be a
+    /// instead of the `*` breaking the run. Gating on a *following
+    /// argument* keeps a math operator (`\pi*r`, `\Gamma * x`) -- a `*` with no
+    /// argument after it -- from being mistaken for a marker. The `*` must be a
     /// lone token tight to the command: a spaced `\foo *` is not a marker, and
-    /// `\foo*bar` lexes the star into a single `*bar` word (text ≠ `*`), so
+    /// `\foo*bar` lexes the star into a single `*bar` word (text != `*`), so
     /// neither folds. Does not consume.
     fn at_star_variant_marker(&self) -> bool {
         if self.scan_trivia(self.pos, CommentMode::Skip).next != self.pos {
@@ -1420,7 +1337,7 @@ impl<'t> Parser<'t> {
         )
     }
 
-    /// A brace group `{ … }`.
+    /// A brace group `{ ... }`.
     fn group(&mut self) {
         self.argument_group(ArgumentDomain::Unknown);
     }
@@ -1451,12 +1368,12 @@ impl<'t> Parser<'t> {
         self.close(group);
     }
 
-    /// An optional-argument group `[ … ]`.
+    /// An optional-argument group `[ ... ]`.
     ///
     /// `[` and `]` are not real grouping in TeX, so this is heuristic: it ends
     /// at the first `]`, and bails defensively (rather than swallowing the
     /// document) on a structural `}`, a `\begin`/`\end`, a paragraph break, or
-    /// EOF. The shape-gated tight `[…]{…}` path may admit paragraph breaks. A
+    /// EOF. The shape-gated tight `[...]{...}` path may admit paragraph breaks. A
     /// chunk-unmatched macrocode `}` is an ordinary token.
     fn optional(&mut self) {
         self.argument_optional(ArgumentDomain::Unknown, false);
@@ -1483,7 +1400,7 @@ impl<'t> Parser<'t> {
                 }
                 // In a definition body or expl3 region `\begin`/`\end` are
                 // plain commands (issues #45/#60), so they don't signal a
-                // runaway `[` — nor does a brace-less one (issue #60).
+                // runaway `[` -- nor does a brace-less one (issue #60).
                 Some(SyntaxKind::CONTROL_WORD)
                     if !self.in_macro_code(self.pos)
                         && (self.at_env_begin() || self.at_env_end()) =>
@@ -1517,7 +1434,7 @@ impl<'t> Parser<'t> {
     /// The two maps stay separate ([`Self::literal_alias_closers`]) because the
     /// consumers differ; this is the one place that reads them as one. The
     /// literal arm re-tests [`Self::env_end_at`] because the pre-scan's index is
-    /// built from the looser `peek_end_name` — a `\end` the walk would treat as
+    /// built from the looser `peek_end_name` -- a `\end` the walk would treat as
     /// a plain command must not become an `END` here, or the `NAME_GROUP`
     /// [`Self::alias_environment`] then asks for is not there.
     fn closer_target(&self, idx: usize) -> Option<&str> {
@@ -1529,28 +1446,18 @@ impl<'t> Parser<'t> {
     }
 
     /// Whether the closer at `idx` is spelled out as `\end{X}` rather than as a
-    /// closer alias — the one thing the two [`Self::closer_target`] arms are
+    /// closer alias -- the one thing the two [`Self::closer_target`] arms are
     /// consumed differently for.
     fn closer_is_literal(&self, idx: usize) -> bool {
         !self.alias_closers.contains_key(&idx) && self.literal_alias_closers.contains_key(&idx)
     }
 
-    /// `\bea … \eea`: an environment opened by a bare control word, for the
-    /// closer [`Self::alias_closer`] located at token index `closer` — which is
-    /// either the closer alias or a literal `\end{X}` (issue #117).
+    /// Emit the ordinary environment shape so consumers can handle aliases
+    /// and literal delimiters alike. An alias `BEGIN` has only a control word,
+    /// so [`crate::ast::Begin::name`] reads the head when there is no name group.
     ///
-    /// Emits the *same* `ENVIRONMENT > BEGIN … END` shape a spelled-out
-    /// `\begin{X} … \end{X}` does, so every consumer downstream — the formatter's
-    /// lowering, folding, the outline, [`crate::ast::Environment`] — works
-    /// unchanged. The only difference is that `BEGIN` holds a bare
-    /// `CONTROL_WORD` instead of `\begin` plus a `NAME_GROUP`, which is why
-    /// [`crate::ast::Begin::name`] falls back to the head control word; a
-    /// literally-closed `END` is byte-for-byte the ordinary one.
-    ///
-    /// No arguments are attached to either delimiter: the alias head consumes none
-    /// (that is an admission rule of the scan, `semantic::define`), and attaching
-    /// them from the *target's* signature would be arity-directed grouping from
-    /// scanned data, which `AGENTS.md` decision #8 holds the line on.
+    /// Alias heads take no arguments. The previously located closer can be
+    /// another alias or a literal `\end{X}` (issue #117).
     fn alias_environment(&mut self, target: &str, closer: usize) {
         let environment = self.open(SyntaxKind::ENVIRONMENT);
         let begin = self.open(SyntaxKind::BEGIN);
@@ -1576,8 +1483,8 @@ impl<'t> Parser<'t> {
         self.alias_end = saved;
 
         // The walk is bounded by `closer`, so it normally stops exactly there. It
-        // may stop earlier when a nested construct re-gates and closes first — the
-        // same one-directional guarantee `conditional_closer` documents — in which
+        // may stop earlier when a nested construct re-gates and closes first -- the
+        // same one-directional guarantee `conditional_closer` documents -- in which
         // case the closer stays a plain command and this environment simply has no
         // `END`, exactly as an unclosed `\begin` does.
         if self.pos == closer {
@@ -1594,15 +1501,15 @@ impl<'t> Parser<'t> {
         self.close(environment);
     }
 
-    /// `\if… … \else … \or … \fi`, for the closer [`Self::conditional_closer`]
+    /// `\if... ... \else ... \or ... \fi`, for the closer [`Self::conditional_closer`]
     /// located at token index `closer`.
     ///
     /// The shape is a run of `CONDITIONAL_BRANCH` nodes closed by the `\fi` as
-    /// the last child, mirroring `ENVIRONMENT > BEGIN … END`. The opener and its
+    /// the last child, mirroring `ENVIRONMENT > BEGIN ... END`. The opener and its
     /// *test* ride the first branch rather than a head node of their own: the
-    /// test's extent is not statically resolvable — `\ifnum\radius>5` scans
-    /// ⟨number⟩⟨rel⟩⟨number⟩ by TeX's own scanner, `\ifx` takes two tokens, a
-    /// `\newif`-defined `\if@foo` takes none — and inventing a boundary there
+    /// test's extent is not statically resolvable -- `\ifnum\radius>5` scans
+    /// `<number><rel><number>` by TeX's own scanner, `\ifx` takes two tokens, a
+    /// `\newif`-defined `\if@foo` takes none -- and inventing a boundary there
     /// would be the macro expansion the parser does not do.
     ///
     /// Every later branch *starts with* its divider, so a consumer finds the
@@ -1650,23 +1557,15 @@ impl<'t> Parser<'t> {
         self.close(conditional);
     }
 
-    /// A conditional divider or closer as a bare `COMMAND`, with **no** argument
-    /// attachment.
-    ///
-    /// Inside a `CONDITIONAL` an `\else`/`\or`/`\fi` is a structural delimiter,
-    /// parsed like `\end`, so a following group is the next branch's first
-    /// element rather than the divider's argument. Greedy attachment is the
-    /// text-pure default precisely because the text carries no arity protocol
-    /// (`AGENTS.md` decision #8); here position in the construct *is* that
-    /// protocol, and it is a static fact, so this is a sanctioned deviation on
-    /// the same footing as the starred-variant fold.
+    /// A group after `\else`, `\or`, or `\fi` belongs to the surrounding
+    /// content, so these structural commands skip greedy attachment.
     fn flow_command(&mut self) {
         let command = self.open(SyntaxKind::COMMAND);
         self.bump();
         self.close(command);
     }
 
-    /// `\begin{name} … \end{name}`, with environment-mismatch recovery.
+    /// `\begin{name} ... \end{name}`, with environment-mismatch recovery.
     fn environment(&mut self) {
         let environment = self.open(SyntaxKind::ENVIRONMENT);
 
@@ -1681,8 +1580,8 @@ impl<'t> Parser<'t> {
         // A frame-lexed `.dtx` macrocode `\begin` (it rides a `DOC_MARGIN`, so
         // this never fires on a stray `\begin{macrocode}` in a plain document).
         // The frame line holds nothing but the name (`lex_macrocode_frame`), so
-        // it takes *no* arguments — the next line's `{` is body macro code, not
-        // an attachment — and the body routes to `macrocode_body` below.
+        // it takes *no* arguments -- the next line's `{` is body macro code, not
+        // an attachment -- and the body routes to `macrocode_body` below.
         let macrocode_frame = name
             .as_deref()
             .is_some_and(|n| matches!(n, "macrocode" | "macrocode*"))
@@ -1765,16 +1664,16 @@ impl<'t> Parser<'t> {
     /// The body of a `.dtx` `macrocode`/`macrocode*` environment: macro code
     /// whose one true terminator is the frame line (`%    \end{macrocode}`),
     /// a line-oriented docstrip fact. TeX places no balance requirements on the
-    /// chunk — a definition regularly opens a brace in one chunk and closes it
-    /// several chunks later, and kernel code uses the `\end` primitive — so,
-    /// like the definition bodies of decision #1 (issues #45/#55):
+    /// chunk -- a definition regularly opens a brace in one chunk and closes it
+    /// several chunks later, and kernel code uses the `\end` primitive -- so,
+    /// the parser uses the same recovery as in definition bodies (#45, #55):
     /// - `\begin`/`\end` inside parse as plain commands ([`Self::in_def_body`]),
     /// - chunk-unmatched braces are plain tokens with no diagnostics
     ///   ([`Self::plain_braces`]; matched pairs still parse as `GROUP`s),
     /// - a `[` attaches as an optional only when it closes inside the chunk.
     ///
     /// The terminator is pre-scanned here (the first `\end` on a margin whose
-    /// name matches — [`Self::frame_margin_before`]) and parsing stops
+    /// name matches -- [`Self::frame_margin_before`]) and parsing stops
     /// positionally at it ([`Block::Macrocode`]); [`Self::finish_environment`]
     /// then consumes and name-checks it as usual. Nesting is impossible (the
     /// lexer never opens a frame inside a body), but state is saved/restored
@@ -1832,7 +1731,7 @@ impl<'t> Parser<'t> {
             // The cursor is at a closer alias for this very environment: consume
             // the bare control word as the `END` (issue #117). Tested before the
             // `\end` arm because `peek_end_name` would read the alias's own
-            // following group (`\eeq{…}`) as an environment name and report a
+            // following group (`\eeq{...}`) as an environment name and report a
             // mismatch against it.
             Some(_)
                 if self.alias_closers.get(&self.pos).is_some_and(|target| {
@@ -1928,14 +1827,14 @@ impl<'t> Parser<'t> {
     }
 }
 
-/// Read the environment name from a `\begin{…}` at `begin_pos` without consuming.
+/// Read the environment name from a `\begin{...}` at `begin_pos` without consuming.
 /// Identical in shape to [`peek_end_name`] (skip the control word and trivia, then
 /// read the `{name}` group); named separately for call-site clarity.
 fn peek_begin_name(tokens: &[Token], begin_pos: usize) -> Option<Cow<'_, str>> {
     peek_end_name(tokens, begin_pos)
 }
 
-/// Read the environment name from a `\end{…}` at `end_pos` without consuming.
+/// Read the environment name from a `\end{...}` at `end_pos` without consuming.
 ///
 /// Borrows the token's own text for the single-token name every ordinary
 /// environment has, and only allocates for one spelled across several tokens
@@ -1980,7 +1879,7 @@ mod tests {
         let p = Parser::new(&tokens, &ctx);
         p.last_step_pos.set(p.pos);
         p.steps.set(PARSER_STEP_LIMIT - 1);
-        p.step(); // reaches the ceiling exactly — still allowed
+        p.step(); // reaches the ceiling exactly -- still allowed
         let wedged = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| p.step()));
         assert!(wedged.is_err(), "the guard must abort a non-advancing loop");
     }

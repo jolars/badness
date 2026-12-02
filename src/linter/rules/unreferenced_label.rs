@@ -1,27 +1,9 @@
-//! `unreferenced-label`: a label definition unused by a reference command
-//! or a recognized equation group or range in its document's label namespace.
+//! Report labels unused by references and recognized equation groups or
+//! ranges. Require a rooted, closed document namespace because a missing
+//! include or parent document may contain the reference.
 //!
-//! The mirror image of [`undefined-ref`](super::undefined_ref): that rule flags a
-//! *reference* with no definition, this one flags a *definition* with no
-//! reference. Both consult the cross-file [`ResolvedLabels`] and share the exact
-//! same soundness gate, because both are only trustworthy over a **complete**
-//! namespace:
-//!
-//! - **closed** — every include resolves to an analyzed member, so no opaque file
-//!   could hold the missing `\ref` (a label referenced only from an
-//!   un-analyzed `\input` would otherwise be a false positive).
-//! - **rooted** — the namespace contains a document root. A bare chapter fragment
-//!   opened on its own, whose labels are referenced from the main document, is
-//!   never flagged.
-//!
-//! Inert when no [`ResolvedLabels`] is available (stdin, or the language server
-//! today). Report-only: two resolutions are always valid (delete the dead
-//! definition, or add the missing `\ref`), so there is no single correct-by-
-//! construction rewrite — no autofix (see [`crate::linter`] tenet 1).
-//! `Severity::Warning` keeps a stray package-defined reference target
-//! conservative.
-//!
-//! [`ResolvedLabels`]: crate::project::ResolvedLabels
+//! The author may want to remove the label or add a reference to it, so
+//! neither edit is offered as a fix.
 
 use std::collections::HashSet;
 use std::path::PathBuf;

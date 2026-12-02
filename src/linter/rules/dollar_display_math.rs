@@ -1,17 +1,7 @@
-//! `dollar-display-math`: plain-TeX `$$…$$` display math, superseded in LaTeX by
-//! `\[…\]`.
-//!
-//! `$$` is a TeX primitive; in LaTeX it bypasses `amsmath` spacing hooks and
-//! breaks `fleqn`/`\everydisplay`, so the LaTeX team and l2tabu steer users to
-//! `\[…\]`. The replacement is a pure delimiter swap, carried as a `Safe`
-//! autofix ([`delimiter_swap_fix`]) that `lint --fix` applies: two edits in one
-//! atomic [`Fix`], rewriting only the delimiters and leaving the body bytes
-//! untouched, so it is correct by construction (parses + lossless, tenet 1).
-//! Withheld when the display math is unclosed.
-//!
-//! The parser builds a `DISPLAY_MATH` node for *both* `$$…$$` and `\[…\]`
-//! (`grammar.rs`, `dollar_math` vs `delim_math`); the two are told apart by the
-//! kind of the opening delimiter token — a `DOLLAR` for the `$$` form.
+//! Suggest `\[...\]` for plain-TeX `$$...$$` displays, which bypass LaTeX
+//! display-spacing hooks. Both forms share a CST node kind, so distinguish
+//! them by their opening token. The safe fix requires both delimiters and
+//! changes them in one atomic edit set.
 
 use std::path::PathBuf;
 
@@ -64,7 +54,7 @@ impl Rule for DollarDisplayMath {
             return;
         };
         let Some(range) = opening_dollars_range(math) else {
-            // The `\[…\]` form opens with a CONTROL_SYMBOL, not `$$` — fine.
+            // The `\[...\]` form opens with a CONTROL_SYMBOL, not `$$` - fine.
             return;
         };
         let ambiguous = math
@@ -87,14 +77,8 @@ impl Rule for DollarDisplayMath {
     }
 }
 
-/// Build the `$$…$$` → `\[…\]` autofix: one atomic [`Fix`] carrying two edits
-/// that swap the opening and closing delimiters in place; the math body is not
-/// touched at all. Returns `None` (report-only) when the node has no closing
-/// `$$` (unclosed display math / a parse error) — there is no closer to swap.
-///
-/// Each `$$`→`\[`/`$$`→`\]` is a 2-byte→2-byte glyph swap, so the fix is
-/// correct by construction (tenet 1). It is `Safe`: the swap is the
-/// almost-always-wanted LaTeX form.
+/// Require both original delimiters so the atomic rewrite preserves the
+/// display body and has a proven closing edit.
 fn delimiter_swap_fix(math: &SyntaxNode, opening: rowan::TextRange) -> Option<Fix> {
     let closing = closing_dollars_range(math)?;
     Some(Fix::safe_edits(
@@ -136,8 +120,8 @@ fn closing_dollars_range(math: &SyntaxNode) -> Option<rowan::TextRange> {
         return None;
     };
     // Guard against `$$` with no body and no closer: the opener's two `$` must
-    // not be mistaken for the closer. A closed `$$…$$` has four `$` tokens; an
-    // unclosed `$$…` has only the two openers.
+    // not be mistaken for the closer. A closed `$$...$$` has four `$` tokens; an
+    // unclosed `$$...` has only the two openers.
     if trailing.len() < 4 {
         return None;
     }
@@ -207,15 +191,13 @@ mod tests {
     fn unclosed_dollar_dollar_is_not_display_math() {
         // With no reachable closer the dollars are macro-code data, not math
         // delimiters (the parser's `$` shape gate): no `DISPLAY_MATH` node is
-        // built, so there is nothing to flag — and nothing to fix.
+        // built, so there is nothing to flag - and nothing to fix.
         assert!(findings("$$x = y\n").is_empty());
     }
 
     #[test]
     fn unclosed_display_math_with_late_closer_reports_without_a_fix() {
-        // A closer reachable only past a lone `$` still parses as `$$` math,
-        // but the rule withholds the delimiter swap when the shape is not the
-        // clean `$$ … $$` pair — report only (tenet 1).
+        // A lone dollar is not enough to prove a clean display delimiter span.
         let out = findings("$$x = y$ z$$w\n");
         assert!(!out.is_empty());
     }

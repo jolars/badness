@@ -1,35 +1,15 @@
-//! Shared conditional paths for duplicate-package and duplicate-label checks.
+//! Track conditional paths so duplicate checks only report a prior occurrence
+//! that is guaranteed on the same path. Separate tests remain unrelated.
 //!
-//! Computed once per file by [`super::rules::RuleContext`] and queried by byte
-//! offset ([`ConditionalIndex::path_at`]). A prior occurrence establishes a
-//! duplicate only when its path is an ancestor of, or identical to, the later
-//! path. Separate tests are unrelated: uncertainty should not produce a warning.
+//! Share primitive opener recognition with the parser so a nested user-defined
+//! conditional cannot alter its enclosing frame. Recognized macro branches,
+//! such as the braced arms of `\ifthenelse`, each get an isolated primitive
+//! scan. Greedily attached groups beyond the known arms keep the outer path.
 //!
-//! **Primitive conditionals.** Any lowercase `if`-prefixed control word opens
-//! a frame unless the shared [`badness_parser::parser::conditional::OpenerScan`]
-//! recognizes a brace-argument macro or an operand slot. Pairing every opener
-//! keeps a user-defined conditional's `\else` from changing an enclosing frame.
-//! This recognition is shared with the parser's `CONDITIONAL` shape gate.
-//!
-//! **Macro conditionals.** [`macro_branches`] recognizes curated commands such
-//! as `\ifthenelse`, `\iftoggle`, and `\IfFileExists`, provided their arguments
-//! are complete and braced. Predicates are opaque. Each branch gets a frame and
-//! its own primitive scan; leaving the argument restores the enclosing state.
-//! This is linter semantics over ordinary command/group syntax, not a parser
-//! attachment rule. Extra greedily attached groups retain their outer context.
-//!
-//! **Definition bodies.** Tokens inside `\newcommand{\x}{\else}` or
-//! `\def\stopit{\fi}` are carried code, not live flow. The span of a definition
-//! command (per [`crate::semantic::define::is_definition_command`]) is skipped.
-//! Loads and labels inside definitions are still counted by the rules.
-//!
-//! Literal primitive tests can identify inactive arms for callers that need
-//! them. Duplicate checks continue to compare paths without evaluating tests.
-//! The analysis does not combine all branches into a guaranteed prior or infer
-//! custom macro semantics. These limits prefer missed duplicates to noise.
-//! Existing primitive-scan approximations remain: parameter text can under-cover
-//! a `\def` body, and textual operands can consume a subsequent opener's scan
-//! slot. See [`OpenerScan`] for the operand policy.
+//! Skip definition bodies during flow tracking because their delimiters are
+//! carried as code. Rules can still see loads and labels in those bodies.
+//! Literal tests identify inactive arms for other callers. Duplicate checks
+//! compare paths without evaluating predicates or combining branch coverage.
 
 use std::collections::HashMap;
 
@@ -255,7 +235,7 @@ fn macro_branches(command: &Command, name: &str) -> Option<[TextRange; 2]> {
 
 /// The end of a definition command's span, mirroring the definition scanner's
 /// braced/unbraced dispatch (`semantic::define::resolve_command_def`): with a
-/// braced name (`\newcommand{\x}{…}`, `\newenvironment{e}{…}{…}`) every group
+/// braced name (`\newcommand{\x}{...}`, `\newenvironment{e}{...}{...}`) every group
 /// hangs off the definition command itself; unbraced (`\def\stopit{\fi}`) the
 /// body attaches to the adjacent sibling `COMMAND`.
 fn definition_span_end(command: &SyntaxNode) -> TextSize {
@@ -287,8 +267,6 @@ fn adjacent_sibling_command(command: &SyntaxNode) -> Option<SyntaxNode> {
     None
 }
 
-/// Whether `kind` is trivia (whitespace/newline/comment); the fixed trivia set
-/// of AGENTS.md decision #9, as in the sibling rule-local copies.
 fn is_trivia(kind: SyntaxKind) -> bool {
     matches!(
         kind,
@@ -453,9 +431,9 @@ mod tests {
         let src = "\\iftrue x\\newcommand{\\x}{\\else}\\def\\stopit{\\fi} y\\fi\n done";
         let idx = index(src);
         // Between the definitions and the real `\fi` the frame is still open
-        // in branch 0…
+        // in branch 0...
         assert_eq!(idx.path_at(offset(src, " y", 0)).len(), 1);
-        // …and the real `\fi` closes it.
+        // ...and the real `\fi` closes it.
         assert!(idx.path_at(offset(src, "done", 0)).is_empty());
     }
 

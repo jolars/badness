@@ -1,37 +1,11 @@
-//! `unknown-option`: a `\usepackage`/`\RequirePackage` load passing an option
-//! the target package never declares.
+//! Report unsupported literal options for an analyzed local package.
+//! A dynamic name, key-value processor, forwarding load, or include can make
+//! the declaration set incomplete, so the rule stays silent in those cases.
+//! Class options can legitimately remain global and are outside the check.
 //!
-//! LaTeX raises an "Unknown option" error when a package processes an option it
-//! has no `\DeclareOption` for (and no `\DeclareOption*` default handler to
-//! swallow it). We can check this statically only when the target is an
-//! *analyzed member* `.sty` — the project's package-option model
-//! (`RuleContext::packages`) carries each member's declared set — so system
-//! packages, which ship no option data, are never judged.
-//!
-//! **Conservative by construction** (a false positive here is worse than a
-//! miss): the rule is silent when the options bracket holds non-literal
-//! content, when an option looks key=value (a keyval processor we failed to
-//! recognize is likelier than a typo), and when the target's
-//! [`handles_unknown`](crate::project::PackageOptionFacts::handles_unknown)
-//! flag is set — a `\DeclareOption*`, a dynamic-named `\DeclareOption`, a
-//! keyval-family processor, an option-forwarding load, or an `\input` that
-//! could smuggle in declarations.
-//!
-//! **No closed/rooted gate**, unlike `undefined-ref`: that rule proves a
-//! *negative* over a whole namespace, so an unanalyzed member could hide the
-//! definition it is looking for. Here the declared set lives inside the target
-//! file itself — an unanalyzed file can only make us silent (the target is not
-//! in the model), never wrong.
-//!
-//! Class loads (`\documentclass`/`\LoadClass`) are not checked: an unknown
-//! *class* option is not a LaTeX error — it becomes an unused global option,
-//! silently offered to every package.
-//!
-//! **No autofix:** dropping the option changes document behavior, and the
-//! nearest declared option is the author's call.
-//!
-//! Caret: each finding underlines the offending option text itself, not the
-//! whole load command.
+//! A missing project member can hide the package but cannot invalidate
+//! the declared set of a package we can analyze. Deleting the option can
+//! change behavior, so the rule offers no fix.
 
 use std::path::PathBuf;
 
@@ -98,14 +72,14 @@ impl Rule for UnknownOption {
             _ => return,
         };
 
-        // `None`: no bracket, or dynamic content — nothing literal to judge.
+        // `None`: no bracket, or dynamic content - nothing literal to judge.
         let Some(options) = load_option_args(node) else {
             return;
         };
         if options.is_empty() {
             return;
         }
-        // Dynamic target (`\usepackage[x]{\pkg}`) — nothing to resolve.
+        // Dynamic target (`\usepackage[x]{\pkg}`) - nothing to resolve.
         let Some(names) = crate::ast::nth_group_text(node, 0) else {
             return;
         };

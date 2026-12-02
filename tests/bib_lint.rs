@@ -1,6 +1,6 @@
 //! End-to-end tests for the bib lint driver (`bib::linter::check_document`): the
 //! public entry the CLI calls for `.bib` inputs. Exercises rule collection,
-//! cross-rule ordering, parse-error passthrough, and a clean file — complementing
+//! cross-rule ordering, parse-error passthrough, and a clean file - complementing
 //! the focused per-rule unit tests in `src/bib/linter/`.
 
 use std::path::Path;
@@ -111,7 +111,7 @@ fn phase_4b_rules_surface() {
 
 #[test]
 fn comment_directive_suppresses_following_entry() {
-    // A `@comment{badness-lint skip …}` carrier suppresses the named rule on the next
+    // A `@comment{badness-lint skip ...}` carrier suppresses the named rule on the next
     // entry only.
     let src = "\
 @comment{badness-lint skip unused-string: intentional}

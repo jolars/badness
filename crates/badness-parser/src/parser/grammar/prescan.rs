@@ -1,8 +1,8 @@
 //! The single pass over the token stream that runs before the walk starts.
 //!
-//! Four scans share one loop because three of them carry *running state* —
+//! Four scans share one loop because three of them carry *running state*--
 //! the definition-name countdown, the expl3 catcode mode, and the shared
-//! conditional-opener state machine — that only a single ordered pass can
+//! conditional-opener state machine -- that only a single ordered pass can
 //! maintain. Fusing them is therefore not an optimization to be undone; the
 //! interleaving is the point, and this module exists so it can be tested
 //! directly rather than through a full parse.
@@ -49,7 +49,7 @@ impl PreScan {
         let want_aliases = ctx.has_env_aliases();
         // The environments some alias opens: a literal `\end{X}` closes one of
         // those just as a closer alias does (issue #117), so it is indexed here
-        // beside the alias spellings. Empty — and never consulted — for a file
+        // beside the alias spellings. Empty -- and never consulted -- for a file
         // whose only aliases are closers.
         let begin_alias_targets: HashSet<&str> = if want_aliases {
             ctx.begin_alias_targets().collect()
@@ -61,7 +61,7 @@ impl PreScan {
         // force *before* this token, so a toggle sits outside its own region.
         let mut expl_on = false;
         // How many upcoming control words are *names being bound* by a definition
-        // keyword rather than calls — a countdown, since `\let\a\b` binds two. See
+        // keyword rather than calls -- a countdown, since `\let\a\b` binds two. See
         // [`super::Parser::alias_openers`] for why this filter is mandatory.
         let mut def_name_slots = 0u8;
         // `\def` parameter text runs from the definee through the token before
@@ -78,7 +78,7 @@ impl PreScan {
         let mut last_dollar = None;
         // `.dtx` doc-margin lines, as `(first DOC_MARGIN on the line, the line's
         // terminating NEWLINE)`. Only a line that carries a margin is recorded,
-        // so this stays empty — and allocation-free — for every non-`.dtx` file.
+        // so this stays empty -- and allocation-free -- for every non-`.dtx` file.
         // See [`super::Parser::on_doc_margin_line`].
         let mut doc_margin_lines: Vec<(usize, usize)> = Vec::new();
         let mut line_margin: Option<usize> = None;
@@ -167,15 +167,15 @@ impl PreScan {
                         // here rather than tested in the gate so the closer bound
                         // (`AliasGate`) can be derived from
                         // it. `peek_end_name` is looser than the walk's
-                        // [`super::Parser::env_end_at`] — it skips a blank line and
-                        // takes a computed name — so the gate re-tests that; an
+                        // [`super::Parser::env_end_at`] -- it skips a blank line and
+                        // takes a computed name -- so the gate re-tests that; an
                         // index recorded here may over-approximate, never under-.
                         literal_alias_closers.insert(i, SmolStr::new(env.as_ref()));
                     }
                 }
                 // Consuming a slot short-circuits, so a keyword sitting *in* one
                 // (`\let\a\def`) is the operand it looks like and does not arm a
-                // fresh countdown — `conditional::OpenerScan::visit` resolves the
+                // fresh countdown -- `conditional::OpenerScan::visit` resolves the
                 // same collision the same way.
                 def_name_slots = match def_name_slots {
                     0 => definition_name_slots(&t.text),

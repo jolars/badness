@@ -9,7 +9,7 @@
 //! the CLI calls directly.
 //!
 //! A namespace is **closed** for citations only when its include graph is closed
-//! *and* every bibliography resource resolves to an analyzed `.bib` file — else a
+//! *and* every bibliography resource resolves to an analyzed `.bib` file - else a
 //! `\cite` key we cannot see might still be defined. `undefined-citation` fires
 //! only in a closed, rooted namespace with no `\nocite{*}` wildcard, mirroring
 //! `undefined-ref`'s gate.
@@ -31,7 +31,7 @@ use crate::incremental::{
 use crate::project::graph::IncludeGraph;
 use crate::project::include::BibTarget;
 
-/// The distinct cite keys defined in a `.bib` `model`, sorted and deduped — the
+/// The distinct cite keys defined in a `.bib` `model`, sorted and deduped - the
 /// per-file cite-key input to [`ResolvedCitations::build`]. Shared by the CLI
 /// (one-shot, non-salsa) and the [`crate::incremental::file_cite_names`] firewall
 /// so both feed identical data into the resolver. Kept raw (not lowercased);
@@ -445,7 +445,7 @@ mod tests {
 
     #[test]
     fn bib_definers_are_namespace_scoped() {
-        // Two disjoint projects: main1 → a.bib, main2 → b.bib (no include edge
+        // Two disjoint projects: main1 -> a.bib, main2 -> b.bib (no include edge
         // between them). Each file sees only its own component's analyzed bib.
         let g = graph(&[("/p/main1.tex", &[]), ("/p/main2.tex", &[])]);
         let mut bib = HashMap::new();

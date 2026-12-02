@@ -1,33 +1,19 @@
-//! `textDocument/documentLink` for `.bib` files: turn `doi`/`url` field values into
-//! clickable external links.
-//!
-//! BibTeX has no include structure (the LaTeX document-link walk in
-//! `crate::lsp::document_link` finds none), but two verbatim fields carry a web
-//! resource an editor otherwise cannot follow: a `doi` holds a bare DOI (e.g.
-//! `10.1000/xyz`, which resolves under `https://doi.org/`) and a `url` holds a full
-//! address. We surface each as a link over the value span.
-//!
-//! Purely syntactic and hermetic (AGENTS.md non-goals): the target is a pure string
-//! transform of the field value—no network, no environment. Conservative by
-//! construction: only a single braced or quoted value piece is linked (a
-//! macro-concatenated `#` value or a bare `@string` reference is skipped, since its
-//! text is not the literal URL), and a `url` must already read as an `http(s)`
-//! address, so non-URL prose never becomes a bogus link.
+//! Offer editor links for literal `doi` and `url` field values. Resolve
+//! bare DOIs under `https://doi.org/` and link URLs with an HTTP or HTTPS
+//! scheme. Computing targets from literal text keeps this pass independent
+//! of string expansion and network access.
 
 use rowan::{TextRange, TextSize};
 
 use crate::bib::ast::{field_name, field_value};
 use crate::bib::syntax::{SyntaxKind, SyntaxNode};
 
-/// A clickable link in a `.bib` file: the source span to underline and the absolute
-/// `http(s)` URL it targets. Kept free of LSP/URI types so the walk stays
-/// unit-testable; the caller ([`crate::lsp`]) maps `target` to an `lsp_types::Uri`.
+/// An absolute URL and the source range the editor underlines.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BibLink {
     /// Byte range of the value text (delimiters excluded, whitespace trimmed) to
     /// underline.
     pub range: TextRange,
-    /// The absolute URL to open.
     pub target: String,
 }
 
@@ -57,17 +43,13 @@ pub fn document_links(root: &SyntaxNode) -> Vec<BibLink> {
     links
 }
 
-/// The two verbatim fields we turn into links.
 #[derive(Clone, Copy)]
 enum LinkField {
-    /// `doi` — a bare DOI resolved under `https://doi.org/`.
     Doi,
-    /// `url` — a full address, linked as-is when it is `http(s)`.
     Url,
 }
 
 impl LinkField {
-    /// Classify a field name (case-insensitively); `None` for a field we don't link.
     fn classify(name: &str) -> Option<Self> {
         match name.to_ascii_lowercase().as_str() {
             "doi" => Some(Self::Doi),
@@ -76,12 +58,9 @@ impl LinkField {
         }
     }
 
-    /// Build the absolute target URL from the trimmed value text, or `None` when it
-    /// does not yield an `http(s)` URL.
     fn target(self, value: &str) -> Option<String> {
         match self {
-            // Some authors store the resolver URL or a `doi:` prefix in the field;
-            // strip either back to the bare DOI before rebuilding a canonical link.
+            // Normalize resolver URLs and the `doi:` prefix to a bare DOI first.
             Self::Doi => {
                 let doi = value
                     .trim_start_matches("https://doi.org/")
@@ -90,9 +69,8 @@ impl LinkField {
                     .trim_start_matches("http://dx.doi.org/")
                     .trim_start_matches("doi:")
                     .trim();
-                // A DOI always begins `10.`; reject anything else (a stray macro, a
-                // half-authored field) rather than mint a dead `doi.org` link. A DOI
-                // has no internal whitespace, so a space signals prose, not a DOI.
+                // Require the DOI prefix and reject whitespace so prose does not
+                // turn into a resolver URL.
                 (doi.starts_with("10.") && !doi.contains(char::is_whitespace))
                     .then(|| format!("https://doi.org/{doi}"))
             }
@@ -102,10 +80,8 @@ impl LinkField {
     }
 }
 
-/// The inner text of a value that is exactly one braced or quoted piece, with its
-/// byte range (delimiters excluded, leading/trailing whitespace trimmed). `None` for
-/// a bare macro/number piece, a multi-piece (`#`-concatenated) value, or an
-/// all-whitespace body—none of which yield a stable link.
+/// Return the trimmed contents and source range of one delimited value.
+/// Bare macros and concatenations can require expansion to yield a URL.
 fn single_delimited_value(value: &SyntaxNode) -> Option<(String, TextRange)> {
     let mut pieces = value.children();
     let piece = pieces.next()?;
@@ -199,7 +175,6 @@ mod tests {
 
     #[test]
     fn non_doi_value_is_not_linked() {
-        // Prose in a `doi` field must not mint a dead resolver link.
         assert!(links_of("@article{k, doi = {see the website}}\n").is_empty());
     }
 

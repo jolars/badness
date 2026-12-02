@@ -1,12 +1,12 @@
-//! Scan a document for **user definitions** — `\newcommand`/`\newenvironment` and
-//! the xparse `\NewDocument…` family — and extract their argument *signatures* into
+//! Scan a document for **user definitions** -- `\newcommand`/`\newenvironment` and
+//! the xparse `\NewDocument...` family -- and extract their argument *signatures* into
 //! a per-document [`SignatureDb`]. The scanner reads declared argument shapes,
 //! but neither interprets replacement text nor executes definitions.
 //!
 //! A single whole-tree walk (mirror of [`super::builder::build`]) collects every
 //! definition; the result overlays the built-in DB via [`Signatures`] (scanned
 //! first). The greedy parser attaches definitions like any other command, so they
-//! surface as plain `COMMAND` descendants — those inside a comment or a verbatim
+//! surface as plain `COMMAND` descendants -- those inside a comment or a verbatim
 //! body never parse to a `COMMAND`, so they are skipped for free.
 //!
 //! [`Signatures`]: super::signature::Signatures
@@ -14,14 +14,14 @@
 //! ## Both name forms
 //!
 //! For command definitions we extract **both** name forms: the braced
-//! `\newcommand{\foo}…` and the unbraced `\newcommand\foo…`. The unbraced form
-//! parses awkwardly under greedy attachment — `\foo` becomes a *sibling* `COMMAND`
-//! and the `[n]`/replacement group attaches to it, not to `\newcommand` — so
+//! `\newcommand{\foo}...` and the unbraced `\newcommand\foo...`. The unbraced form
+//! parses awkwardly under greedy attachment -- `\foo` becomes a *sibling* `COMMAND`
+//! and the `[n]`/replacement group attaches to it, not to `\newcommand` -- so
 //! `\newcommand` itself has no name group. We recover it with a scanner-side sibling
-//! heuristic ([`resolve_command_def`]): when a definition command has no attached
+//! heuristic (`resolve_command_def`): when a definition command has no attached
 //! group, the name and argument shape are read off the immediately-following sibling
-//! `COMMAND`. This stays in the scanner — no parser change — so the parser remains
-//! meaning-free (decision #2). Environment names are brace-delimited *text*, never a
+//! `COMMAND`. This stays in the scanner -- no parser change -- so the parser remains
+//! meaning-free. Environment names are brace-delimited *text*, never a
 //! bare control word, so they have no unbraced form to recover.
 
 use std::collections::{HashMap, HashSet};
@@ -41,7 +41,7 @@ use smol_str::SmolStr;
 
 /// Scan `root` for user command/environment definitions and return their extracted
 /// signatures. Names already defined earlier in the document are overwritten, so a
-/// later `\renewcommand` wins — TeX's last-definition-wins, modulo execution order
+/// later `\renewcommand` wins -- TeX's last-definition-wins, modulo execution order
 /// we do not track.
 pub fn scan_definitions(root: &SyntaxNode) -> SignatureDb {
     let mut db = SignatureDb::default();
@@ -141,7 +141,7 @@ fn env_alias_body(body: &SyntaxNode) -> Option<EnvAliasCandidate> {
     if cmd.kind() != SyntaxKind::COMMAND {
         return None;
     }
-    // Exactly one attached child, the name group — so `\begin{tabular}{cc}` (two
+    // Exactly one attached child, the name group -- so `\begin{tabular}{cc}` (two
     // groups) is not a bare delimiter and does not read as one.
     if cmd.children().count() != 1 {
         return None;
@@ -184,31 +184,11 @@ fn record_env_alias(
     }
 }
 
-/// Promote the alias candidates that survive every admission rule into `db`.
+/// Admit aliases only for curated environments without arguments or verbatim
+/// bodies. A bare alias consumes no arguments, and a macro expansion cannot
+/// establish verbatim catcodes for an already tokenized argument.
 ///
-/// The rules are narrow on purpose — an alias makes the *parser* pair two bare
-/// control words into an `ENVIRONMENT`, and a wrong pairing rewrites layout:
-///
-/// - **The target must be a curated built-in environment.** An alias declares a
-///   *spelling*, never a *semantic*; every behavior flag still comes from curated
-///   data, exactly as `is_math_environment` requires (AGENTS.md decision #1).
-/// - **The target must not be verbatim.** `\newcommand{\bv}{\begin{verbatim}}`
-///   genuinely does not work in TeX — `verbatim` others catcodes, and the body is
-///   already tokenized by the time the macro expands — so pairing it would model a
-///   construct that does not exist.
-/// - **The target must take no arguments.** The alias head consumes none, so an
-///   `array` alias would drop its column spec into the body and the formatter
-///   would grid it with no alignments.
-///
-/// One rule that used to be here is gone: **both halves no longer have to be
-/// defined**. It read "a lone opener can never pair anyway (no closer to
-/// locate)", and that stopped being true when the *literal* delimiter joined
-/// each side's spellings (issue #117): `\def\bsplit{\begin{split}}` expands to
-/// `\begin{split}`, so a plain `\end{split}` closes it, and a lone
-/// `\def\eeq{\end{equation}}` closes a plain `\begin{equation}`. The cost half
-/// of that rationale is carried by `parser::core::parse_ctx`'s "is it called
-/// anywhere" filter, which is what actually keeps an unused alias from buying a
-/// file a second parse.
+/// A literal delimiter can pair with a single declared alias (issue #117).
 fn apply_env_aliases(db: &mut SignatureDb, candidates: &HashMap<SmolStr, EnvAliasCandidate>) {
     let admissible = |target: &str| {
         builtin()
@@ -239,7 +219,7 @@ pub enum DefSiteKind {
     Environment,
 }
 
-/// One user definition's *location* — the range-bearing sibling of the signature
+/// One user definition's *location* -- the range-bearing sibling of the signature
 /// facts [`scan_definitions`] extracts. Signatures stay range-free so the
 /// `document_signatures` salsa query backdates on pure-offset edits; definition
 /// sites feed LSP navigation (goto-definition, references, rename), which needs
@@ -257,14 +237,14 @@ pub struct DefSite {
     /// [`environment_name_range`]: crate::ast::environment_name_range
     pub name_range: TextRange,
     /// The whole definition's span, through the sibling name `COMMAND` in the
-    /// unbraced `\newcommand\foo…`/`\def\foo…` forms.
+    /// unbraced `\newcommand\foo...`/`\def\foo...` forms.
     pub range: TextRange,
 }
 
 /// Scan `root` for user command/environment definitions and return their *sites*, in
 /// document order. Same recognizer set and name resolution as [`scan_definitions`]
-/// (the [`DefKind`] dispatch and [`resolve_command_def`] sibling heuristic), but
-/// keeping every definition — no last-wins collapsing, since a `\renewcommand` of an
+/// (the `DefKind` dispatch and `resolve_command_def` sibling heuristic), but
+/// keeping every definition -- no last-wins collapsing, since a `\renewcommand` of an
 /// earlier definition is still a definition site the user may navigate to or rename.
 pub fn scan_definition_sites(root: &SyntaxNode) -> Vec<DefSite> {
     let mut sites = Vec::new();
@@ -289,7 +269,7 @@ pub fn scan_definition_sites(root: &SyntaxNode) -> Vec<DefSite> {
 }
 
 /// The [`DefSite`] of a `\newcommand`/xparse command definition, resolving the same
-/// two name forms as [`resolve_command_def`]: braced `{\name}` (the control word
+/// two name forms as `resolve_command_def`: braced `{\name}` (the control word
 /// inside the name group) and unbraced `\newcommand\name` (the sibling `COMMAND`
 /// hosting the signature groups).
 fn command_def_site(command: &SyntaxNode) -> Option<DefSite> {
@@ -311,7 +291,7 @@ fn command_def_site(command: &SyntaxNode) -> Option<DefSite> {
     })
 }
 
-/// The [`DefSite`] of a `\def`-family definition — the name is always the
+/// The [`DefSite`] of a `\def`-family definition -- the name is always the
 /// immediately-following sibling `COMMAND` (TeX has no braced `\def{\name}` form).
 fn def_def_site(command: &SyntaxNode) -> Option<DefSite> {
     let name_node = adjacent_sibling_command(command)?;
@@ -349,22 +329,22 @@ fn environment_def_site(command: &SyntaxNode) -> Option<DefSite> {
 
 /// Replacement-body facts for one scanned command definition, used to detect
 /// verbatim-argument commands without executing anything. We read only *static*
-/// surface text of the body — no macro expansion (AGENTS.md decision #1).
+/// surface text of the body without expanding macros.
 struct DefBody {
     /// A catcode-othering signal appears directly in this command's own body
-    /// (`\@makeother`, `\catcode…12`, `\dospecials`, …) — see [`catcode_signal`].
+    /// (`\@makeother`, `\catcode...12`, `\dospecials`, ...) -- see [`catcode_signal`].
     signal: bool,
     /// Control words the body invokes, so chained helpers can be followed to find a
-    /// catcode signal one or more hops away (jss's `\code`→helper idiom).
+    /// catcode signal one or more hops away (jss's `\code`->helper idiom).
     called: Vec<SmolStr>,
 }
 
 /// Flag user commands whose argument is verbatim. A command is verbatim when it
-/// **takes at least one argument** (so it grabs the user's `{…}` itself) **and** a
-/// catcode-othering signal is reachable from its body — present directly, or in the
+/// **takes at least one argument** (so it grabs the user's `{...}` itself) **and** a
+/// catcode-othering signal is reachable from its body -- present directly, or in the
 /// body of a scanned macro it transitively calls. Conservative by construction
-/// (AGENTS.md): a wrong flag *suppresses* real diagnostics inside the body, so we
-/// flag only on a clear catcode signal and otherwise leave the body ordinary.
+/// because treating ordinary code as verbatim would hide diagnostics inside
+/// the body.
 ///
 /// On a match we adopt the built-in convention: only the *leading* (non-verbatim)
 /// arguments stay in `args`; the final argument becomes the implicit verbatim one, so
@@ -390,11 +370,11 @@ fn apply_verbatim_flags(db: &mut SignatureDb, bodies: &HashMap<SmolStr, DefBody>
     }
 }
 
-/// Flag user environments whose body is verbatim — the environment analog of
+/// Flag user environments whose body is verbatim -- the environment analog of
 /// [`apply_verbatim_flags`]. An environment is verbatim when a catcode-othering signal
 /// is reachable from its **begin-code** (the first definition body), directly or via a
 /// chained helper command. Unlike commands, no argument is dropped: an environment's
-/// declared args are all leading and its body follows the `\begin{…}…` arguments, so
+/// declared args are all leading and its body follows the `\begin{...}...` arguments, so
 /// we only flip `verbatim_body`. The begin-code's called
 /// helpers are resolved against the *command* `bodies` map (`\newcommand`/`\def`
 /// helpers live there). Conservative by construction, like the command case.
@@ -423,7 +403,7 @@ fn apply_verbatim_env_flags(
 /// chained helper macros within the scanned definition set. A `visited` set breaks
 /// definition cycles (mutually recursive helpers terminate). A helper defined via
 /// `\def` (not scanned) is absent from `bodies`, so the chain breaks there and we do
-/// not flag — the conservative false-negative.
+/// not flag -- the conservative false-negative.
 fn reaches_signal(
     name: &str,
     bodies: &HashMap<SmolStr, DefBody>,
@@ -438,7 +418,7 @@ fn reaches_signal(
     reaches_signal_body(body, bodies, visited)
 }
 
-/// Whether a catcode-othering signal is reachable from a definition `body` —
+/// Whether a catcode-othering signal is reachable from a definition `body`--
 /// present directly, or in the body of a scanned command it transitively calls. The
 /// body-level entry point used both by [`reaches_signal`] (after a name lookup) and by
 /// [`apply_verbatim_env_flags`] (for an environment's begin-code, which has no command
@@ -455,7 +435,7 @@ fn reaches_signal_body(
             .any(|callee| reaches_signal(callee, bodies, visited))
 }
 
-/// Whether `body` text reassigns a special char's catcode to "other" — the static
+/// Whether `body` text reassigns a special char's catcode to "other" -- the static
 /// fingerprint of a verbatim-argument command's setup. Strict, to avoid false
 /// positives (which would silence real diagnostics): each pattern is verbatim-setup
 /// specific. We match surface text only; no catcode arithmetic is evaluated.
@@ -468,7 +448,7 @@ fn catcode_signal(body: &str) -> bool {
             .any(|(start, _)| catcode_assigns_other(&body[start + "\\catcode".len()..]))
 }
 
-/// Recognize the bounded surface shape `\catcode`…`=12` after the primitive.
+/// Recognize the bounded surface shape `\catcode`...`=12` after the primitive.
 ///
 /// TeX's number scanner is broader than this deliberately conservative check.
 /// Verbatim inference may miss an exotic assignment, but it must not combine an
@@ -513,10 +493,10 @@ fn called_macros(body: &str) -> Vec<SmolStr> {
 }
 
 /// Kernel sectioning primitives that themselves scan a `(*/[toc]/{title})` argument
-/// the static scanner cannot see from a redefinition body. A `\renewcommand{\cs}{…}`
-/// whose body is `\secdef …`/`\@startsection …` carries no `#` parameter and no `[n]`,
-/// so [`newcommand_arity`] reads it as arity 0 — but `\cs` really does consume a prose
-/// title at expansion time (jss's `\renewcommand{\section}{\secdef …}` is the canonical
+/// the static scanner cannot see from a redefinition body. A `\renewcommand{\cs}{...}`
+/// whose body is `\secdef ...`/`\@startsection ...` carries no `#` parameter and no `[n]`,
+/// so [`newcommand_arity`] reads it as arity 0 -- but `\cs` really does consume a prose
+/// title at expansion time (jss's `\renewcommand{\section}{\secdef ...}` is the canonical
 /// case). Curated and deliberately narrow: a *missed* name falls back to the safe status
 /// quo (the redefinition wins and the argument is left un-reflowed), while a *false*
 /// match is the only way to over-trust a built-in, so we keep the set tight and match
@@ -527,10 +507,10 @@ const DELEGATING_PRIMITIVES: &[&str] = &["secdef", "@startsection", "@dblarg", "
 /// arguments. When the body *delegates* to a token-consuming kernel primitive
 /// ([`DELEGATING_PRIMITIVES`]), the arity-0 reading is provably unreliable, so it must
 /// not overwrite a curated built-in with a strictly less informative 0-arg signature
-/// (which would drop, e.g., a sectioning command's `prose` title and its reflow — the
+/// (which would drop, e.g., a sectioning command's `prose` title and its reflow -- the
 /// jss-class bug). The caller keeps the built-in showing through the overlay instead.
 ///
-/// Narrow by construction (AGENTS.md conservatism): fires only when arity is 0, the body
+/// Only applies when arity is zero, the body
 /// delegates, *and* a built-in exists to preserve. A genuine 0-arg redefinition has a
 /// self-contained body (no delegation) and is left to win, so it correctly loses prose.
 fn keeps_builtin_over_arity0(name: &str, arity: usize, body: &DefBody) -> bool {
@@ -545,7 +525,7 @@ fn keeps_builtin_over_arity0(name: &str, arity: usize, body: &DefBody) -> bool {
 }
 
 /// Whether `name` is a definition command the scanner recognizes
-/// (`\newcommand`/`\def`/xparse families; see [`DefKind`]). Exposed so consumers
+/// (`\newcommand`/`\def`/xparse families; see `DefKind`). Exposed so consumers
 /// that must treat a definition's arguments as *code carried, not executed* (the
 /// linter's `missing-required-argument` rule skips partial applications like
 /// `\newcommand{\bold}{\textbf}`) share the scanner's one name list instead of
@@ -594,11 +574,11 @@ impl DefKind {
     }
 }
 
-/// `\newcommand{\name}[n][default]{body}` → a [`CommandSig`]. The name is the
+/// `\newcommand{\name}[n][default]{body}` -> a [`CommandSig`]. The name is the
 /// control word in the first group; `[n]` (if present) is the arg count, and a
-/// second optional `[default]` makes the first argument optional `[…]` while the
-/// rest are mandatory `{…}` — LaTeX2e's `\newcommand` shape. The unbraced
-/// `\newcommand\name[n]…` form is recovered the same way via [`resolve_command_def`].
+/// second optional `[default]` makes the first argument optional `[...]` while the
+/// rest are mandatory `{...}` -- LaTeX2e's `\newcommand` shape. The unbraced
+/// `\newcommand\name[n]...` form is recovered the same way via `resolve_command_def`.
 fn scan_newcommand(
     command: &SyntaxNode,
     db: &mut SignatureDb,
@@ -641,11 +621,11 @@ fn scan_newcommand(
     );
 }
 
-/// `\def\name<param text>{body}` (and the `\edef`/`\gdef`/`\xdef` variants) → a
+/// `\def\name<param text>{body}` (and the `\edef`/`\gdef`/`\xdef` variants) -> a
 /// [`CommandSig`]. `\def` has only the unbraced name form (TeX has no `\def{\name}`), so
 /// the name is the immediately-following sibling `COMMAND`. The arity comes from the
-/// **parameter text** (`#1#2…`) between the name and the body — counted by
-/// [`def_params_and_body`] — not from a `[n]` optional. We record the body for the same
+/// **parameter text** (`#1#2...`) between the name and the body -- counted by
+/// [`def_params_and_body`] -- not from a `[n]` optional. We record the body for the same
 /// catcode-signal/helper-chain analysis as `\newcommand`, which is what lets a `\def`
 /// helper participate in chain resolution ([`reaches_signal`]).
 fn scan_def(
@@ -663,7 +643,7 @@ fn scan_def(
     let (arity, body) = def_params_and_body(&name_node);
     record_body(bodies, &name, body.as_ref());
     record_env_alias(aliases, &name, arity, body.as_ref());
-    // Trust gate: same as `scan_newcommand` — a delegating `\def\section{\secdef …}`
+    // Trust gate: same as `scan_newcommand` -- a delegating `\def\section{\secdef ...}`
     // must not downgrade a curated built-in. See [`keeps_builtin_over_arity0`].
     if bodies
         .get(name.as_str())
@@ -703,7 +683,7 @@ fn scan_def(
 ///
 /// Anything other than trivia/`HASH`/`WORD` before a group means delimited or malformed
 /// parameter text we do not model; we stop and report no body (so no catcode signal is
-/// recorded for it — the conservative choice). Arity is capped at 9 like `\newcommand`.
+/// recorded for it -- the conservative choice). Arity is capped at 9 like `\newcommand`.
 fn def_params_and_body(name_node: &SyntaxNode) -> (usize, Option<SyntaxNode>) {
     // No parameter text: the body attached greedily as the name command's first group.
     if let Some(body) = nth_group(name_node, 0) {
@@ -735,7 +715,7 @@ fn def_params_and_body(name_node: &SyntaxNode) -> (usize, Option<SyntaxNode>) {
 }
 
 /// Record the catcode/called-macro facts of a command definition's replacement
-/// `body` group (absent or unresolvable body → no signal, no calls).
+/// `body` group (absent or unresolvable body -> no signal, no calls).
 fn record_body(bodies: &mut HashMap<SmolStr, DefBody>, name: &str, body: Option<&SyntaxNode>) {
     let text = body.map(group_inner_source).unwrap_or_default();
     bodies.insert(
@@ -747,8 +727,8 @@ fn record_body(bodies: &mut HashMap<SmolStr, DefBody>, name: &str, body: Option<
     );
 }
 
-/// `\newenvironment{name}[n][default]{begin}{end}` → an [`EnvironmentSig`]. Same
-/// arg-count shape as [`scan_newcommand`]. The begin-code (group 1 — the optionals
+/// `\newenvironment{name}[n][default]{begin}{end}` -> an [`EnvironmentSig`]. Same
+/// arg-count shape as [`scan_newcommand`]. The begin-code (group 1 -- the optionals
 /// `[n][default]` are `OPTIONAL` nodes, so they don't shift `nth_group` indexing) is
 /// recorded so [`apply_verbatim_env_flags`] can flag a catcode-othering body verbatim.
 fn scan_newenvironment(
@@ -768,14 +748,14 @@ fn scan_newenvironment(
     db.insert_environment(name, environment_sig(latex2e_args(arity, first_optional)));
 }
 
-/// A `listings`/`fancyvrb` verbatim-environment definition → an [`EnvironmentSig`]
+/// A `listings`/`fancyvrb` verbatim-environment definition -> an [`EnvironmentSig`]
 /// with `verbatim_body`. Unlike [`scan_newenvironment`], the verbatim-ness is *not*
-/// read from a catcode signal in the begin-code — that machinery lives inside the
-/// package — but is implied by the defining command's identity, a bounded static fact
-/// (AGENTS.md decision #1). The name is the control-word-free text in the first group:
-/// - `\lstnewenvironment{name}[n][default]{begin}{end}` — the `[n][default]` optionals
+/// read from a catcode signal in the begin-code -- that machinery lives inside the
+/// package. The defining command implies verbatim behavior. The first group
+/// gives the environment name as text without control words.
+/// - `\lstnewenvironment{name}[n][default]{begin}{end}` -- the `[n][default]` optionals
 ///   give the runtime argument shape, as in [`scan_newenvironment`].
-/// - `\DefineVerbatimEnvironment{name}{base}{opts}` — the environment takes one
+/// - `\DefineVerbatimEnvironment{name}{base}{opts}` -- the environment takes one
 ///   optional `[key=val]` argument at use time (`fancyvrb`'s `Verbatim` family).
 fn scan_verbatim_environment(defining_command: &str, command: &SyntaxNode, db: &mut SignatureDb) {
     let Some(name) = nth_group_text(command, 0) else {
@@ -789,7 +769,7 @@ fn scan_verbatim_environment(defining_command: &str, command: &SyntaxNode, db: &
         let (arity, first_optional) = newcommand_arity(command);
         latex2e_args(arity, first_optional)
     } else {
-        // `\DefineVerbatimEnvironment` → a single optional `[options]` slot.
+        // `\DefineVerbatimEnvironment` -> a single optional `[options]` slot.
         latex2e_args(1, true)
     };
     let mut sig = environment_sig(args);
@@ -797,9 +777,9 @@ fn scan_verbatim_environment(defining_command: &str, command: &SyntaxNode, db: &
     db.insert_environment(name, sig);
 }
 
-/// `\NewDocumentCommand{\name}{spec}{body}` → a [`CommandSig`] with args from the
-/// xparse spec. The unbraced `\NewDocumentCommand\name{spec}…` form is recovered the
-/// same way via [`resolve_command_def`]; `first_arg_group` indexes the spec group on
+/// `\NewDocumentCommand{\name}{spec}{body}` -> a [`CommandSig`] with args from the
+/// xparse spec. The unbraced `\NewDocumentCommand\name{spec}...` form is recovered the
+/// same way via `resolve_command_def`; `first_arg_group` indexes the spec group on
 /// whichever node hosts the arguments.
 fn scan_xparse_command(
     command: &SyntaxNode,
@@ -841,9 +821,9 @@ fn scan_xparse_command(
 /// the first *signature* group on that host.
 ///
 /// Two name forms collapse to this shape:
-/// - **Braced** `\newcommand{\foo}…`: the host is the definition command itself; its
+/// - **Braced** `\newcommand{\foo}...`: the host is the definition command itself; its
 ///   group 0 is the `{\foo}` name, so signature groups start at index `1`.
-/// - **Unbraced** `\newcommand\foo…`: greedy attachment makes `\foo` the next sibling
+/// - **Unbraced** `\newcommand\foo...`: greedy attachment makes `\foo` the next sibling
 ///   `COMMAND` and hangs the `[n]`/`{body}` (or xparse spec) off *it*, so the host is
 ///   that sibling and signature groups start at index `0`.
 struct CommandDef {
@@ -854,7 +834,7 @@ struct CommandDef {
 
 /// Resolve `command` (a `\newcommand`/xparse definition) to its [`CommandDef`],
 /// handling both the braced and unbraced name forms. Returns `None` when no command
-/// name can be read (a malformed or empty definition) — the scan then skips it.
+/// name can be read (a malformed or empty definition) -- the scan then skips it.
 fn resolve_command_def(command: &SyntaxNode) -> Option<CommandDef> {
     // Braced `{\name}`: the name control word lives in the first group, and every
     // attached group/optional hangs off the definition command itself.
@@ -868,9 +848,8 @@ fn resolve_command_def(command: &SyntaxNode) -> Option<CommandDef> {
             first_arg_group: 1,
         });
     }
-    // Unbraced `\newcommand\foo…`: read the name and signature groups off the
-    // following sibling `COMMAND` (decision #2 — a scanner heuristic, no parser
-    // change).
+    // Unbraced `\newcommand\foo...`: read the name and signature groups off the
+    // following sibling `COMMAND`.
     let sibling = adjacent_sibling_command(command)?;
     let name = command_name(&sibling)?;
     Some(CommandDef {
@@ -899,9 +878,9 @@ fn adjacent_sibling_command(command: &SyntaxNode) -> Option<SyntaxNode> {
     None
 }
 
-/// `\NewDocumentEnvironment{name}{spec}{begin}{end}` → an [`EnvironmentSig`] with
+/// `\NewDocumentEnvironment{name}{spec}{begin}{end}` -> an [`EnvironmentSig`] with
 /// args and any verbatim body capture declared by the xparse spec. The begin-code
-/// (group 2 — after `{name}` and `{spec}`) is also recorded for verbatim detection,
+/// (group 2 -- after `{name}` and `{spec}`) is also recorded for verbatim detection,
 /// as in [`scan_newenvironment`].
 fn scan_xparse_environment(
     command: &SyntaxNode,
@@ -926,7 +905,7 @@ fn scan_xparse_environment(
 }
 
 /// The `(arity, first_arg_optional)` pair for a LaTeX2e definition: the integer in
-/// the first `[…]` optional (default `0`), and whether a *second* optional is
+/// the first `[...]` optional (default `0`), and whether a *second* optional is
 /// present (which makes the first argument optional).
 fn newcommand_arity(command: &SyntaxNode) -> (usize, bool) {
     let optionals: Vec<Optional> = children::<Optional>(command).collect();
@@ -939,7 +918,7 @@ fn newcommand_arity(command: &SyntaxNode) -> (usize, bool) {
     (arity, optionals.len() >= 2)
 }
 
-/// The integer inside an `OPTIONAL` node (`[2]` → `2`), or `None` if it isn't a
+/// The integer inside an `OPTIONAL` node (`[2]` -> `2`), or `None` if it isn't a
 /// bare number.
 fn optional_number(node: &SyntaxNode) -> Option<usize> {
     let text = node.text().to_string();
@@ -948,8 +927,8 @@ fn optional_number(node: &SyntaxNode) -> Option<usize> {
     inner.trim().parse().ok()
 }
 
-/// Build the LaTeX2e argument slots: `arity` arguments, all mandatory `{…}` unless
-/// `first_optional`, in which case the first is optional `[…]`.
+/// Build the LaTeX2e argument slots: `arity` arguments, all mandatory `{...}` unless
+/// `first_optional`, in which case the first is optional `[...]`.
 fn latex2e_args(arity: usize, first_optional: bool) -> Vec<ArgSpec> {
     (0..arity)
         .map(|i| {
@@ -1012,19 +991,19 @@ fn environment_sig(args: Vec<ArgSpec>) -> EnvironmentSig {
     }
 }
 
-/// TeX primitives that merely *reference* the following control word(s) — alias
-/// them (`\let\x\rm`) or compare them (`\ifx\rm\y`) — rather than execute them,
+/// TeX primitives that merely *reference* the following control word(s) -- alias
+/// them (`\let\x\rm`) or compare them (`\ifx\rm\y`) -- rather than execute them,
 /// and (unlike the `\def`/`\renewcommand` family) carry no replacement body, so
 /// [`RuleContext::user_definitions`] does not record them. A deprecated switch or
 /// discouraged primitive sitting in one of their operand slots must not get the
 /// control-word swap: `\let\x\rmfamily` copies a *different* meaning, and where
 /// this idiom guards the plain-TeX/ConTeXt branch, `\rmfamily`/`^` is undefined.
-/// Redefinitions (a new meaning) are handled upstream by `user_definitions` — they
-/// suppress the whole finding — so this narrow set is reference-only. Stored with
+/// Redefinitions (a new meaning) are handled upstream by `user_definitions` -- they
+/// suppress the whole finding -- so this narrow set is reference-only. Stored with
 /// the leading backslash to compare against `CONTROL_WORD` text directly.
 const REFERENCE_PRIMITIVES: &[&str] = &["\\let", "\\ifx"];
 
-/// Whether `command`'s control word sits in a [`REFERENCE_PRIMITIVES`] operand slot.
+/// Whether `command`'s control word sits in a `REFERENCE_PRIMITIVES` operand slot.
 /// The CST is flat, so a `\let`/`\ifx` primitive is one or two control words back
 /// (`\let\x\rm`: `\x` then `\let`; `\ifx\a\rm`: `\a` then `\ifx`). Scan backward over
 /// trivia and a possible `=` separator (`\let\x=\rm`), inspecting the two nearest

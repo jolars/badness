@@ -1,22 +1,9 @@
-//! `duplicate-field`: the same field name appearing more than once on a single
-//! entry (e.g. two `author = {…}` fields).
+//! BibTeX and Biber silently discard repeated fields. Flag every occurrence
+//! after the first, comparing field names without regard to case.
 //!
-//! BibTeX and Biber keep only one occurrence of a repeated field and silently
-//! discard the rest, so a duplicate is almost always a mistake — merged entries,
-//! a copy-paste, or an edit that meant to replace a value but appended one. Field
-//! names are matched case-insensitively (BibTeX folds case), and we flag every
-//! occurrence *after* the first, pointing the caret at the repeated name.
-//!
-//! A [`Severity::Warning`]: it is not a parse error, and the file still loads.
-//!
-//! ## Autofix (only when the values are identical)
-//!
-//! When a duplicate's value is **byte-identical** to the kept (first) occurrence's,
-//! the result is the same field regardless of which copy the engine keeps, so
-//! deleting the redundant one is meaning-preserving — we offer a safe deletion via
-//! [`super::edits::field_deletion_fix`]. When the values **differ**,
-//! which one wins is engine/style-dependent and dropping either changes meaning,
-//! so the finding is report-only.
+//! Deleting an identical copy preserves the chosen value. When values
+//! differ, the engine can affect which one survives, so report the
+//! duplicate without a fix.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -65,7 +52,6 @@ impl BibRule for DuplicateField {
     }
 
     fn interests(&self) -> &'static [SyntaxKind] {
-        // Regular entries only. `@string`/`@preamble`/`@comment` are distinct kinds.
         &[SyntaxKind::ENTRY]
     }
 
@@ -73,29 +59,24 @@ impl BibRule for DuplicateField {
         let Some(entry) = el.as_node() else {
             return;
         };
-        // Name the entry type in the message when we know it; not required.
         let ty = entry_type(entry);
 
-        // Walk fields in source order. The map keeps each name's *first* value text
-        // (lowercased name → first `VALUE` text), so a later occurrence is flagged and
-        // compared against the one that is kept. We never overwrite the first entry,
-        // so all repeats compare against the same retained value.
+        // Keep the first value so every later copy compares against the same
+        // field before receiving a deletion fix.
         let mut first_value: HashMap<String, Option<String>> = HashMap::new();
         for field in fields(entry) {
             let Some(name) = field_name(&field) else {
                 continue;
             };
             let lower = name.to_lowercase();
-            // The value's content, trimmed of the surrounding trivia the CST absorbs
-            // (notably the last field's value swallows the newline before the closer),
-            // so identity compares the actual `{…}`/`"…"` text, not stray whitespace.
+            // Trim trivia that the CST attaches to a value, including the newline
+            // before an entry's closing delimiter.
             let value = field_value(&field).map(|v| v.to_string().trim().to_string());
             let Some(kept) = first_value.get(&lower) else {
                 first_value.insert(lower, value);
-                continue; // First occurrence: retained.
+                continue;
             };
 
-            // Identical value → deleting this redundant copy is meaning-preserving.
             let identical = matches!((kept, &value), (Some(a), Some(b)) if a == b);
             let fix = identical
                 .then(|| {
@@ -126,7 +107,6 @@ impl BibRule for DuplicateField {
     }
 }
 
-/// The range of a `FIELD`'s `FIELD_NAME` child, for a tight caret on the name.
 fn field_name_range(field: &SyntaxNode) -> Option<rowan::TextRange> {
     field
         .children()
@@ -173,7 +153,6 @@ mod tests {
 
     #[test]
     fn flags_each_extra_occurrence() {
-        // Three `note` fields → two findings (every occurrence after the first).
         let out = findings("@misc{k, note = {a}, note = {b}, note = {c}}\n");
         assert_eq!(out.len(), 2);
         assert!(out.iter().all(|d| d.message.contains("`note`")));
@@ -202,7 +181,6 @@ mod tests {
 
     #[test]
     fn differing_values_are_report_only() {
-        // The two values disagree: which one wins is engine-dependent, so no fix.
         let out = findings("@article{k, author = {A}, author = {B}}\n");
         assert_eq!(out.len(), 1);
         assert!(out[0].fix.is_none());
@@ -215,7 +193,6 @@ mod tests {
         assert!(out[0].fix.is_some());
     }
 
-    /// Apply the single finding's fix to `src` and return the result.
     fn fixed(src: &str) -> String {
         let out = findings(src);
         assert_eq!(out.len(), 1, "expected exactly one finding");
@@ -239,7 +216,7 @@ mod tests {
 
     #[test]
     fn differing_delimiters_are_not_identical() {
-        // Same content, different delimiters: byte-different value text, so no fix.
+        // Compare the source spelling, including delimiters, before deleting a field.
         let out = findings("@misc{k, note = {x}, note = \"x\"}\n");
         assert_eq!(out.len(), 1);
         assert!(out[0].fix.is_none());

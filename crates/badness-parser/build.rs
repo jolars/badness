@@ -1,18 +1,8 @@
-//! Build script: bake the bulk CWL signature tier into the binary as a `phf` map.
+//! Compile `data/cwl_signatures.json` into static perfect hash maps so the
+//! CLI can look up signatures without parsing the data at startup.
 //!
-//! `data/cwl_signatures.json` is the reviewable, generated source of truth (see
-//! `scripts/gen_cwl_signatures.py`). At ~400 KB it is too large to parse at
-//! runtime — decompressing+parsing it cost ~4.5 ms once per process, which
-//! dominated small-document CLI latency (see `benches/README.md`). Instead we
-//! generate, at build time, a perfect-hash `phf::Map` whose values are calls to
-//! the `const fn` constructors in `src/semantic/signature.rs` (`command`,
-//! `environment`, `arg`). The result is read-only static data with O(1) lookup
-//! and *zero* runtime parse or decompress.
-//!
-//! The deserialize schema below mirrors the `Raw*` types in
-//! `src/semantic/signature.rs`; the `reflow`/`block` *derivations* are NOT
-//! duplicated here — they live in the `environment` const fn, applied at the
-//! generated call site, so the JSON path and this codegen path can never differ.
+//! The schema mirrors the `Raw*` types in `src/semantic/signature.rs`. Both
+//! paths use the same environment constructor to derive layout flags.
 
 use std::collections::BTreeMap;
 use std::env;
@@ -23,7 +13,7 @@ use std::path::Path;
 
 use serde::Deserialize;
 
-/// `"req"` (mandatory `{…}`) or `"opt"` (optional `[…]`), as written in the JSON.
+/// `"req"` (mandatory `{...}`) or `"opt"` (optional `[...]`), as written in the JSON.
 #[derive(Deserialize, Clone, Copy)]
 #[serde(rename_all = "lowercase")]
 enum RawArgKind {
@@ -129,7 +119,7 @@ impl RawContentKind {
     }
 }
 
-/// Compact (`"req"`/`"opt"`) or object (`{ "kind": …, "content": … }`).
+/// Compact (`"req"`/`"opt"`) or object (`{ "kind": ..., "content": ... }`).
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum RawArg {
@@ -149,7 +139,7 @@ enum RawArg {
 }
 
 impl RawArg {
-    /// Render as an `arg(required, ArgKind::…, ContentKind::…)` const-fn call.
+    /// Render as an `arg(required, ArgKind::..., ContentKind::...)` const-fn call.
     fn render(&self) -> String {
         let (kind, content) = match self {
             RawArg::Short(kind) => (*kind, RawContentKind::Opaque),
@@ -352,7 +342,7 @@ struct RawMeta {
 }
 
 impl RawMeta {
-    /// `meta(Some("desc"), Some("ctan"))` — a call to the `const fn` constructor,
+    /// `meta(Some("desc"), Some("ctan"))` -- a call to the `const fn` constructor,
     /// with each field an escaped Rust string literal (via `{:?}`) or `None`.
     fn render(&self) -> String {
         format!(
@@ -363,7 +353,7 @@ impl RawMeta {
     }
 }
 
-/// Render an optional string as `Some("…")` (escaped via `{:?}`) or `None`.
+/// Render an optional string as `Some("...")` (escaped via `{:?}`) or `None`.
 fn render_opt(value: &Option<String>) -> String {
     match value {
         Some(s) => format!("Some({s:?})"),
@@ -373,7 +363,7 @@ fn render_opt(value: &Option<String>) -> String {
 
 /// Bake the CTAN metadata tier into `$OUT_DIR/package_metadata.rs` as a `phf` map,
 /// mirroring [`generate_cwl_signatures`]: a `stem -> PackageMeta` perfect-hash map of
-/// `const fn` constructor calls, so there is zero runtime parse (the JSON is ~730 KB —
+/// `const fn` constructor calls, so there is zero runtime parse (the JSON is ~730 KB--
 /// larger than the CWL tier, whose runtime parse we already eliminated for startup).
 fn generate_package_metadata() {
     let json = std::fs::read_to_string("data/package_metadata.json")

@@ -35,7 +35,7 @@ pub fn children<N: AstNode>(parent: &SyntaxNode) -> impl Iterator<Item = N> {
 
 // --- Free-function shims (kind-agnostic; see module docs) ---------------------
 
-/// The entry type of an `ENTRY` / `STRING_ENTRY` / … node — the word following `@`
+/// The entry type of an `ENTRY` / `STRING_ENTRY` / ... node -- the word following `@`
 /// (e.g. `"article"`, `"string"`). `None` for a malformed entry with no `ENTRY_TYPE`
 /// child. Case is preserved; callers normalize.
 pub fn entry_type(entry: &SyntaxNode) -> Option<String> {
@@ -51,7 +51,7 @@ pub fn cite_key(entry: &SyntaxNode) -> Option<(String, TextRange)> {
 
 /// The macro name defined by a `STRING_ENTRY` (`@string{ name = value }`) and the
 /// byte range of its `FIELD_NAME` node. `None` for a malformed `@string` with no
-/// `name = …` field.
+/// `name = ...` field.
 pub fn string_def_name(string_entry: &SyntaxNode) -> Option<(String, TextRange)> {
     let name = child::<Field>(string_entry)?.name_node()?;
     name.text().map(|text| (text, name.syntax().text_range()))
@@ -116,7 +116,7 @@ pub fn field_value(field: &SyntaxNode) -> Option<SyntaxNode> {
 }
 
 /// A field `VALUE` as plain display text: the node text, trimmed, with one layer of
-/// surrounding `{…}`/`"…"` removed and interior whitespace collapsed. Shared by the
+/// surrounding `{...}`/`"..."` removed and interior whitespace collapsed. Shared by the
 /// LSP hover/completion cards and the semantic model's cached title/author facts.
 pub fn value_text_cleaned(value: &SyntaxNode) -> String {
     let raw = value.text().to_string();

@@ -1,12 +1,6 @@
-//! `deprecated-suppression-syntax`: retired `% badness-ignore` suppression
-//! directives that remain accepted for compatibility.
-//!
-//! The parser-side suppression pass already identifies directives and retains
-//! their carrier and family-name ranges. This whole-file rule turns that fact
-//! into a warning and a `Safe` fix over the family name alone. Replacing
-//! `badness-ignore` with `badness-lint skip`, or `badness-ignore-file` with
-//! `badness-lint skip-file`, preserves the selector and reason verbatim and
-//! changes no non-comment token.
+//! Warn about retired `% badness-ignore` directives that still resolve for
+//! compatibility. The shared parser-side resolver supplies the family span
+//! so replacing it preserves the selector and reason verbatim.
 
 use std::path::PathBuf;
 

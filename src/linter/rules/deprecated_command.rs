@@ -1,16 +1,7 @@
-//! `deprecated-command`: the obsolete two-letter font *switches* (`\bf`, `\it`,
-//! …) superseded by the LaTeX 2e `\…shape`/`\…family`/`\…series` declarations.
-//!
-//! These are the classic `\bf`-style commands the LaTeX team has discouraged
-//! since 1994. The replacement is a plain declaration swap (`\bf` → `\bfseries`),
-//! carried as a `Safe` autofix that replaces just the control word — correct by
-//! construction (tenet 1), withheld on the rare shape where the control word
-//! cannot be isolated. `\em` is intentionally absent: it is still the supported
-//! emphasis switch.
-//!
-//! The table lives here, not in `data/signatures.json`: deprecation is a lint
-//! judgment, not the structural arity/verbatim fact the signature DB carries
-//! (AGENTS.md core decision #2).
+//! Suggest LaTeX2e declarations for obsolete font switches such as `\bf`.
+//! A safe fix can replace the control word in isolation. Binding or comparing
+//! the old control word can depend on its exact meaning, so these positions
+//! are report-only. Keep `\em` out because it remains a supported switch.
 
 use std::path::PathBuf;
 
@@ -25,7 +16,7 @@ const EXAMPLES: &[Example] = &[Example {
     source: "{\\bf important}\n",
 }];
 
-/// Deprecated control word → its modern replacement.
+/// Deprecated control word -> its modern replacement.
 const DEPRECATED: &[(&str, &str)] = &[
     ("bf", "bfseries"),
     ("it", "itshape"),
@@ -80,8 +71,8 @@ impl Rule for DeprecatedCommand {
         let Some((_, replacement)) = DEPRECATED.iter().find(|(dep, _)| *dep == name) else {
             return;
         };
-        // A name the file redefines (`\renewcommand{\sl}{…}`, `\def\rm{…}`) is the
-        // user's macro, not the font switch, at *every* occurrence — including the
+        // A name the file redefines (`\renewcommand{\sl}{...}`, `\def\rm{...}`) is the
+        // user's macro, not the font switch, at *every* occurrence - including the
         // definition site. Suppress the finding entirely; the reference-only
         // `\let`/`\ifx` forms (which carry no new meaning) fall through and are
         // handled by the fix-withholding gate below.
@@ -92,15 +83,10 @@ impl Rule for DeprecatedCommand {
         // the caret sits tightly on `\bf`.
         let control_word = control_word_range(command);
         let range = control_word.unwrap_or_else(|| command.text_range());
-        // The fix is a tight control-word swap (`\bf` → `\bfseries`): the span
-        // covers exactly the `CONTROL_WORD` token (backslash included), the
-        // replacement copies in the modern declaration, so it stays correct by
-        // construction (tenet 1). It is withheld in two cases: the fallback span,
-        // where the tight control word could not be isolated and a whole-node
-        // rewrite might drop a greedily-attached group; and a *reference* position
-        // (`\let\x\rm`, `\ifx\rm\y`), where the switch is bound or compared rather
-        // than executed, so the swap changes meaning (and `\rmfamily` may not even
-        // exist). The finding still stands in both cases.
+        // Require the exact control-word span so an edit cannot drop a
+        // greedily attached group. Keep references such as `\let\x\rm` and
+        // `\ifx\rm\y` report-only because binding and comparison depend on
+        // the control word's identity.
         let fix = control_word
             .filter(|_| !in_reference_position(command))
             .map(|r| {
@@ -182,8 +168,8 @@ mod tests {
 
     #[test]
     fn reference_position_reports_without_a_fix() {
-        // In `\let\x\rm` and `\ifx…` the control word is *referenced* (copied or
-        // compared), not executed as a font switch, so the swap `\rm`→`\rmfamily`
+        // In `\let\x\rm` and `\ifx...` the control word is *referenced* (copied or
+        // compared), not executed as a font switch, so the swap `\rm` -> `\rmfamily`
         // changes meaning (and `\rmfamily` may not even exist, as in plain-TeX/ConTeXt
         // branches). These forms carry no replacement body, so `scan_definitions` does
         // not record them: the finding stands, but the harmful Safe fix is withheld.
@@ -205,7 +191,7 @@ mod tests {
     #[test]
     fn redefinition_is_fully_suppressed() {
         // A name the file redefines with a body (`\def`, `\renewcommand`, braced or
-        // unbraced) is the user's macro, not the font switch, at every occurrence —
+        // unbraced) is the user's macro, not the font switch, at every occurrence -
         // including the definition site and every later use. No finding anywhere.
         for src in [
             "\\def\\rm{x}\n",

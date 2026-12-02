@@ -1,29 +1,12 @@
-//! Byte-offset → line/column conversion.
+//! Convert byte offsets to one-based CLI coordinates or zero-based LSP
+//! positions in the negotiated encoding.
 //!
-//! Kept free of any LSP type dependency: it exposes a 1-indexed **code-point**
-//! [`LineCol`] for CLI diagnostics and a 0-indexed `(line, character)` pair for
-//! LSP positions, counted in the [`PositionEncoding`] the index was built with
-//! (the encoding negotiated at `initialize`). (Marked an extraction candidate
-//! in `AGENTS.md`.)
+//! Store line facts separately so a live document can patch the table
+//! after an edit. Non-ASCII lines are scanned on demand, avoiding a
+//! per-character index that would need to be shifted after every edit.
 //!
-//! The tables and the queries are *separate types*, because the language server
-//! maintains its tables across an edit rather than rescanning:
-//! [`LineTable`] is the value a [`TextBuffer`](super::TextBuffer) keeps and
-//! [patches](LineTable::patch) per keystroke, and [`LineIndex`] is the
-//! short-lived pairing of a text with a table that answers questions about it.
-//! Building the view over a maintained table is free, so a handler that has one
-//! should call it as often as it likes.
-//!
-//! A query reads the text, so the tables carry no per-character data: a line is
-//! flagged for containing any non-ASCII byte and the one line concerned is
-//! walked on demand. Precomputing every wide character instead — the shape this
-//! module had — cost more to build than every conversion it ever answered, and
-//! it is the shape that cannot be patched cheaply, since a hash table keyed by
-//! line number has to be rekeyed wholesale when the line count moves.
-//!
-//! The one hazard the split introduces is [`LineIndex::with_table`], which is
-//! the single point where a text and a table are paired: hand it a table built
-//! for different bytes and it answers wrong positions rather than panicking.
+//! [`LineIndex::with_table`] requires a table derived from the exact text
+//! being indexed.
 
 use std::borrow::Cow;
 use std::ops::Range;
@@ -37,7 +20,7 @@ pub struct LineCol {
     pub column: usize,
 }
 
-/// How an LSP `Position.character` counts columns within a line — the position
+/// How an LSP `Position.character` counts columns within a line - the position
 /// encoding negotiated at `initialize` from the client's
 /// `general.positionEncodings`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -45,19 +28,19 @@ pub enum PositionEncoding {
     /// `character` counts UTF-8 code units (bytes). Preferred when the client
     /// offers it: a column is then a plain byte distance, no per-line re-count.
     Utf8,
-    /// `character` counts UTF-16 code units — the protocol-mandatory default
+    /// `character` counts UTF-16 code units - the protocol-mandatory default
     /// every client supports.
     #[default]
     Utf16,
 }
 
-/// Whether the terminator byte at `at` — which the caller has established is
-/// `\n` or `\r` — ends a line, making `at + 1` a line start.
+/// Whether the terminator byte at `at` - which the caller has established is
+/// `\n` or `\r` - ends a line, making `at + 1` a line start.
 ///
 /// A `\n` always does. A `\r` does *unless* it opens a `\r\n`, which is one
 /// terminator, not two: that break is reported by the `\n`, at the offset the
-/// `\r` would otherwise have claimed two bytes earlier. A bare `\r` — including
-/// one at the end of the text, where there is no following byte — breaks on its
+/// `\r` would otherwise have claimed two bytes earlier. A bare `\r` - including
+/// one at the end of the text, where there is no following byte - breaks on its
 /// own.
 ///
 /// Reading *two* bytes is what makes an edit's boundary positions
@@ -79,7 +62,7 @@ pub struct LineTable {
     /// Byte offset of the first character of each line (0-indexed). Always
     /// starts with `0`.
     line_starts: Vec<usize>,
-    /// Per line, whether it contains any non-ASCII byte — parallel to
+    /// Per line, whether it contains any non-ASCII byte - parallel to
     /// `line_starts`. A clear flag means a column is a byte distance in every
     /// encoding, which is the O(1) path this array exists to preserve: a
     /// semantic-tokens response converts one position per token.
@@ -103,14 +86,8 @@ impl LineTable {
             wide_lines: vec![false; line_starts.len()],
             line_starts,
         };
-        // One vectorized check for the whole document settles every line at once
-        // when it passes, which for LaTeX source it almost always does. The
-        // per-line loop is a call per line — ~10 ns on a document that fits in
-        // L2 and ~22 ns on one that does not, which on the 730 KB thesis was the
-        // entire cost of building the table (`benches/keystroke.rs`). Nothing is
-        // lost on a document that *does* carry non-ASCII: the sweep below then
-        // re-reads bytes this pass just read, and both are off the keystroke path
-        // once [`patch`](Self::patch) is doing the work.
+        // An ASCII document can skip all per-line Unicode checks after a single
+        // scan.
         if !bytes.is_ascii() {
             for line in 0..table.line_starts.len() {
                 let wide = table.is_wide(text, line);
@@ -140,7 +117,7 @@ impl LineTable {
     /// `range` is a byte range in the *pre-edit* text; `new` is the text the
     /// edit produced. Line starts fall into three groups:
     ///
-    /// 1. those at or before `range.start - 1` are untouched — both bytes their
+    /// 1. those at or before `range.start - 1` are untouched - both bytes their
     ///    verdict reads sit in the prefix the edit did not move;
     /// 2. those past `range.start + insert_len` keep their verdict and shift by
     ///    the edit's byte delta, one add per line rather than a scan per byte;
@@ -170,7 +147,7 @@ impl LineTable {
         let delta = insert_len as isize - (end - start) as isize;
 
         // Offset 0 is a line start by definition rather than by the predicate,
-        // so it is never re-derived and never spliced away — hence the `max(1)`.
+        // so it is never re-derived and never spliced away - hence the `max(1)`.
         // `start <= end` makes `first <= last`, and `last` is at least 1 because
         // `line_starts[0]` is 0.
         let first = self.line_starts.partition_point(|&at| at < start).max(1);
@@ -218,7 +195,7 @@ impl LineTable {
 ///
 /// Cheap to build over a maintained table ([`with_table`](Self::with_table)) and
 /// linear in the text otherwise ([`new`](Self::new) /
-/// [`with_encoding`](Self::with_encoding)) — prefer the former wherever a table
+/// [`with_encoding`](Self::with_encoding)) - prefer the former wherever a table
 /// is at hand, which for the live buffer means always
 /// ([`TextBuffer::line_index`](super::TextBuffer::line_index)).
 #[derive(Debug, Clone)]
@@ -272,7 +249,7 @@ impl<'a> LineIndex<'a> {
 
     /// Byte offset of the start of the 0-indexed `line`. A line past the end
     /// clamps to the buffer end, so `line_start(n)..line_start(n + 1)` is always
-    /// a valid slice range covering line `n` *including* its terminator — which
+    /// a valid slice range covering line `n` *including* its terminator - which
     /// is what distinguishes this from [`offset_at`](Self::offset_at), whose
     /// `character` clamps to the line's content and so stops short of the
     /// newline. The pretty diagnostic renderer slices a snippet window with it.
@@ -290,7 +267,7 @@ impl<'a> LineIndex<'a> {
     /// two bytes before the next line's start, so a parallel table of ends would
     /// be one more thing for [`LineTable::patch`] to keep in step for no
     /// information. The `end > start` guard is what keeps an *empty* line from
-    /// reaching back past its own start — and, at offset 0, from underflowing.
+    /// reaching back past its own start - and, at offset 0, from underflowing.
     fn line_content_end(&self, line: usize) -> usize {
         let start = self.table.line_starts[line];
         let Some(&next) = self.table.line_starts.get(line + 1) else {
@@ -345,7 +322,7 @@ impl<'a> LineIndex<'a> {
     /// The code points beginning at or after `start` and before `offset`.
     ///
     /// `start` is a line start and `offset` lies within that line, so this walks
-    /// one line and no further — which is what the wide-line flag buys: the
+    /// one line and no further - which is what the wide-line flag buys: the
     /// callers above take a byte distance whenever the flag is clear. An offset
     /// inside a code point yields that code point, since its own start is below
     /// the offset.
@@ -436,7 +413,7 @@ mod tests {
     #[test]
     fn multiple_wide_chars_on_a_line() {
         // Mixed ASCII with a 2-byte (£, 1 UTF-16 unit), a 3-byte (€, 1 unit), and
-        // a 4-byte astral (𝕏, 2 units) char — exercises the running sums and the
+        // a 4-byte astral (𝕏, 2 units) char - exercises the running sums and the
         // multi-wide-char `offset_at` walk, not just single-char lines.
         let text = "a£b€c𝕏d";
         let off = |s: &str| s.len();
@@ -448,7 +425,7 @@ mod tests {
         let after_astral = off("a£b€c𝕏");
         let after_d = off("a£b€c𝕏d");
 
-        // Code points: a=1, £=1, b=1, €=1, c=1, 𝕏=1, d=1 → columns 1..=7 boundaries.
+        // Code points: a=1, £=1, b=1, €=1, c=1, 𝕏=1, d=1 -> columns 1..=7 boundaries.
         let cp = LineIndex::new(text);
         assert_eq!(cp.line_col(after_a).column, 2);
         assert_eq!(cp.line_col(after_pound).column, 3);
@@ -491,7 +468,7 @@ mod tests {
         // Astral char on line 0, LF break, ASCII on line 1. Every char-boundary
         // offset's position must map back to that same offset. (CRLF is excluded
         // here because the byte *between* \r and \n is a terminator interior, not
-        // an addressable position — see `offset_at_crlf_terminator` below.)
+        // an addressable position - see `offset_at_crlf_terminator` below.)
         let text = "a𝕏b\ncd";
         for encoding in [PositionEncoding::Utf16, PositionEncoding::Utf8] {
             let idx = LineIndex::with_encoding(text, encoding);
@@ -532,7 +509,7 @@ mod tests {
     fn offset_at_inside_surrogate_pair_snaps_to_code_point_end() {
         let text = "𝕏";
         let idx = LineIndex::new(text);
-        // "𝕏" is 2 UTF-16 units; character 1 lands mid-pair → snaps to its end.
+        // "𝕏" is 2 UTF-16 units; character 1 lands mid-pair -> snaps to its end.
         assert_eq!(idx.offset_at(0, 1), text.len());
     }
 
@@ -540,15 +517,15 @@ mod tests {
     fn offset_at_inside_utf8_sequence_snaps_to_code_point_end() {
         let text = "𝕏";
         let idx = LineIndex::with_encoding(text, PositionEncoding::Utf8);
-        // "𝕏" is 4 bytes; character 2 lands mid-sequence → snaps to its end.
+        // "𝕏" is 4 bytes; character 2 lands mid-sequence -> snaps to its end.
         assert_eq!(idx.offset_at(0, 2), text.len());
         // A character past the line's content clamps to the line end.
         assert_eq!(idx.offset_at(0, 99), text.len());
     }
 
     /// An offset that is not on a char boundary reports the column of the code
-    /// point *containing* it. Pinned because no caller can reach it — every
-    /// diagnostic offset is a token boundary — and because the table this
+    /// point *containing* it. Pinned because no caller can reach it - every
+    /// diagnostic offset is a token boundary - and because the table this
     /// replaced answered a byte-ish column there instead (column 3 below), which
     /// was not a code-point column at all.
     #[test]
@@ -581,11 +558,8 @@ mod tests {
         "ä\r\nö\rü\n",
     ];
 
-    /// The `char_indices` scan this module used before `memchr`, kept as the
-    /// reference the fast one is checked against. It produces the line starts
-    /// *and* the per-line content ends the table used to store, so it pins the
-    /// two-byte break predicate and the derived
-    /// [`LineIndex::line_content_end`] together.
+    /// Reference scan for checking both line starts and content ends,
+    /// including the two-byte CRLF terminator.
     fn reference_scan(text: &str) -> (Vec<usize>, Vec<usize>) {
         let len = text.len();
         let mut line_starts = vec![0];
@@ -635,9 +609,8 @@ mod tests {
         for text in AWKWARD {
             assert_matches_reference(text, &format!("{text:?}"));
         }
-        // A real document, and the same document as a Windows author would have
-        // written it: `TODO.md`'s CRLF hazard is that a line-table bug shows up
-        // only on the second one.
+        // Check the same document with LF and CRLF to catch platform-specific
+        // differences in line boundaries.
         let doc = include_str!("../../benches/documents/small.tex");
         assert_matches_reference(doc, "small.tex");
         assert_matches_reference(&doc.replace('\n', "\r\n"), "small.tex as CRLF");
@@ -652,7 +625,7 @@ mod tests {
     /// leave the table exactly as a rescan would. This is the whole correctness
     /// argument for patching rather than rebuilding, so it is checked
     /// exhaustively rather than by example, and the equality is over the whole
-    /// table — the wide-line flags included.
+    /// table - the wide-line flags included.
     #[test]
     fn patching_matches_a_rescan() {
         for text in AWKWARD {
@@ -700,7 +673,7 @@ mod tests {
 
     /// The wide-line flag is an *optimization*: on a clear line the queries take
     /// a byte distance instead of walking. A rescan oracle cannot see a bug in
-    /// that shortcut, because it compares tables rather than answers — so
+    /// that shortcut, because it compares tables rather than answers - so
     /// compare the answers against a walk that ignores the flag entirely.
     #[test]
     fn the_ascii_fast_path_and_the_wide_walk_agree() {

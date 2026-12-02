@@ -1,48 +1,12 @@
-//! `missing-required-argument`: a command invoked with fewer `{…}` groups than
-//! the required arity its curated built-in signature declares (ChkTeX warning 14,
-//! decided precisely on the tree + signature DB rather than line heuristics).
+//! Check required argument counts from curated signatures (ChkTeX 14).
+//! TeX accepts unbraced tokens as arguments, so an invocation is only short
+//! when a hard boundary prevents the next token from supplying the argument.
 //!
-//! TeX also accepts *unbraced* single-token arguments — `\frac12` and
-//! `\frac\alpha\beta` are valid — so a shortfall of attached groups is not by
-//! itself an error. The rule therefore fires only when the invocation is cut off
-//! by a **hard boundary** where nothing is left to supply the missing argument:
-//! the closing `}` of the enclosing group, the closing `$`/`\]` of a math shell,
-//! the `\end` of the enclosing environment, an alignment `&`, a `\\` line break,
-//! a blank line (the `\par` boundary), or the end of the file. Anything else
-//! following the command (a word, another command, a `~`, …) could be the
-//! argument, and the rule stays silent.
-//!
-//! Conservative by construction (a false positive is worse than a miss), several
-//! contexts where a bare command is *deliberate* are skipped:
-//!
-//! - **Definition bodies and unknown-command arguments.** The partial-application
-//!   idiom `\newcommand{\bold}{\textbf}` carries `\textbf` as unexecuted code, as
-//!   may any argument of a command we don't know. The rule only inspects commands
-//!   whose every enclosing group is an argument of a *known, non-definition*
-//!   command (or a math script group); a standalone `{…}` scope group is also
-//!   skipped, since a starred `\newcommand*{\bold}{\textbf}` parses its groups as
-//!   standalone (the `*` breaks greedy attachment).
-//! - **Alias forms.** In `\let\bold\textbf` the trailing command is `\let`'s
-//!   argument, not an invocation; a command directly preceded by a *bare* command
-//!   (no attached groups) is skipped.
-//! - **Redefined names.** A file that redefines a built-in
-//!   (`\renewcommand{\emph}…`) has changed its arity; the built-in signature no
-//!   longer applies, so redefined names are skipped (via the definition scanner).
-//! - **Environment-local meanings.** Curated local signatures override the global
-//!   arity. Inside exam's `parts` environment, `\part` takes only optional points.
-//! - **Verbatim arguments** (`\mintinline`, `\href`, …) are captured as single
-//!   opaque tokens with lexer support; their mixed command shape is skipped
-//!   wholesale.
-//!
-//! Only the curated built-in tier is consulted — CWL arities are bulk-converted
-//! and the linter doesn't know which packages are loaded, so trusting them here
-//! would trade false positives for coverage (AGENTS.md conservatism).
-//!
-//! Whole-file rather than node-shape: the redefined-name gate needs the
-//! definition scanner's per-file pass, run once, not once per visited node.
-//!
-//! **Report-only** (no autofix). The missing argument's *content* is the author's
-//! to write; no textual edit is correct by construction.
+//! Skip definition bodies, aliases, and unknown argument owners because the
+//! command can be carried as data. Use known environment-specific meanings
+//! when available. Local redefinitions and lexer-captured verbatim arguments
+//! make a global signature unreliable, so they also stay out of the check.
+//! Only the author knows the intended missing content.
 
 use std::path::PathBuf;
 
@@ -178,10 +142,10 @@ fn is_trivia(kind: SyntaxKind) -> bool {
 /// Whether `command` sits inside a group whose content may be *carried code*
 /// rather than executed here. Every enclosing `GROUP`/`OPTIONAL` must be an
 /// argument of a known, non-definition command (or a math script group);
-/// anything else — a definition's argument (`\newcommand{\bold}{\textbf}`), an
+/// anything else - a definition's argument (`\newcommand{\bold}{\textbf}`), an
 /// unknown command's argument, a `\begin`'s argument, or a standalone scope
 /// group (which is also how a starred `\newcommand*`'s groups parse, the `*`
-/// breaking greedy attachment) — is skipped.
+/// breaking greedy attachment) - is skipped.
 fn in_unsafe_group(command: &SyntaxNode) -> bool {
     for ancestor in command.ancestors().skip(1) {
         if !matches!(ancestor.kind(), SyntaxKind::GROUP | SyntaxKind::OPTIONAL) {
@@ -208,7 +172,7 @@ fn in_unsafe_group(command: &SyntaxNode) -> bool {
 }
 
 /// Whether the previous meaningful sibling (within the paragraph) is a *bare*
-/// command — no attached groups. Then `command` may be that command's argument
+/// command - no attached groups. Then `command` may be that command's argument
 /// rather than an invocation (`\let\bold\textbf`, `\expandafter\frac`), so the
 /// rule stays silent.
 fn follows_bare_command(command: &SyntaxNode) -> bool {
@@ -265,7 +229,7 @@ fn at_hard_boundary(command: &SyntaxNode) -> bool {
                     | SyntaxKind::LINE_BREAK
                     | SyntaxKind::END => true,
                     // `\]` closes display math; every other control symbol
-                    // (`\%`, `\,`, …) is a valid single-token argument.
+                    // (`\%`, `\,`, ...) is a valid single-token argument.
                     SyntaxKind::CONTROL_SYMBOL => {
                         el.as_token().is_some_and(|token| token.text() == "\\]")
                     }

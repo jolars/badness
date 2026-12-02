@@ -1,12 +1,6 @@
-//! `missing-required-field`: a regular entry lacking a field its type requires,
-//! per the built-in signature DB (`data/bib_fields.json`).
-//!
-//! Only entry types the DB knows are checked — an unknown type carries no
-//! signature, so we make no claim (no false positives on custom `@`-types). A
-//! [`RequiredField::OneOf`] alternation (e.g. `date` *or* `year`) is satisfied by
-//! any one alternative. This is a [`Severity::Warning`]: a missing field degrades
-//! the bibliography but is not a parse error, and styles vary in what they enforce.
-//! Report-only — we cannot invent field content.
+//! Warn when an entry lacks a required field in the built-in data model.
+//! One alternative suffices for requirements such as `date` or `year`.
+//! Skip custom entry types because they have no known requirements.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -50,8 +44,6 @@ impl BibRule for MissingRequiredField {
     }
 
     fn interests(&self) -> &'static [SyntaxKind] {
-        // Regular entries only. `@string`/`@preamble`/`@comment` are distinct kinds,
-        // so they are excluded without a guard.
         &[SyntaxKind::ENTRY]
     }
 
@@ -63,12 +55,11 @@ impl BibRule for MissingRequiredField {
             return;
         };
         let Some(sig) = ctx.db.entry(&ty) else {
-            return; // Unknown entry type: no signature, no claim.
+            return;
         };
 
-        // The entry's field names, canonicalized (lowercased, classic-BibTeX aliases
-        // resolved to their BibLaTeX field, e.g. `journal` -> `journaltitle`), so a
-        // required field is satisfied regardless of which spelling the entry uses.
+        // Count classic and BibLaTeX aliases as the same field so either
+        // `journal` or `journaltitle` satisfies the requirement.
         let present: HashSet<SmolStr> = fields(entry)
             .filter_map(|f| field_name(&f))
             .map(|n| ctx.db.canonical(&n))

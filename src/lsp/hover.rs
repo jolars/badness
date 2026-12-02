@@ -1,31 +1,7 @@
-//! `textDocument/hover` computation. The content is LaTeX-specific: the cursor's
-//! command/environment **signature** (from the package-merged signature scope) or
-//! its `\cite` key's resolved **`.bib` entry**.
-//!
-//! Two targets, tried in order (they sit at disjoint offsets, so order is only a
-//! tie-break):
-//!
-//! - **Command / environment signature.** A `\command` control word, or an
-//!   environment name in a `\begin{…}`/`\end{…}`, renders a synthesized prototype
-//!   plus a facts line (arity, argument kinds, sectioning/float/theorem level,
-//!   verbatim/math/list flags, and provenance — built-in, user-defined, or the
-//!   defining local package by name, preserved through the scope merge).
-//!   Looked up scope-first (the document's own + loaded packages' scanned defs),
-//!   then the curated built-in DB, then the bulk CWL tier — mirroring
-//!   [`super::build_completion_items`]'s tiering.
-//! - **Citation → `.bib` entry.** A `\cite`-family key resolves cross-file against
-//!   the project bibliography ([`Analysis::resolve_project`]); the matched
-//!   `@entry`'s author/title/year/journal are pulled from the cached bib CST.
-//! - **Label preview.** A `\label`/`\ref`-family key renders what it labels
-//!   ([`semantic::label_context`] at the definition site, resolved cross-file like
-//!   citations) plus the number the last compile assigned, read from the build's
-//!   `.aux` ([`crate::project::aux`]) — `Figure 3: A chart`, `Section 1.2 (Intro)`.
-//!   Degrades to the numberless preview when the project was never compiled.
-//!
-//! The user-macro *definition body* hover is deferred (see `TODO.md`). Like
-//! go-to-definition, the read runs off the snapshot's cached parse when the tracked
-//! buffer still matches `text`, else a fresh parse, all wrapped in
-//! [`salsa::Cancelled::catch`].
+//! Render hover information for the construct under the cursor. Signatures
+//! use document and package definitions before the built-in and CWL databases.
+//! References show the target and, when available, the number from the last
+//! compile. Citation cards come from the project's resolved bibliography.
 
 use std::fmt::Write as _;
 
@@ -84,8 +60,6 @@ pub(crate) fn compute_hover(
     result.ok().flatten()
 }
 
-/// The shared body: try a command/environment signature, then a citation entry,
-/// then a label preview.
 #[allow(clippy::too_many_arguments)]
 fn build_hover(
     snapshot: &Analysis,
@@ -138,8 +112,6 @@ fn build_hover(
     None
 }
 
-/// Wrap rendered markdown in a [`Hover`], anchoring its range to `range` for the
-/// client's highlight.
 fn markup_hover(value: String, range: TextRange, idx: &LineIndex) -> Hover {
     Hover {
         contents: HoverContents::Markup(MarkupContent {
@@ -153,8 +125,6 @@ fn markup_hover(value: String, range: TextRange, idx: &LineIndex) -> Hover {
         )),
     }
 }
-
-// --- Command / environment signature ------------------------------------------
 
 enum TargetKind {
     Command,
@@ -201,10 +171,8 @@ fn hover_tokens(root: &SyntaxNode, at: TextSize) -> rowan::TokenAtOffset<SyntaxT
     rowan::TokenAtOffset::Between(left, right)
 }
 
-/// The command/environment name token the cursor sits on, if any: a `CONTROL_WORD`
-/// child of a `COMMAND`, or a name token inside the `NAME_GROUP` of a
-/// `\begin`/`\end`. Mirrors completion's `command_name_context`/`group_context`, but
-/// over a *complete* construct rather than a typed prefix.
+/// Match a complete command or environment name. Completion can also match
+/// incomplete prefixes.
 fn signature_target_at(tokens: rowan::TokenAtOffset<SyntaxToken>) -> Option<SigTarget> {
     for token in tokens {
         if token.kind() == SyntaxKind::CONTROL_WORD
@@ -224,8 +192,6 @@ fn signature_target_at(tokens: rowan::TokenAtOffset<SyntaxToken>) -> Option<SigT
     None
 }
 
-/// The `NAME_GROUP` of a `\begin`/`\end` an enclosing-named `token` sits in: its
-/// inner name text (`*`-suffix included) and the range of that inner text.
 fn environment_target(token: &SyntaxToken) -> Option<SigTarget> {
     let group = token
         .parent_ancestors()
@@ -319,15 +285,12 @@ pub(super) fn lookup_environment<'a>(
         .map(|sig| (sig, Provenance::Base))
 }
 
-/// `{}`/`[]` slot for an argument kind, for the synthesized prototype.
 pub(super) fn arg_slot(kind: ArgKind) -> &'static str {
     match kind {
         ArgKind::Brace => "{}",
         ArgKind::Bracket => "[]",
     }
 }
-
-// --- Package / class name (CTAN metadata) -------------------------------------
 
 /// A `\usepackage`/`\documentclass` name the cursor sits on: the stem to look up in
 /// the CTAN metadata DB, its byte range (for the client highlight), and whether it
@@ -350,7 +313,7 @@ fn package_loader_is_class(name: &str) -> Option<bool> {
 }
 
 /// The package/class name token the cursor sits on, if any: a name inside the first
-/// brace `{…}` argument of a `\usepackage`/`\documentclass`-family command, resolved
+/// brace `{...}` argument of a `\usepackage`/`\documentclass`-family command, resolved
 /// to the single comma-separated segment covering the offset (so `\usepackage{a,b|}`
 /// hovers `b`). Reuses `document_link::comma_spans` for the per-name spans.
 fn package_target_at(
@@ -399,11 +362,6 @@ fn package_target_at(
     None
 }
 
-/// Render a CTAN metadata hover: a bold `name` with a package/class tag, the one-line
-/// description when known, and a link row — a texdoc documentation link (LaTeX
-/// Workshop's "View documentation", which shells out to `texdoc`; the web-serve
-/// equivalent is `texdoc.org`, which resolves by *package name* and returns the
-/// documentation PDF) and the CTAN catalogue page when a catalogue id is known.
 fn render_package(name: &str, is_class: bool, meta: &PackageMeta) -> String {
     let tag = if is_class { "class" } else { "package" };
     let mut out = format!("**`{name}`** — {tag}");
@@ -420,11 +378,9 @@ fn render_package(name: &str, is_class: bool, meta: &PackageMeta) -> String {
     out
 }
 
-// --- Package authoring declarations (recognize, never execute) -----------------
-
-/// Hover for a package/class authoring command the cursor sits on — the metadata a
+/// Hover for a package/class authoring command the cursor sits on -- the metadata a
 /// `.sty`/`.cls` declares about itself (`\ProvidesPackage`, `\NeedsTeXFormat`,
-/// `\DeclareOption`, …). The identity/option facts are read from the pre-extracted
+/// `\DeclareOption`, ...). The identity/option facts are read from the pre-extracted
 /// [`SemanticModel`], matched to the command by its control-word range; the
 /// option-*processing* commands (`\ProcessOptions`/`\ExecuteOptions`) get a static
 /// note. Tried before the generic signature hover, which would otherwise render these
@@ -455,9 +411,6 @@ fn declaration_hover(
     Some((note.to_string(), range))
 }
 
-/// The name and control-word range of the `COMMAND` whose control word the cursor sits
-/// on. Mirrors [`signature_target_at`]'s command branch, but keeps the raw name (the
-/// caller decides whether it is a package-authoring declaration).
 fn declaration_command_at(
     tokens: rowan::TokenAtOffset<SyntaxToken>,
 ) -> Option<(String, TextRange)> {
@@ -475,7 +428,7 @@ fn declaration_command_at(
     None
 }
 
-/// Render a `\Provides…` self-identification: the namespace + name, an inline
+/// Render a `\Provides...` self-identification: the namespace + name, an inline
 /// version/date, then the free-text description on its own line. The version's `v`
 /// prefix (LaTeX2e's `v1.2`) is dropped so it reads uniformly with the expl3 form.
 fn render_provides(decl: &ProvidesDecl) -> String {
@@ -502,7 +455,7 @@ fn render_provides(decl: &ProvidesDecl) -> String {
     out
 }
 
-/// The human description of a `\Provides…`: the raw `info` with the date and version
+/// The human description of a `\Provides...`: the raw `info` with the date and version
 /// tokens (already surfaced inline) dropped. For the expl3 form `info` is the
 /// description group verbatim, so this is a no-op there. `None` when nothing remains.
 fn provides_description(decl: &ProvidesDecl) -> Option<String> {
@@ -514,7 +467,6 @@ fn provides_description(decl: &ProvidesDecl) -> Option<String> {
     (!rest.is_empty()).then(|| rest.join(" "))
 }
 
-/// Render a `\NeedsTeXFormat{format}[date]`.
 fn render_needs_format(decl: &NeedsFormatDecl) -> String {
     let mut out = format!("**Requires format** `{}`", decl.format);
     if let Some(date) = decl.date.as_deref() {
@@ -523,7 +475,6 @@ fn render_needs_format(decl: &NeedsFormatDecl) -> String {
     out
 }
 
-/// Render a `\DeclareOption{name}` or the starred default handler `\DeclareOption*`.
 fn render_option(decl: &OptionDecl) -> String {
     match decl.name.as_deref() {
         Some(name) => format!("**Declares option** `{name}`"),
@@ -573,7 +524,7 @@ pub(super) fn render_command(name: &str, sig: &CommandSig, provenance: &Provenan
     out
 }
 
-/// `\begin{name} … \end{name}` prototype + a `·`-joined facts line.
+/// `\begin{name} ... \end{name}` prototype + a `·`-joined facts line.
 pub(super) fn render_environment(
     name: &str,
     sig: &EnvironmentSig,
@@ -614,11 +565,9 @@ pub(super) fn render_environment(
     out
 }
 
-// --- Citation → bib entry -----------------------------------------------------
-
 /// The cite key whose *key* range covers `offset`, with that range. Uses `key_range`
 /// (not the whole-command range), so a multi-key `\cite{a,b}` resolves the one key
-/// under the cursor — the same per-key precision rename relies on.
+/// under the cursor -- the same per-key precision rename relies on.
 fn citation_at(model: &SemanticModel, offset: usize) -> Option<(SmolStr, TextRange)> {
     let at = TextSize::new(offset.min(u32::MAX as usize) as u32);
     model
@@ -664,11 +613,9 @@ fn render_citation(
     None
 }
 
-/// The fields worth surfacing in a citation hover, in display order.
 const HOVER_FIELDS: &[&str] = &["author", "editor", "title", "year", "journal", "booktitle"];
 
-/// Format a bib entry node: `@type · \`key\`` then bold field lines for the
-/// [`HOVER_FIELDS`] it carries.
+/// Render the heading `` @type · `key` `` and show only [`HOVER_FIELDS`].
 pub(super) fn render_entry(entry_type: &str, key: &str, node: &BibSyntaxNode) -> String {
     let mut out = format!("@{entry_type} · `{key}`");
     for &want in HOVER_FIELDS {
@@ -690,16 +637,11 @@ pub(super) fn render_entry(entry_type: &str, key: &str, node: &BibSyntaxNode) ->
     out
 }
 
-/// A bib field value as plain display text. Thin wrapper over
-/// [`bib_ast::value_text_cleaned`] (the shared cleaner), kept for the hover/resolve
-/// call sites.
 pub(super) fn clean_value(value: &BibSyntaxNode) -> String {
     bib_ast::value_text_cleaned(value)
 }
 
-// --- Label preview --------------------------------------------------------------
-
-/// The label key whose *key* range covers `offset` — a `\label` definition key or
+/// The label key whose *key* range covers `offset` -- a `\label` definition key or
 /// a `\ref`-family use key. Per-key like [`citation_at`], so a multi-key
 /// `\cref{a,b}` resolves the one key under the cursor.
 fn label_target_at(model: &SemanticModel, offset: usize) -> Option<(SmolStr, TextRange)> {
@@ -818,7 +760,6 @@ fn render_label_markdown(context: Option<&LabelContext>, number: Option<&str>) -
     Some(out)
 }
 
-/// Uppercase the first character (`figure` → `Figure`) for the preview's kind word.
 fn capitalize(word: &str) -> String {
     let mut chars = word.chars();
     match chars.next() {

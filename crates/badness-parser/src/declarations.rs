@@ -31,7 +31,7 @@ use crate::semantic::builder::{cite_command, ref_command};
 use crate::semantic::signature::{EnvironmentSig, SignatureDb, builtin};
 
 /// A control-word name as written in a declaration, stored **without** the
-/// leading backslash — the spelling every signature and `ParseCtx` map is keyed
+/// leading backslash -- the spelling every signature and `ParseCtx` map is keyed
 /// by.
 ///
 /// Users write `\bea`, which in TOML wants a literal string (`'\bea'`) to avoid
@@ -85,14 +85,14 @@ impl<'de> Deserialize<'de> for CommandName {
 ///
 /// The key is the environment's *own* name, whether or not it is one the
 /// built-in database knows. That is what lets a single entry serve both shapes
-/// the issue asked for — `\begin{myenv} … \end{myenv}` needing only behavior,
-/// and `\startmyenv … \endmyenv` needing behavior *and* spellings — without a
+/// the issue asked for -- `\begin{myenv} ... \end{myenv}` needing only behavior,
+/// and `\startmyenv ... \endmyenv` needing behavior *and* spellings -- without a
 /// union-typed entry.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub struct EnvironmentDecl {
-    /// The curated built-in environment whose behavior this one copies — math,
+    /// The curated built-in environment whose behavior this one copies -- math,
     /// alignment, list-ness, verbatim-ness, and every flag added later.
     ///
     /// Resolved against the built-in database alone, never the CWL tier or
@@ -103,14 +103,14 @@ pub struct EnvironmentDecl {
     /// otherwise invisible.
     #[cfg_attr(feature = "schema", schemars(with = "Option<String>"))]
     pub like: Option<SmolStr>,
-    /// Command spellings that stand in for this environment's `\begin{…}`
+    /// Command spellings that stand in for this environment's `\begin{...}`
     /// (`\bea`, `\startmyenv`). Any of them opens the environment; the closers
-    /// in [`end`](Self::end) close it — and so does the literal `\end{…}`, which
+    /// in [`end`](Self::end) close it -- and so does the literal `\end{...}`, which
     /// is why either list may stand alone (issue #117).
     pub begin: Vec<CommandName>,
-    /// Command spellings that stand in for this environment's `\end{…}`. Kept a
+    /// Command spellings that stand in for this environment's `\end{...}`. Kept a
     /// separate list rather than begin/end tuples because pairing is by *kind*,
-    /// not by index: `\bea … \eea` pairs whichever spellings the author used.
+    /// not by index: `\bea ... \eea` pairs whichever spellings the author used.
     pub end: Vec<CommandName>,
 }
 
@@ -140,7 +140,7 @@ pub struct CommandDecl {
 /// The name-keyed `[commands]` declaration map.
 pub type CommandDecls = BTreeMap<SmolStr, CommandDecl>;
 
-/// Every declaration a project makes, as authored — unresolved and unvalidated.
+/// Every declaration a project makes, as authored -- unresolved and unvalidated.
 ///
 /// `BTreeMap` rather than `HashMap` so iteration order is deterministic:
 /// resolution reports errors in the order the user reads them, and the value
@@ -161,38 +161,18 @@ pub struct Declarations {
 }
 
 impl Declarations {
-    /// Whether the project declares nothing at all — the overwhelmingly common
+    /// Whether the project declares nothing at all -- the overwhelmingly common
     /// case, and the one the parse must not pay anything for.
     pub fn is_empty(&self) -> bool {
         self.commands.is_empty() && self.environments.is_empty()
     }
 
-    /// Check every rule and project the declarations into a
-    /// [`ResolvedDeclarations`]: an environment signature per `like`, and the
-    /// delimiter spellings as opener and closer alias entries.
+    /// Validate declarations in key order so errors are stable across runs.
+    /// Environment behavior and delimiters feed a signature database. Command
+    /// aliases have a separate map because their meanings are for linting.
     ///
-    /// Environment behavior and delimiter aliases resolve into a [`SignatureDb`]
-    /// so they fold into the existing scope machinery. Command aliases stay in a
-    /// separate deterministic map because they must not become parser or
-    /// formatter signatures.
-    ///
-    /// **Every failure is an error, never a silent no-op.** A declaration that
-    /// quietly does nothing is the worst outcome available here: the user sees
-    /// unchanged output and has no way to tell a typo from an unimplemented
-    /// feature. Errors surface in key order (the map is a `BTreeMap`), so the
-    /// message is stable across runs.
-    ///
-    /// An entry that declares behavior alone is unrestricted — `like =
-    /// "lstlisting"` is exactly how a project names a verbatim environment the
-    /// definition scan cannot find. The extra restrictions below apply only to
-    /// an entry that declares *delimiter spellings*, since those are the ones a
-    /// command has to stand in for. An entry that declares **nothing** is the
-    /// one shape rejected for saying too little rather than too much.
-    ///
-    /// One side alone is fine (issue #117): the literal `\begin{X}`/`\end{X}` is
-    /// a spelling of each side too, so `begin = ['\bsplit']` with no `end`
-    /// declares an opener the written-out `\end{split}` closes. This used to be
-    /// two errors, on the reasoning that a half-declared pair could never pair.
+    /// One-sided delimiter aliases can pair with a literal delimiter. For
+    /// example, `begin = ['\bsplit']` can pair with `\end{split}` (issue #117).
     pub fn resolve(&self) -> Result<ResolvedDeclarations, DeclarationError> {
         let mut db = SignatureDb::default();
         let mut commands = BTreeMap::new();
@@ -298,12 +278,8 @@ impl Declarations {
                     kind,
                 };
                 for spelling in spellings {
-                    // Named apart from the general not-a-control-word rule
-                    // because it is a *different mistake with a different fix*,
-                    // and the one the issue-#117 reporter actually made: reaching
-                    // for `end = ['\end{split}']` to say "closed by the written
-                    // -out delimiter". That is the default now, so the fix is to
-                    // delete the key — advice the generic message cannot give.
+                    // Literal delimiters already pair with aliases. Report this
+                    // separately so users know they can remove the spelling.
                     if let Some(env) = literal_delimiter_target(spelling.as_str()) {
                         return Err(error(DeclarationErrorKind::SpellingIsALiteralDelimiter {
                             name: spelling.clone(),
@@ -315,18 +291,9 @@ impl Declarations {
                             name: spelling.clone(),
                         }));
                     }
-                    // A spelling the curated database already knows as a command
-                    // is a mistake we can name: `begin = ['\emph']` would turn
-                    // every `\emph` in the project into an environment opener
-                    // wherever the shape gate let it pair. Curated tier only,
-                    // for the same reason `like` is: the CWL tier carries every
-                    // package's names, so rejecting against it would refuse a
-                    // spelling on the say-so of a package the project never
-                    // loads. That leaves the check partial by construction — it
-                    // catches the arity-bearing commands, where a wrong pairing
-                    // also mis-attaches arguments — and it is a backstop, not
-                    // the safety property. The shape gate is still what keeps a
-                    // wrong declaration from corrupting a tree.
+                    // Refuse curated commands such as `\emph`: stealing
+                    // their opener could change argument attachment. CWL-only
+                    // names may come from packages this project never loads.
                     if builtin().command(spelling.as_str()).is_some() {
                         return Err(error(DeclarationErrorKind::SpellingIsABuiltinCommand {
                             name: spelling.clone(),
@@ -394,7 +361,7 @@ impl ResolvedDeclarations {
         self.commands.keys().map(SmolStr::as_str)
     }
 
-    /// Whether nothing was declared — the common case, and the one that must
+    /// Whether nothing was declared -- the common case, and the one that must
     /// cost the parse nothing.
     pub fn is_empty(&self) -> bool {
         self.db == SignatureDb::default() && self.commands.is_empty()
@@ -444,8 +411,7 @@ pub struct DeclarationError {
     pub kind: DeclarationErrorKind,
 }
 
-/// Why a declaration was rejected. Each variant is a rule from
-/// `AGENTS.md` decision #12 or its architecture section.
+/// Why a declaration was rejected.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DeclarationErrorKind {
     /// A `[commands.<name>]` entry without its required `like` target.
@@ -457,7 +423,7 @@ pub enum DeclarationErrorKind {
     /// `like` did not name a curated reference or citation command.
     UnknownCommandLikeTarget { target: SmolStr },
     /// An entry with no keys at all. Nothing to reject it on rule grounds, and
-    /// nothing for it to do either — which is the outcome this module exists to
+    /// nothing for it to do either -- which is the outcome this module exists to
     /// avoid.
     EmptyEntry,
     /// `like` named something the curated built-in database does not have.
@@ -471,13 +437,13 @@ pub enum DeclarationErrorKind {
     /// control word carries none, and attaching them from the target's
     /// signature would be arity-directed grouping from declaration data.
     TargetTakesArguments,
-    /// Delimiter spellings for an environment whose behavior is unknown — no
+    /// Delimiter spellings for an environment whose behavior is unknown -- no
     /// `like`, and no built-in of that name.
     UndeclaredTarget,
     /// A spelling two entries both claim. Silently letting the last one win
     /// would make the pairing depend on map order.
     DuplicateDelimiter { name: CommandName, first: SmolStr },
-    /// A spelling one entry lists twice — across its two sides, or twice on
+    /// A spelling one entry lists twice -- across its two sides, or twice on
     /// one. The [`DuplicateDelimiter`](Self::DuplicateDelimiter) mistake seen
     /// from inside a single entry, where naming the "other" entry is no help.
     RepeatedDelimiter { name: CommandName },
@@ -493,7 +459,7 @@ pub enum DeclarationErrorKind {
     /// could never match anything.
     NotAControlWord { name: CommandName },
     /// A spelling the curated database already knows as a command. Not a
-    /// no-op — it would take effect, on a command the project did not mean to
+    /// no-op -- it would take effect, on a command the project did not mean to
     /// redefine.
     SpellingIsABuiltinCommand { name: CommandName },
 }
@@ -511,7 +477,7 @@ fn is_builtin_command(name: &str) -> bool {
 }
 
 /// The environment named by `spelling` when it is the written-out delimiter
-/// (`end{split}`, `begin{split}` — the leading backslash is already stripped by
+/// (`end{split}`, `begin{split}` -- the leading backslash is already stripped by
 /// [`CommandName`]), or `None` for an ordinary command name.
 ///
 /// Deliberately shape-only, with no check that the name is one badness knows: a

@@ -1,46 +1,15 @@
-//! The built-in **signature database**: command/environment argument shapes plus
-//! the semantic metadata a formatter/linter needs (sectioning level,
-//! verbatim-ness, math-ness). Meaning is assigned here rather than in the parser.
+//! Static command and environment signatures for semantics and formatting.
+//! Per-document definitions take precedence over the curated data in
+//! `data/signatures.json`.
 //!
-//! The data is fully static, so it lives in a process-wide [`LazyLock`],
-//! consulted directly. Per-file `\newcommand`/`\newenvironment`/xparse
-//! signatures are scanned by [`super::define`] into a separate, per-document
-//! [`SignatureDb`] and overlaid via [`Signatures`] (scanned-first, built-in
-//! fallback). The greedy parser's argument attachment is unaffected either way.
+//! `environmentCommands` and `classCommands` keep meanings local to their
+//! environments and document classes. This prevents a command shared by
+//! multiple packages from gaining an unrelated layout policy.
 //!
-//! ## Source of truth: one granular JSON file
-//!
-//! The built-in data is a single curated JSON file (`data/signatures.json`,
-//! [`include_str!`]-ed, [`serde`]-deserialized) holding *all* the metadata in one
-//! typed place — argument shapes *and* sectioning level / verbatim-ness /
-//! math-ness together, keyed by name. This is the high-precision tier we maintain
-//! by hand.
-//!
-//! Optional `completionKind` metadata is loaded separately from signatures.
-//! Entries containing only completion metadata do not acquire semantic behavior
-//! or reserve names against project declarations.
-//!
-//! `environmentCommands` records complete command signatures local to literal
-//! environment bodies. [`SignatureDb::command_at`] resolves the nearest matching
-//! scope before the global command signature. These facts are separate from
-//! environment signatures so adding a local meaning does not grant parser or
-//! formatter behavior to the containing environment.
-//!
-//! `classCommands` records formatter signatures selected by a literal top-level
-//! `\documentclass`. These remain separate from global signatures because a
-//! command such as `\affiliation` has different argument meanings across classes.
-//!
-//! Lower-precision external sources layer *underneath* this, ingested into the
-//! same schema rather than replacing it. The TeXstudio/Kile **CWL corpus** is one
-//! such tier: a
-//! converter (`scripts/gen_cwl_signatures.py`) harvests command/environment names
-//! and argument shapes from a curated package subset into `data/cwl_signatures.json`,
-//! exposed by [`cwl`] and consulted *under* [`builtin`]. CWL is an import format,
-//! never the source of truth: only names and arity cross over (every behavior flag
-//! stays default), so it widens completion and arity coverage without its
-//! low-confidence data reaching a lexer/formatter/outline behavior decision. The
-//! file is compiled into a `phf` perfect-hash map at build time (`build.rs`) and
-//! `include!`-ed as read-only statics — zero runtime parse or decompress.
+//! CWL contributes names and argument shapes beneath the curated data.
+//! Behavior flags stay at their defaults because imported arities do not
+//! establish how to lex, format, or display a construct. The build script
+//! compiles the CWL tables into static maps to avoid runtime deserialization.
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -55,9 +24,9 @@ use crate::syntax::{SyntaxKind, SyntaxNode};
 /// the surface level the formatter cares about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ArgKind {
-    /// An argument delimited by `{…}`.
+    /// An argument delimited by `{...}`.
     Brace,
-    /// An argument delimited by `[…]`.
+    /// An argument delimited by `[...]`.
     Bracket,
 }
 
@@ -73,7 +42,7 @@ pub enum ArgumentDomain {
     Text,
 }
 
-/// How the formatter treats an argument's *content* — its whitespace and break
+/// How the formatter treats an argument's *content* -- its whitespace and break
 /// policy. This metadata is for formatter consumers; the parser ignores it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ContentKind {
@@ -102,8 +71,8 @@ pub enum ContentKind {
     /// are normalized away, so `\citep{\n a,\n b\n}` formats identically to
     /// `\citep{a, b}` (determinism).
     TokenList,
-    /// A `key=value` list consumed by a keyval-family processor — keyval, xkeyval,
-    /// pgfkeys, l3keys, or LaTeX's own option-list scanner — every one of which
+    /// A `key=value` list consumed by a keyval-family processor -- keyval, xkeyval,
+    /// pgfkeys, l3keys, or LaTeX's own option-list scanner -- every one of which
     /// strips spaces around keys and values before acting on them. That is what
     /// licenses the formatter to break the list at a comma the author *glued*
     /// (`[xmin=-5,xmax=5]`), materializing a space token TeX will see: in a keyval
@@ -114,7 +83,7 @@ pub enum ContentKind {
     /// `lstlisting`) render identically, while *textual* optionals do not
     /// (`\item[red,green]`, `\caption[short,list]`, `\cite[see,also]`, and a
     /// `\newcommand` default all gain a visible space). So this flag must never be
-    /// set on an argument whose content is typeset — hold it to the same curated
+    /// set on an argument whose content is typeset -- hold it to the same curated
     /// standard as the math-env routing.
     ///
     /// Unlike [`TokenList`](ContentKind::TokenList), which flows inline with its
@@ -184,7 +153,7 @@ pub fn match_arg_slot_index(args: &[ArgSpec], slot: &mut usize, kind: ArgKind) -
 }
 
 /// Match an attached raw `VERB` token to the next positional verbatim slot.
-/// Existing whole-command captures (`\url`, `\lstinline`, …) are implicit and
+/// Existing whole-command captures (`\url`, `\lstinline`, ...) are implicit and
 /// therefore match no slot.
 pub fn match_verbatim_arg_slot(args: &[ArgSpec], slot: &mut usize) -> Option<ArgSpec> {
     while *slot < args.len() {
@@ -216,7 +185,7 @@ pub enum CommandCompletionKind {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct CommandSig {
     /// The ordered argument slots. A [`Cow`] so the build-time CWL tier can hold a
-    /// `'static` slice baked into the binary (see [`command`]) while the runtime
+    /// `'static` slice baked into the binary (see `command`) while the runtime
     /// builtin/scanned paths own a `Vec`.
     pub args: Cow<'static, [ArgSpec]>,
     /// `Some(level)` for a sectioning command, where `0` is the outermost
@@ -229,20 +198,20 @@ pub struct CommandSig {
     /// argument itself is implicit and not listed there.
     pub verbatim: bool,
     /// `true` when the verbatim argument may also be a `\verb`-style delimiter
-    /// run (`\lstinline|…|`, `\url|…|`) instead of a balanced `{…}` group.
+    /// run (`\lstinline|...|`, `\url|...|`) instead of a balanced `{...}` group.
     /// Braced-only commands (`\code`, `\path`) capture nothing when no brace
-    /// follows and lex normally — the name may be an unrelated user macro
+    /// follows and lex normally -- the name may be an unrelated user macro
     /// (`\code` as a math operator, TikZ's `\path (0,0)`), and a wrong
     /// delimiter capture swallows text across the line. Only meaningful when
     /// `verbatim` is set.
     pub verbatim_delimited: bool,
-    /// `true` for horizontal-rule commands (`\hline`, `\midrule`, `\toprule`, …).
+    /// `true` for horizontal-rule commands (`\hline`, `\midrule`, `\toprule`, ...).
     /// In an alignment environment a physical line made up solely of rule
     /// commands is a *passthrough* line the formatter keeps between grid rows
     /// rather than treating as a cell (see the grid lowering in `formatter`).
     pub rule: bool,
     /// `true` for *inline* commands that sit in running text (`\citep`, `\ref`,
-    /// `\emph`, `\textbf`, …) rather than occupying their own line. Paragraph reflow
+    /// `\emph`, `\textbf`, ...) rather than occupying their own line. Paragraph reflow
     /// treats such a command as an atom that flows into the fill even when the author
     /// isolated it on its own source line, instead of preserving it as a
     /// command-only line (the way a `\usepackage`/`\section` line is kept). For a
@@ -258,7 +227,7 @@ pub struct CommandSig {
     /// package-dependent. Only meaningful to the formatter.
     pub citation: Option<CitationPlacement>,
     /// `true` for *block-level* commands that conventionally own their physical
-    /// line (`\usepackage`, `\newcommand`, `\maketitle`, …): package/class
+    /// line (`\usepackage`, `\newcommand`, `\maketitle`, ...): package/class
     /// loading, preamble machinery, definitions, and document structure. Prose
     /// reflow places such a command on its own line whatever trivia the author
     /// wrote, instead of preserving the line only when the source happened to
@@ -266,10 +235,10 @@ pub struct CommandSig {
     /// Sectioning commands are block-level too, implied by [`Self::sectioning`]
     /// at the formatter's query, so entries carrying `sectioning` do not also
     /// set this. Curated-only, like [`Self::verbatim_delimited`]: never from
-    /// the CWL tier or scanned definitions — an unknown macro's block-ness is
+    /// the CWL tier or scanned definitions -- an unknown macro's block-ness is
     /// undecidable without meaning, so those fall back to the formatter's
     /// residual authored-break rule. `\caption` and `\label` are deliberately
-    /// excluded (a glued `\caption{…} \label{…}` pair must stay untouched), as
+    /// excluded (a glued `\caption{...} \label{...}` pair must stay untouched), as
     /// are `\item` (owned by list layout) and `\input` (its TeX-primitive bare
     /// form `\input docstrip.tex` leaves the filename outside the node). Only
     /// meaningful to the formatter; the parser ignores it.
@@ -279,13 +248,13 @@ pub struct CommandSig {
 /// How an environment appears in the document-symbol outline, if at all. A small
 /// curated category over the `block` environments: floats, theorem-likes, and
 /// titled Beamer frames earn outline entries, while ordinary layout environments
-/// (`center`, `quote`, …) stay out of the symbol tree. Drives `SymbolKind`
+/// (`center`, `quote`, ...) stay out of the symbol tree. Drives `SymbolKind`
 /// selection in the LSP layer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OutlineKind {
     /// A float (`figure`, `table`, and their starred forms).
     Float,
-    /// A theorem-like environment (`theorem`, `lemma`, `proof`, …).
+    /// A theorem-like environment (`theorem`, `lemma`, `proof`, ...).
     Theorem,
     /// A Beamer `frame`; it earns an entry only when its source supplies a title.
     Frame,
@@ -300,51 +269,33 @@ pub struct EnvironmentSig {
     /// `Vec` for the runtime paths.
     pub args: Cow<'static, [ArgSpec]>,
     /// `true` for environments whose body is raw text (`verbatim`, `lstlisting`,
-    /// `minted`, …) and must never be reflowed.
+    /// `minted`, ...) and must never be reflowed.
     pub verbatim_body: bool,
     /// `true` for environments whose *name argument* is xparse `v`-type (l3doc's
     /// `macro`/`function`/`variable`, declared `{ O{} +v }`): besides the usual
     /// braced form, the argument may be delimited `\verb`-style
     /// (`\begin{macro}+\@@_compile_{:+`), chosen precisely when the name holds
     /// unbalanced braces. The lexer captures that delimited form as one opaque
-    /// `VERB` token; the braced form lexes normally. Curated only — a wrong
+    /// `VERB` token; the braced form lexes normally. Curated only -- a wrong
     /// grant swallows real text, so the CWL/user tiers never set it.
     pub verbatim_arg: bool,
-    /// `true` for math environments (`equation`, `align`, …).
+    /// `true` for math environments (`equation`, `align`, ...).
     pub math: bool,
-    /// `true` for environments whose body is *real parsed code*, not prose —
+    /// `true` for environments whose body is *real parsed code*, not prose--
     /// the doc/ltxdoc `macrocode`/`macrocode*` (whose body is LaTeX/expl3 code,
     /// parsed and re-lexed under the package regime, *not* an opaque verbatim
     /// blob like `verbatim_body`). The formatter preserves the body's layout and
     /// never reflows it as prose; the distinction from `verbatim_body` is that the
     /// content is a real CST, not a single `VERBATIM_BODY` token.
     pub code: bool,
-    /// `true` for environments whose body is a sequence of *delimited
-    /// statements* rather than running prose — the TikZ/pgf picture family,
-    /// whose content is `;`-terminated paths (`\draw … ;`, `\node … ;`). The
-    /// parser wraps each run up to a top-level `;` in a `STATEMENT` node, and
-    /// the formatter derives one-statement-per-line, the continuation hang,
-    /// and unit-boundary wrapping (`semantic::tikz`) from it.
+    /// Treat the body as a sequence of semicolon-terminated statements,
+    /// as in a TikZ picture. The formatter can start a line at a statement
+    /// boundary because the package ignores whitespace between statements.
+    /// See `tests/typeset/statement_seams.tex`.
     ///
-    /// The flag also carries a **whitespace-safety claim**, the
-    /// [`ContentKind::Keyval`] pattern: whitespace *between* a flagged body's
-    /// statements is insignificant to the package that consumes them, which is
-    /// what licenses the formatter to open a new line at a statement seam the
-    /// author glued (`…;\draw`) — an inserted space token TeX sees but the
-    /// package discards. `task typeset:check` carries the proving case
-    /// (`tests/typeset/statement_seams.tex`).
-    ///
-    /// Distinct from [`code`](Self::code), which is the `.dtx` documentation
-    /// layer's `macrocode` — code re-lexed under the package regime, a fact about
-    /// *lexing*. This one is a fact about statement structure and layout, so the
-    /// two must not be conflated: a future consumer of `code` is asking a `.dtx`
-    /// question.
-    ///
-    /// **Curated tier only.** The statement terminator is package grammar, not a
-    /// TeX-surface fact, so nothing mechanical can derive this; the CWL codegen
-    /// and the runtime definition scan never set it. A wrong grant reshapes
-    /// layout for the whole body *and* asserts the whitespace claim above, so
-    /// hold it to the standard of the `math` routing flag.
+    /// Only curated signatures set this flag because the terminator and
+    /// whitespace rules are package-specific. [`code`](Self::code) instead
+    /// identifies the lexing mode of a `.dtx` macrocode body.
     pub statement_body: bool,
     /// A candidate algorithm2e body. The formatter requires a complete
     /// control-flow shape before assigning statement meaning to text-mode `\;`,
@@ -367,19 +318,19 @@ pub struct EnvironmentSig {
     /// enough evidence of the author's intent.
     pub caption_container: bool,
     /// `true` for alignment environments whose `&` columns the formatter lays out
-    /// into a grid (`align`, `pmatrix`, …). Independent of `math`: every flagged
+    /// into a grid (`align`, `pmatrix`, ...). Independent of `math`: every flagged
     /// environment here is also math, but the formatter consults this flag, not
     /// `math`, to decide column alignment.
     pub align: bool,
     /// `true` for sectioning-level *containers* whose body the formatter must
-    /// *not* indent (`document`, the appendix-package `appendix`, …). The shared
-    /// property is that the body is whole sections/paragraphs — content at the
+    /// *not* indent (`document`, the appendix-package `appendix`, ...). The shared
+    /// property is that the body is whole sections/paragraphs -- content at the
     /// same structural altitude as the sections the container sits among, not leaf
-    /// content like a `figure` or `minipage` — which is conventionally written
+    /// content like a `figure` or `minipage` -- which is conventionally written
     /// flush to the margin. The body is still laid out on its own lines, just at
     /// the surrounding indentation level rather than nested one step in.
     pub no_indent: bool,
-    /// `true` for list environments (`itemize`, `enumerate`, `description`, …)
+    /// `true` for list environments (`itemize`, `enumerate`, `description`, ...)
     /// whose items the formatter lays out one per line, reflowing each item's
     /// body with continuation lines hanging-indented under the item text.
     pub list: bool,
@@ -391,10 +342,10 @@ pub struct EnvironmentSig {
     /// Curated only; neither arity data nor scanned definitions prove this fact.
     pub inline: bool,
     /// `true` when this environment is explicitly known to occupy its own vertical
-    /// space (`figure`, `center`, verbatim, …). Math, non-inline list, and no-indent
+    /// space (`figure`, `center`, verbatim, ...). Math, non-inline list, and no-indent
     /// environments are inherently block-level and are included by [`Self::block`].
     pub block_explicit: bool,
-    /// `Some(_)` for an environment that can earn a document-symbol outline entry —
+    /// `Some(_)` for an environment that can earn a document-symbol outline entry--
     /// a float, a theorem-like, or a titled Beamer frame. `None` for everything
     /// else. Only meaningful to the language server's `documentSymbol`; the parser
     /// and formatter ignore it.
@@ -445,8 +396,8 @@ pub(crate) const fn command(generated: GeneratedCommand) -> CommandSig {
         args: Cow::Borrowed(generated.args),
         sectioning: generated.sectioning,
         verbatim: generated.verbatim,
-        // The codegen (CWL) tier is arity-only, so the delimiter facet — like
-        // every behavior flag — never comes from it.
+        // The codegen (CWL) tier is arity-only, so the delimiter facet -- like
+        // every behavior flag -- never comes from it.
         verbatim_delimited: false,
         rule: generated.rule,
         inline: generated.inline,
@@ -477,8 +428,8 @@ pub(crate) const fn environment(generated: GeneratedEnvironment) -> EnvironmentS
     EnvironmentSig {
         args: Cow::Borrowed(generated.args),
         verbatim_body: generated.verbatim_body,
-        // The codegen (CWL) tier is arity-only, so the verbatim-argument facet —
-        // like every behavior flag — never comes from it.
+        // The codegen (CWL) tier is arity-only, so the verbatim-argument facet--
+        // like every behavior flag -- never comes from it.
         verbatim_arg: false,
         math: generated.math,
         code: generated.code,
@@ -504,7 +455,7 @@ pub(crate) const fn environment(generated: GeneratedEnvironment) -> EnvironmentS
 
 /// The built-in command and environment signatures, keyed by name (without the
 /// leading `\` for commands, the bare name for environments). Case-sensitive, as
-/// LaTeX names are (`Verbatim` ≠ `verbatim`).
+/// LaTeX names are (`Verbatim` != `verbatim`).
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct SignatureDb {
     commands: HashMap<SmolStr, CommandSig>,
@@ -533,7 +484,7 @@ pub struct SignatureDb {
     /// [`environment_names`](Self::environment_names) (that would offer
     /// `\begin{bea}` to completion) and must not mask a real
     /// `\newenvironment{bea}`. Nor may a *literal* `\begin{bea}` acquire the
-    /// target's behavior — which is why the only lookup that consults this map is
+    /// target's behavior -- which is why the only lookup that consults this map is
     /// [`Signatures::environment_at`], keyed on the node so it can tell an alias
     /// delimiter from a spelled-out environment that happens to share the name.
     /// The plain name-keyed [`Signatures::environment`] never reads it.
@@ -548,7 +499,7 @@ pub struct SignatureDb {
     ///
     /// Provenance, like the origin maps above, and needed for the same kind of
     /// reason: [`Signatures::environment_at`] resolves an alias target against
-    /// *curated* data only, so it has to tell a declared entry (curated — `like`
+    /// *curated* data only, so it has to tell a declared entry (curated -- `like`
     /// copies a built-in and resolves against nothing else) from a scanned
     /// `\newenvironment` of the same name (not curated, and deliberately unable
     /// to lend an alias its behavior). Without the mark the two are
@@ -688,7 +639,7 @@ impl SignatureDb {
 
     /// Record an environment signature that came from a project *declaration*,
     /// replacing any existing entry for `name` and marking its provenance. See
-    /// [`declared_environments`](Self::declared_environments) for why the mark
+    /// `declared_environments` for why the mark
     /// exists.
     pub fn insert_declared_environment(&mut self, name: impl Into<SmolStr>, sig: EnvironmentSig) {
         let name = name.into();
@@ -776,15 +727,9 @@ impl SignatureDb {
     }
 }
 
-/// A two-tier signature lookup: a per-document [`SignatureDb`] of scanned
-/// `\newcommand`/`\newenvironment`/xparse definitions consulted first, falling back
-/// to the process-wide [`builtin`] DB. Cheap to copy (it borrows the scanned DB),
-/// so it threads through the formatter's lowering like a context handle.
-///
-/// Scanned-first matches TeX scoping intuition: a locally (re)defined command
-/// shadows a built-in of the same name. (We do not yet model *where* a definition
-/// becomes visible — a whole-file union — which is sound for the formatter's arity
-/// needs; lexical/conditional visibility is out of scope, per AGENTS.md #1.)
+/// Consult definitions in the current document before built-in signatures
+/// so a user-defined command can shadow the built-in meaning. Definitions
+/// are collected across the file without tracking execution order.
 #[derive(Debug, Clone, Copy)]
 pub struct Signatures<'a> {
     user: &'a SignatureDb,
@@ -823,14 +768,14 @@ impl<'a> Signatures<'a> {
     }
 
     /// The signature of environment `name`: scanned, then built-in, then CWL. See
-    /// [`command`] for why the CWL tier is safe to consult here.
+    /// `command` for why the CWL tier is safe to consult here.
     ///
     /// Environment *aliases* are deliberately **not** consulted: an alias names a
     /// command, and a name alone cannot tell a `\bea`-opened delimiter from a
     /// literal `\begin{bea}` that happens to spell the same word. Resolve those
     /// through [`environment_at`](Self::environment_at), which has the node.
     ///
-    /// [`command`]: Self::command
+    /// `command`: Self::command
     pub fn environment(&self, name: &str) -> Option<&'a EnvironmentSig> {
         self.user
             .environment(name)
@@ -847,7 +792,7 @@ impl<'a> Signatures<'a> {
             .flatten()
     }
 
-    /// The signature governing `node` — an `ENVIRONMENT` or its `BEGIN` — which is
+    /// The signature governing `node` -- an `ENVIRONMENT` or its `BEGIN` -- which is
     /// [`environment`](Self::environment) except that an *environment-alias*
     /// delimiter resolves through the alias map instead.
     ///
@@ -861,8 +806,8 @@ impl<'a> Signatures<'a> {
     /// the parser's `ParseCtx::is_math_environment` does: an alias declares a
     /// *spelling*, never a *semantic*, so every behavior flag still comes from
     /// curated data. That means [`builtin`] plus the scope's *declared* entries
-    /// — a declaration is curated (`like` copies a built-in entry and resolves
-    /// against nothing else), which is what lets `\startmyenv … \endmyenv` reach
+    /// -- a declaration is curated (`like` copies a built-in entry and resolves
+    /// against nothing else), which is what lets `\startmyenv ... \endmyenv` reach
     /// the behavior of a `myenv` that has no built-in counterpart. A scanned
     /// `\newenvironment` of the same name still lends an alias nothing.
     ///
@@ -981,19 +926,14 @@ pub fn command_completion_names<'a>() -> impl Iterator<Item = &'a str> {
 /// visible in checked-in source (not only in the generated file).
 type CwlSigMap<V> = phf::Map<&'static str, V>;
 
-// The bulk CWL tier is generated by `build.rs` from `data/cwl_signatures.json`
-// into two `CwlSigMap`s (`CWL_COMMANDS`, `CWL_ENVIRONMENTS`) whose values are
-// `command(...)`/`environment(...)`/`arg(...)` const-constructor calls — so the
-// data is baked into the binary as read-only statics with *zero* runtime parse
-// or decompress (it was a ~4.5 ms one-time `LazyLock` decompress+JSON-parse; now
-// ~0). The included file references the const constructors and `CwlSigMap` here.
+// Static CWL tables generated from `data/cwl_signatures.json` at build time.
 include!(concat!(env!("OUT_DIR"), "/cwl_signatures.rs"));
 
 /// Handle to the lower-precision **CWL tier**: a broad set of command/environment
 /// names plus argument shapes harvested from the TeXstudio CWL corpus (a curated
 /// package subset; see `scripts/gen_cwl_signatures.py`). It carries *names and
-/// arity only* — every behavior flag (`content`/`verbatim`/`sectioning`/`math`/…) is
-/// left at its default — so it can widen completion and the formatter's arity
+/// arity only* -- every behavior flag (`content`/`verbatim`/`sectioning`/`math`/...) is
+/// left at its default -- so it can widen completion and the formatter's arity
 /// lookup without its low-confidence data ever reaching a lexer/outline behavior
 /// decision. Consulted strictly *under* [`builtin`] (via [`Signatures`]); the
 /// curated tier always wins. A ZST over the generated `phf` statics, so its query
@@ -1052,8 +992,8 @@ pub fn cwl() -> &'static CwlDb {
 // hand-authorable spelling (`"req"`/`"opt"` for arguments; flags defaulting to
 // false; `reflow` derived rather than stored).
 
-/// An argument's bracket as written in the JSON: `"req"` (mandatory `{…}`) or
-/// `"opt"` (optional `[…]`).
+/// An argument's bracket as written in the JSON: `"req"` (mandatory `{...}`) or
+/// `"opt"` (optional `[...]`).
 #[derive(Deserialize, Clone, Copy)]
 #[serde(rename_all = "lowercase")]
 enum RawArgKind {
@@ -1226,7 +1166,7 @@ impl From<RawCommand> for CommandSig {
 }
 
 /// An environment's outline category as written in the JSON: `"float"`,
-/// `"theorem"`, or `"frame"` (absent → `None`, no outline entry).
+/// `"theorem"`, or `"frame"` (absent -> `None`, no outline entry).
 #[derive(Deserialize, Clone, Copy)]
 #[serde(rename_all = "lowercase")]
 enum RawOutlineKind {
@@ -1748,7 +1688,7 @@ mod tests {
         assert_eq!(short[0].content, ContentKind::Opaque);
         let full = &db.command("full").unwrap().args;
         assert_eq!(full[0].kind, ArgKind::Bracket);
-        assert_eq!(full[0].content, ContentKind::Opaque); // no `content` → default
+        assert_eq!(full[0].content, ContentKind::Opaque); // no `content` -> default
         assert_eq!(full[1].kind, ArgKind::Brace);
         assert_eq!(full[1].content, ContentKind::Prose);
         let kv = &db.command("kv").unwrap().args;

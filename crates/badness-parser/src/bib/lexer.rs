@@ -1,7 +1,7 @@
 //! A total, lossless lexer for BibTeX/BibLaTeX surface syntax.
 //!
 //! Every byte of the input ends up in exactly one token, so concatenating all
-//! token texts reproduces the input verbatim — the losslessness invariant.
+//! token texts reproduces the input verbatim -- the losslessness invariant.
 //!
 //! The lexer is context-free: brace/quote *structure* is the parser's job (it
 //! tracks brace depth to build `BRACE_GROUP` / `QUOTED` value nodes), exactly as
@@ -11,7 +11,7 @@
 //! The specials `@ { } ( ) , = # " %` each lex as a single-character token; runs
 //! of whitespace, line breaks, and "word" characters (anything else) coalesce. A
 //! word run made up solely of ASCII digits is classified [`SyntaxKind::NUMBER`],
-//! else [`SyntaxKind::WORD`] — so a later formatter / linter can tell an unquoted
+//! else [`SyntaxKind::WORD`] -- so a later formatter / linter can tell an unquoted
 //! number from a macro name.
 //!
 //! `%` is a *bare* [`SyntaxKind::PERCENT`] token here, not a comment: whether it

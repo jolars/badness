@@ -5,16 +5,13 @@
 use super::sentence::SentenceOptions;
 use super::style::FormatStyle;
 
-// The identity lowering does not yet consult every helper; they are kept ready
-// for real format rules.
 #[allow(dead_code)]
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct FormatContext<'a> {
     style: FormatStyle,
-    /// Language configuration for the [`Sentence`](super::WrapMode::Sentence) /
-    /// [`Semantic`](super::WrapMode::Semantic) wrap modes. Borrows the merged
-    /// no-break abbreviation slice, so it keeps [`FormatStyle`] `Copy` and out of
-    /// the language-config business.
+    /// Sentence segmentation options for the [`Sentence`](super::WrapMode::Sentence)
+    /// and [`Semantic`](super::WrapMode::Semantic) wrap modes. Borrowing the merged
+    /// abbreviations lets [`FormatStyle`] remain `Copy`.
     sentence: SentenceOptions<'a>,
 }
 

@@ -22,7 +22,7 @@ pub(super) enum CommentMode {
     Stop,
 }
 
-/// Newlines in a trivia run that make it a **blank line** — TeX's `\par`
+/// Newlines in a trivia run that make it a **blank line** -- TeX's `\par`
 /// boundary. One newline only ends the current line.
 pub(super) const BLANK_LINE_NEWLINES: usize = 2;
 
@@ -32,17 +32,17 @@ pub(super) struct TriviaScan {
     pub(super) next: usize,
     /// Kind of the token at [`Self::next`], or `None` at EOF.
     pub(super) next_kind: Option<SyntaxKind>,
-    /// The run before `next` contains a blank line (≥2 `NEWLINE`s: the `\par`
+    /// The run before `next` contains a blank line (>=2 `NEWLINE`s: the `\par`
     /// boundary).
     pub(super) saw_blank_line: bool,
     /// As [`Self::saw_blank_line`], but a `.dtx` docstrip guard line counts as
     /// content rather than blank space. Docstrip *deletes* a guard-only line
     /// when it strips the file, so `%<*dtx>` between two lines does not part
-    /// them — read by the shape gates that only ask whether their construct's
+    /// them -- read by the shape gates that only ask whether their construct's
     /// source ran out mid-shape (issue #71).
     pub(super) saw_blank_line_outside_guards: bool,
     /// Start index of the leading own-line `%` comment run immediately preceding
-    /// `next` — the maximal blank-line-free suffix, the start of a
+    /// `next` -- the maximal blank-line-free suffix, the start of a
     /// leading-comment bind. `None` if that suffix has no own-line comment.
     /// Only populated in [`CommentMode::Skip`].
     pub(super) comment_start: Option<usize>,
@@ -66,15 +66,10 @@ impl Parser<'_> {
         }
     }
 
-    /// Scan the contiguous trivia run starting at `from`, classifying each token
-    /// so the blank-line and leading-comment-bind rules (AGENTS.md #9) can be
-    /// decided from one walk instead of five near-identical ones. `WHITESPACE`,
-    /// `DOC_MARGIN`, and `GUARD` float (a `.dtx` margin neither counts as a
-    /// newline nor resets the run, so a margin-only line `%\n%\n` still reads as a
-    /// blank line via its two `NEWLINE`s); `NEWLINE`s accumulate into the blank-line
-    /// (`≥2`) test; a `COMMENT` is handled per [`CommentMode`]. A `GUARD` floats
-    /// for `saw_blank_line` but breaks the run for
-    /// [`TriviaScan::saw_blank_line_outside_guards`]. Does not consume.
+    /// Classify trivia once for blank-line detection and comment attachment.
+    /// A `.dtx` margin neither increments nor resets the newline count, so
+    /// margin-only lines can form a paragraph break. A guard resets only the
+    /// count for [`TriviaScan::saw_blank_line_outside_guards`].
     pub(super) fn scan_trivia(&self, from: usize, comment_mode: CommentMode) -> TriviaScan {
         let mut i = from;
         let mut newlines = 0;
@@ -100,7 +95,7 @@ impl Parser<'_> {
                 }
                 SyntaxKind::WHITESPACE | SyntaxKind::DOC_MARGIN => {}
                 // A docstrip guard floats like a margin for the layout rules
-                // (`saw_blank_line`), but it is *content* on its line — and a
+                // (`saw_blank_line`), but it is *content* on its line -- and a
                 // line docstrip deletes outright when it strips the file, so a
                 // guard-only line is not a blank line separating what surrounds
                 // it. Constructs that only need to know whether their source
@@ -133,7 +128,7 @@ impl Parser<'_> {
     }
 
     /// Peek the kind of the next non-trivia token and whether the intervening
-    /// trivia contains a paragraph break (a blank line, i.e. ≥2 newlines).
+    /// trivia contains a paragraph break (a blank line, i.e. >=2 newlines).
     /// Does not consume.
     pub(super) fn peek_meaningful(&self) -> (Option<SyntaxKind>, bool) {
         let s = self.scan_trivia(self.pos, CommentMode::Skip);
@@ -142,7 +137,7 @@ impl Parser<'_> {
 
     /// Text of the next non-trivia token at/after `self.pos`, if any. Does not
     /// consume. Used to distinguish a verbatim-argument `VERB` from a standalone
-    /// `\verb…` token (see `attach_arguments`).
+    /// `\verb...` token (see `attach_arguments`).
     pub(super) fn peek_meaningful_text(&self) -> Option<&str> {
         let mut i = self.pos;
         while let Some(t) = self.tokens.get(i) {
@@ -162,8 +157,8 @@ impl Parser<'_> {
     /// [`Self::at_paragraph_break`], but blind to `.dtx` docstrip guard lines:
     /// a `%<*dtx>`/`%</dtx>` pair on its own lines is not the blank line it
     /// looks like, because docstrip deletes those lines outright. Used by the
-    /// bail-out anchors of constructs that legitimately span a guarded block —
-    /// `\ProvidesPackage{…}` and its `[…date…]` optional, split across
+    /// bail-out anchors of constructs that legitimately span a guarded block--
+    /// `\ProvidesPackage{...}` and its `[...date...]` optional, split across
     /// `%<package>`/`%<*dtx>` variants (rotating.dtx, issue #71).
     pub(super) fn at_paragraph_break_outside_guards(&self) -> bool {
         self.scan_trivia(self.pos, CommentMode::Skip)
@@ -191,25 +186,10 @@ impl Parser<'_> {
         true
     }
 
-    /// If the trivia run at `from` ends in a `%` comment run that binds *leading*
-    /// into a following documentable construct, return
-    /// `(comment_start, construct_pos, construct_kind)`:
-    /// - `comment_start` — index of the first own-line comment of the binding run
-    ///   (the maximal blank-line-free suffix; trivia before it floats),
-    /// - `construct_pos` — index of the construct's control word,
-    /// - `construct_kind` — `ENVIRONMENT` for `\begin`, otherwise `COMMAND`.
-    ///
-    /// Returns `None` when the run has no own-line comment, a blank line separates
-    /// the comment from the construct, or the next non-trivia token is not a
-    /// documentable construct. Mirrors rust-analyzer's `n_attached_trivias`
-    /// (AGENTS.md #9): comments bind forward to the item they annotate, a blank
-    /// line breaks the bind, and a same-line trailing comment never binds.
-    ///
-    /// One deliberate divergence: RA peeks *past* a blank line and keeps attaching
-    /// when the next comment is an outer doc comment (`///`/`//!`). LaTeX's single
-    /// `%` carries no such intent marker, so we always stop at the blank line (only
-    /// the maximal blank-line-free suffix binds). See AGENTS.md #9;
-    /// `comment_after_blank_line_still_binds` (`tests/parser.rs`) pins the divergence.
+    /// Locate the leading comment run and the construct it annotates. Only
+    /// own-line comments since the last blank line can bind. A same-line
+    /// comment belongs to the preceding construct, and a blank line ends the
+    /// run because LaTeX's `%` has no separate documentation marker.
     pub(super) fn binding_run(&self, from: usize) -> Option<(usize, usize, SyntaxKind)> {
         let s = self.scan_trivia(from, CommentMode::Skip);
         let start = s.comment_start?;
@@ -219,7 +199,7 @@ impl Parser<'_> {
         // An alias closer terminates the body just as `\end` does, so it is not a
         // construct a preceding comment run may bind to. Without this the run would
         // classify as `COMMAND`, the body loop would open a `DOC_COMMENT` and then
-        // call `element` *at the closer* — consuming it inside the body, so the
+        // call `element` *at the closer* -- consuming it inside the body, so the
         // environment never closes.
         if self.alias_end.is_some_and(|end| s.next >= end) {
             return None;

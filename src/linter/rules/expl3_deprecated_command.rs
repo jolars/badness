@@ -1,4 +1,5 @@
-//! Report literal references to deprecated LaTeX3 kernel control sequences.
+//! Match the kernel's deprecation list in expl3 lexical mode. The same
+//! source spelling can tokenize differently outside that mode.
 
 use std::collections::HashMap;
 use std::sync::LazyLock;

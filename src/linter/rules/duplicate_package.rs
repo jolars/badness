@@ -1,32 +1,10 @@
-//! `duplicate-package`: the same package loaded more than once in one file via
-//! `\usepackage`/`\RequirePackage`.
+//! Warn about a redundant load in the same file. LaTeX treats `\usepackage`
+//! and `\RequirePackage` alike and can issue an option clash on the second
+//! load. Loading a package from several files can be legitimate.
 //!
-//! LaTeX loads a given `.sty` only once — a second `\usepackage{amsmath}` is a
-//! no-op at best, and an *option clash* error when the two loads disagree on
-//! options. Either way the second load is redundant, so this is a
-//! [`Severity::Warning`]. `\usepackage` and `\RequirePackage` share one package
-//! namespace (both pull in the same `.sty`), so a package loaded by one and then
-//! the other still counts as a duplicate.
-//!
-//! **Intra-file only.** A package legitimately loaded by both the document and a
-//! package it pulls in is idempotent in LaTeX, so there is no cross-file branch;
-//! the rule reads only this file's load edges.
-//!
-//! **Conditional certainty.** Branch membership comes from the shared
-//! [`crate::linter::conditional`] pre-pass. A load is flagged only when a prior
-//! load of the same package has an identical or enclosing conditional path, so
-//! that prior load executes whenever the later one does. Separate tests remain
-//! unrelated, and a conditional load does not make a later unconditional load
-//! redundant. The analysis deliberately does not combine branch coverage.
-//!
-//! **No autofix:** removing a duplicate can drop options the surviving load
-//! lacks, and choosing which load to keep is the author's call (mirroring
-//! `duplicate-label`).
-//!
-//! Caret: each finding points at the redundant load *command*. A comma list
-//! (`\usepackage{a,b}`) yields one edge per name sharing the single command
-//! range, so a duplicate that lives inside or across a list underlines the whole
-//! command rather than the individual name token.
+//! Require an earlier load on the same or an enclosing conditional path so it
+//! executes whenever the later one does. Dropping a load can discard options,
+//! so choosing which load to keep remains a manual edit.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -73,12 +51,9 @@ impl Rule for DuplicatePackage {
     }
 
     fn check_file(&self, ctx: &RuleContext<'_>, sink: &mut Vec<Diagnostic>) {
-        // Package loads only (`\usepackage`/`\RequirePackage`); class loads share
-        // no `.sty` namespace with them. `base_dir` is `None`, so a bare name like
-        // `amsmath` resolves to `amsmath.sty` and both spellings of the same load
-        // collide on one key. Per key, every prior load's branch path is kept:
-        // a conditional prior cannot prove an unconditional duplicate, but a
-        // later unconditional load must remain available to prove future ones.
+        // Normalize names so `amsmath` and `amsmath.sty` share a key. Retain all
+        // prior branch paths because a conditional load may only prove a duplicate
+        // in its own branch, while a later unconditional load covers other paths.
         let mut seen: HashMap<PathBuf, Vec<&[Frame]>> = HashMap::new();
         for edge in collect_package_edges(ctx.root, None) {
             if !matches!(
@@ -94,7 +69,7 @@ impl Rule for DuplicatePackage {
             let path_here = ctx.conditional_path_at(usize::from(edge.range.start()));
             let priors = seen.entry(path.clone()).or_default();
             let is_duplicate = priors.iter().any(|p| guaranteed_before(p, path_here));
-            // Record after comparing — a load is never compared against itself.
+            // Record after comparing - a load is never compared against itself.
             priors.push(path_here);
             if !is_duplicate {
                 continue;
@@ -201,7 +176,7 @@ mod tests {
         assert!(findings("\\documentclass{article}\n\\documentclass{article}\n").is_empty());
     }
 
-    // --- Conditional branch exclusivity -------------------------------------
+    // Conditional branches.
 
     #[test]
     fn if_else_branches_are_not_flagged() {
@@ -275,7 +250,7 @@ mod tests {
     #[test]
     fn if_named_operands_do_not_open_frames() {
         // `\iffalse` is `\ifdefined`'s operand, not a conditional here; the
-        // outer `\iftrue…\else` pair stays exclusive.
+        // outer `\iftrue...\else` pair stays exclusive.
         assert!(
             findings(
                 "\\iftrue \\usepackage{p} \\ifdefined\\iffalse\\fi \\else \\usepackage{p} \\fi\n"

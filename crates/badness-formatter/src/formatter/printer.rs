@@ -58,8 +58,8 @@ enum Mode {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum FlatMeasure {
     /// The flat-rendered *footprint*, unbounded by the line width. A
-    /// single-line forced-break `Verbatim` (a comment) counts its width — it
-    /// shares the line, forcing a break only *after* — as does a group forced
+    /// single-line forced-break `Verbatim` (a comment) counts its width - it
+    /// shares the line, forcing a break only *after* - as does a group forced
     /// open only by one. Recursing into a group still exposes its hard lines.
     /// This is the fill layout's pair-fit width, measured by [`Printer::flat_width`].
     Footprint,
@@ -70,8 +70,8 @@ enum FlatMeasure {
     Fits,
     /// The trailing-block hug's prefix claim: a forced line break
     /// (`HardLine`/`EmptyLine`, or a *multi-line* `Verbatim`) stops the
-    /// measurement *successfully* — only the prefix up to the block's opening
-    /// needs to fit — while a single-line comment still fails, and content
+    /// measurement *successfully* - only the prefix up to the block's opening
+    /// needs to fit - while a single-line comment still fails, and content
     /// decides even when a group contains a forced break. With `excuse_overflow`,
     /// the measurement accepts an atom that can never fit on any line
     /// (`width >= line_width`). See `hug_excuse_overflow` on [`Ir::Group`].
@@ -86,7 +86,7 @@ enum AtomStep {
 }
 
 /// How the shared line measurement ([`Printer::line_fits`]) treats a
-/// single-line forced-break `Verbatim` (a standalone comment) — the one
+/// single-line forced-break `Verbatim` (a standalone comment) - the one
 /// deliberate policy difference between its two contexts.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CommentFit {
@@ -172,7 +172,7 @@ impl Writer {
     }
 
     /// The column the next visible character would land at, accounting for an
-    /// indent that has been queued (`needs_indent`) but not yet flushed — so a
+    /// indent that has been queued (`needs_indent`) but not yet flushed - so a
     /// fill decision made right after a newline measures from the indent, not 0.
     fn current_col(&self) -> usize {
         self.col
@@ -570,7 +570,7 @@ impl Printer {
                     // Both measurements start from `current_col()` (not the
                     // raw `col`): a group dispatched right after a newline
                     // must count the pending indent, or the dropped width
-                    // lets an overflowing flat layout be wrongly verified —
+                    // lets an overflowing flat layout be wrongly verified -
                     // an error the honest contract would then pin instead of
                     // letting nested re-decisions paper over it.
                     let m = if self.expand_forced_groups && !*hug && *forced_break {
@@ -582,7 +582,7 @@ impl Printer {
                     } else if *hug {
                         // A trailing-block hug measures only its own prefix up to
                         // the block's opening brace; what follows sits on the
-                        // block's closing line, not this one — so the claim it
+                        // block's closing line, not this one - so the claim it
                         // makes is `FlatPrefix`, never full `Flat`.
                         let measure = FlatMeasure::HugPrefix {
                             excuse_overflow: *hug_excuse_overflow,
@@ -606,7 +606,7 @@ impl Printer {
                 }
                 Ir::ConditionalGroup(cands) => {
                     // Under a verified `Flat`, the flat-most candidate without
-                    // re-picking — exactly how every measurement predicate
+                    // re-picking - exactly how every measurement predicate
                     // models a nested conditional group, so the parent's
                     // verification and the print agree by construction.
                     let (m, chosen) = if mode == Mode::Flat {
@@ -624,7 +624,7 @@ impl Printer {
                 Ir::ConditionalGroupAllLines(cands) => {
                     // `current_col()` (not the raw `col`) so a group dispatched right
                     // after a newline measures its first line from the pending
-                    // indent, not column 0 — otherwise the indent width is dropped
+                    // indent, not column 0 - otherwise the indent width is dropped
                     // and an overflowing flat candidate is wrongly accepted.
                     let (m, chosen) = if mode == Mode::Flat {
                         (Mode::Flat, &cands[0])
@@ -778,8 +778,8 @@ impl Printer {
         breaks.into()
     }
 
-    /// One step of laying out an [`Ir::Fill`] — the Wadler/Prettier greedy fill.
-    /// `parts` is the alternating `[atom, sep, atom, …]` remainder. In `Flat`
+    /// One step of laying out an [`Ir::Fill`] - the Wadler/Prettier greedy fill.
+    /// `parts` is the alternating `[atom, sep, atom, ...]` remainder. In `Flat`
     /// mode every separator is a space (the whole fill on one line); in `Break`
     /// mode each gap is decided independently: the first atom is printed, then
     /// the separator stays flat (a space) iff the *pair* `atom + sep + next-atom`
@@ -789,9 +789,9 @@ impl Printer {
     ///
     /// A **sticky** fill (`sticky`, [`Ir::StickyFill`]) instead cascades: `broken`
     /// records that an earlier atom in this fill already broke, so every remaining
-    /// atom is forced to break regardless of its own fit — the greedy fill's
+    /// atom is forced to break regardless of its own fit - the greedy fill's
     /// independent gaps are exactly what would re-glue an expl3 false-branch onto a
-    /// detonated block's short closing line (issue #94).
+    /// multiline block's short closing line (issue #94).
     ///
     /// A **hugging** fill (`hug`, [`Ir::HugFill`]) changes the fit question rather
     /// than the cascade: an atom that carries a forced break is placed when its
@@ -829,27 +829,16 @@ impl Printer {
         let content = &parts[0];
         let w0 = self.flat_width(content);
         // Under a sticky cascade every remaining atom breaks; otherwise the atom
-        // is placed here when it fits — fully flat, or (in a hugging fill) with
+        // is placed here when it fits - fully flat, or (in a hugging fill) with
         // only its first line on this line.
         let content_mode = (!broken)
             .then(|| self.fill_atom_mode(col, content, hug))
             .flatten();
 
         if parts.len() == 1 {
-            // The fill's last atom shares its line with whatever the lowering
-            // glued after the fill (a trailing command riding a statement), so
-            // its flat claim must survive the rest of the line too — the same
-            // rest-awareness `group_fits` has. Without this the atom's folded
-            // hang break is never taken: the atom alone fits, goes `Flat`, and
-            // the glued tail overflows the line the measurement never saw.
-            //
-            // A hug claim is exempt: like [`Ir::group_hug`]'s, it never covered
-            // the rest of the line to begin with (what follows sits on the
-            // atom's *closing* line, not this one). Without the exemption the
-            // last atom of a hugging fill would break where the same atom
-            // mid-fill hugs, and those are the same atom on consecutive passes
-            // — a statement whose trailing `,` moved to its own line ends the
-            // fill one atom earlier (`xfm.dtx`).
+            // Include text glued after the fill in the last atom's flat fit check.
+            // A prefix fit covers only the atom's opening line. Glued text goes on
+            // its closing line, so it does not affect that fit check (`xfm.dtx`).
             let mode = match content_mode {
                 Some(Mode::Flat) if matches!(w0, Some(width) if self.rest_fits(col + width, stack)) => {
                     Mode::Flat
@@ -868,7 +857,7 @@ impl Printer {
 
         let sep = &parts[1];
         // Pair fit: the current atom, its separator, and the next atom, all
-        // flat — the next atom by the same rule as `content_mode`, so a hugging
+        // flat - the next atom by the same rule as `content_mode`, so a hugging
         // fill keeps a detonating atom glued to the head before it. The current
         // atom must still claim a full flat width: after a multi-line atom the
         // next atom's column is unknown, so the gap breaks (a `Nil` separator
@@ -895,12 +884,9 @@ impl Printer {
                 }
                 _ => false,
             };
-        // Once any atom breaks, a sticky fill stays broken for its remainder, so
-        // the later gaps break unconditionally instead of each deciding afresh.
-        // A *hugged* atom starts the cascade too: it was placed on this line,
-        // but only its first line fits — the rest of the line is gone, so the
-        // atoms after it are exactly the ones issue #94 must not re-glue onto a
-        // detonated block's short closing line.
+        // Once a sticky fill breaks, keep the remaining atoms separate, including
+        // after a prefix fit. Otherwise an expl3 false branch can join the closing
+        // brace of its multiline sibling (issue #94).
         let remainder_broken = sticky && (broken || content_mode != Some(Mode::Flat));
         // Push the remainder first (popped last), then the separator, then the
         // content (popped first), so they print in order.
@@ -934,7 +920,7 @@ impl Printer {
     /// the line width. A **hugging** fill ([`Ir::HugFill`]) accepts a second
     /// answer: an atom carrying a forced break has no flat width at all, but its
     /// *first line* may still fit here, in which case it is placed and prints as
-    /// [`Mode::FlatPrefix`] — the same claim [`Ir::group_hug`] makes about a
+    /// [`Mode::FlatPrefix`] - the same claim [`Ir::group_hug`] makes about a
     /// trailing block, so the atom's own body breaks below instead of the atom
     /// being pushed to a line of its own. Flat is tried first, so a single-line
     /// comment (which `HugPrefix` rejects but a flat footprint counts) still
@@ -959,8 +945,8 @@ impl Printer {
     /// The flat-rendered width of `node`, or `None` if it cannot be laid flat
     /// (it carries an unconditional line break: a `HardLine`/`PreservedLine`/
     /// `EmptyLine` or a multi-line `Verbatim`). A single-line force-break
-    /// `Verbatim` (a comment) *can* share a line with what precedes it — it only
-    /// forces a break *after* — so it counts as its text width here. Used by the
+    /// `Verbatim` (a comment) *can* share a line with what precedes it - it only
+    /// forces a break *after* - so it counts as its text width here. Used by the
     /// fill layout's pair-fit test and the alignment cell's flat-layout guard.
     pub(crate) fn flat_width(&self, node: &Ir) -> Option<usize> {
         self.flat_end(0, node, FlatMeasure::Footprint)
@@ -969,9 +955,9 @@ impl Printer {
     /// The shared traversal behind every flat measurement: simulate `node`
     /// laid out flat from `start_col` and return the column it ends at, or
     /// `None` when the measurement fails under `measure`'s policy (a forced
-    /// break, an overflow, a forced group — see [`FlatMeasure`]). For a
+    /// break, an overflow, a forced group - see [`FlatMeasure`]). For a
     /// [`FlatMeasure::HugPrefix`] stop and for an excused unfittable atom the
-    /// returned column is where the measurement stopped, not a full line end —
+    /// returned column is where the measurement stopped, not a full line end -
     /// those callers only ask `is_some()`.
     fn flat_end(&self, start_col: usize, node: &Ir, measure: FlatMeasure) -> Option<usize> {
         let hug = matches!(measure, FlatMeasure::HugPrefix { .. });
@@ -1027,7 +1013,7 @@ impl Printer {
                 // flat footprint (the comment shares the line, forcing a
                 // break only after), and a hug must stop *successfully* at a
                 // nested block's first hard break while a prefix comment
-                // fails it — distinctions the flag cannot carry.
+                // fails it - distinctions the flag cannot carry.
                 Ir::Group {
                     inner,
                     hug,
@@ -1076,7 +1062,7 @@ impl Printer {
             FlatMeasure::Footprint => AtomStep::Counted,
             _ if *col <= self.line_width => AtomStep::Counted,
             // The atom can never fit on any line, so breaking would not
-            // rescue it — the hug is excused and the measurement ends
+            // rescue it - the hug is excused and the measurement ends
             // successfully. See `hug_excuse_overflow` on [`Ir::Group`].
             FlatMeasure::HugPrefix {
                 excuse_overflow: true,
@@ -1088,7 +1074,7 @@ impl Printer {
     /// Whether an aligned candidate's broken continuation lines fit from the
     /// actual current column and indentation. The first line is checked only
     /// when alignment adds padding there; otherwise an intrinsically long first
-    /// segment remains an honest overflow. The fallback need not fit—it is the
+    /// segment remains an honest overflow. The fallback need not fit-it is the
     /// honest least-indented rendering when alignment causes overflow.
     fn bounded_align_fits<'a>(
         &self,
@@ -1128,7 +1114,7 @@ impl Printer {
 
     /// Pick the layout for an [`Ir::ConditionalGroup`] at the current column:
     /// the first candidate whose first line fits, or the last as the fallback.
-    /// Always announced as `Break` — a first-line fit verifies nothing about
+    /// Always announced as `Break` - a first-line fit verifies nothing about
     /// the rest of the subtree, so under the honest [`Mode`] contract the
     /// *choice of candidate* is the whole decision and the candidate's own
     /// groups decide for themselves.
@@ -1143,14 +1129,9 @@ impl Printer {
         (Mode::Break, chosen)
     }
 
-    /// Pick the layout for an [`Ir::ConditionalGroupAllLines`]: the first
-    /// candidate every one of whose rendered lines fits within `line_width`
-    /// is rendered flat; if none qualifies the last candidate is rendered
-    /// broken. The IR-native equivalent of the legacy `fits_with_newlines`
-    /// check. Unlike [`Self::pick_candidate`], the `Flat` announced here is
-    /// honest — [`Self::all_lines_fit`] verified the candidate's whole
-    /// flat-mode rendering — so the chosen candidate's nested groups are
-    /// pinned to exactly the layout that was measured.
+    /// Render the first candidate whose full layout fits in `Flat` mode.
+    /// Measuring every line verifies the mode inherited by nested groups.
+    /// When no candidate fits, render the last candidate in break mode.
     fn pick_candidate_all_lines<'a>(
         &self,
         col: usize,
@@ -1173,8 +1154,8 @@ impl Printer {
     /// placed at column `start_col` under the active `indent`. Used by
     /// [`Self::pick_candidate_all_lines`]. The candidate is rendered with a
     /// *very wide* line so every width-driven `Group`/`ConditionalGroup` inside it
-    /// stays flat — only the candidate's own structural `HardLine`s split it into
-    /// lines — and then each of those lines is measured against the real
+    /// stays flat - only the candidate's own structural `HardLine`s split it into
+    /// lines - and then each of those lines is measured against the real
     /// `line_width`. A candidate therefore "fits" only when its content genuinely
     /// lays out within the width without any nested group having to break: a flat
     /// candidate whose single line overflows is rejected (the broken fallback is
@@ -1198,14 +1179,8 @@ impl Printer {
         true
     }
 
-    /// Rest-aware fit check for a non-hugging [`Ir::Group`]: whether `inner`
-    /// laid flat, *followed by* the already-queued `rest` commands up to the
-    /// next line break, fits within the line width from `start_col`. Trailing
-    /// same-line content (e.g. the closing `)` of a call hugging this group as
-    /// its sole argument) counts toward the decision, so a group breaks when the
-    /// inner plus what follows would overflow — not just the inner in isolation.
-    /// This is the Wadler/Prettier "fits the rest of the line" rule and the cure
-    /// for break decisions that were previously purely local.
+    /// Include queued output up to the next break in the fit check. A closing
+    /// delimiter outside this group still consumes space on the group's line.
     fn group_fits(&self, start_col: usize, inner: &Ir, rest: &[Cmd]) -> bool {
         self.flat_end(start_col, inner, FlatMeasure::Fits)
             .is_some_and(|end| self.rest_fits(end, rest))
@@ -1242,7 +1217,7 @@ impl Printer {
     /// a candidate carrying one can't be rendered flat.
     ///
     /// The seed's `Flat` is a *measurement* flat, not a verified one (nothing
-    /// has measured the candidate yet — that is what this call is doing), so
+    /// has measured the candidate yet - that is what this call is doing), so
     /// it is seeded unverified and nested groups re-decide.
     fn first_line_fits(&self, start_col: usize, node: &Ir) -> bool {
         self.line_fits(
@@ -1257,10 +1232,10 @@ impl Printer {
     /// `start_col`, each in its mode, until the first newline that would
     /// actually be emitted (a `HardLine`/`EmptyLine`, a `Line`/`SoftLine` in
     /// `Break` mode, a multi-line `Verbatim`'s own embedded newline, or a
-    /// break inside a nested node decided `Break`) — success — or the line
-    /// width is exceeded — failure. Modes govern trivia; a nested `Group` or
+    /// break inside a nested node decided `Break`) - success - or the line
+    /// width is exceeded - failure. Modes govern trivia; a nested `Group` or
     /// conditional group is re-decided here exactly as the printer will
-    /// decide it — including the honest contract: a work item carrying a
+    /// decide it - including the honest contract: a work item carrying a
     /// *verified* `Mode::Flat` (a stack command seeded by [`Self::rest_fits`],
     /// or a subtree this measurement itself verified via [`Self::flat_end`])
     /// pins its nested groups flat instead of re-deciding, mirroring the run
@@ -1272,12 +1247,12 @@ impl Printer {
     /// flat when its own flat rendering still fits from here, broken
     /// otherwise, with its own hug flags honored. Measuring a doomed group
     /// flat would charge the current line for width that will never land on
-    /// it — and the charge would depend on where the doomed group's body
+    /// it - and the charge would depend on where the doomed group's body
     /// happens to break, which the *previous formatting pass* decided; that
-    /// was exactly the expl3 `\EditInstance{a}{b}{ …long keyvals… }`
+    /// was exactly the expl3 `\EditInstance{a}{b}{ ...long keyvals... }`
     /// instability (issue #71). The same rule re-decides a conditional group
     /// through [`Self::pick_candidate`] rather than assuming its flat-most
-    /// candidate — the two measurements share this one traversal so they
+    /// candidate - the two measurements share this one traversal so they
     /// cannot drift apart again.
     fn line_fits<'a>(
         &self,
@@ -1397,7 +1372,7 @@ impl Printer {
                 }
                 Ir::ConditionalGroup(cands) | Ir::ConditionalGroupAllLines(cands) => {
                     // Under a verified `Flat`, the flat-most candidate without
-                    // re-picking — exactly the run loop's conditional arms.
+                    // re-picking - exactly the run loop's conditional arms.
                     let (m, chosen) = if verified && mode == Mode::Flat {
                         (Mode::Flat, &cands[0])
                     } else {
@@ -1413,7 +1388,7 @@ impl Printer {
                 Ir::PreferredFill(fill) => match mode {
                     // A preferred fill chooses its own breaks: in `Break` mode it
                     // breaks at a gap, so its first line ends after (at most) the
-                    // first atom — the line fits iff that atom fits here.
+                    // first atom - the line fits iff that atom fits here.
                     // Measuring the whole fill flat would spuriously fail and
                     // force an enclosing group to break. In `Flat`/`FlatPrefix`
                     // mode the whole fill stays on the line.
@@ -1584,7 +1559,7 @@ mod tests {
     /// fits even though the inner cannot stay flat.
     fn nested_breakable_group(width: usize) -> Ir {
         let long = "x".repeat(width);
-        // Inner group: flat = `(<long>)` (overflows at width ≥ ~outer.width);
+        // Inner group: flat = `(<long>)` (overflows at width >= ~outer.width);
         // broken = `(\n  <long>\n)`.
         let inner = Ir::group(Ir::concat([
             Ir::text("("),
@@ -1718,8 +1693,8 @@ mod tests {
         // The hug's `fits` stops successfully at the first forced break, so a
         // soft group *after* the detonating block (a second trailing brace
         // argument, `\@@_if_key_value:VTF {T}{F}`) was never measured. It must
-        // re-decide for itself under the hug's `FlatPrefix` — here it does not
-        // fit and breaks — instead of inheriting an unverified `Flat`.
+        // re-decide for itself under the hug's `FlatPrefix` - here it does not
+        // fit and breaks - instead of inheriting an unverified `Flat`.
         let style = FormatStyle {
             line_width: 20,
             indent_width: 2,

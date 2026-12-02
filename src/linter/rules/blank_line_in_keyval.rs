@@ -1,41 +1,13 @@
-//! `blank-line-in-keyval`: a blank line at the top level of a `key=value`
-//! argument, which stops the document compiling.
+//! Flag a blank line between entries in a known key-value argument. It becomes
+//! a `\par` token, aborting processors whose macros are not `\long`. Pointing
+//! at that line gives the author a better location than the internal macro
+//! that TeX names in the error.
 //!
-//! A blank line is a `\par` token, and a keyval-family processor walks its
-//! entries with macros that are not `\long`, so the `\par` aborts the call. The
-//! message TeX gives names the *processor*, never the command the author wrote —
-//! measured across the curated setters, `\hypersetup` reports `Paragraph ended
-//! before \kv@processor@default was complete`, `\tikzset` and `\pgfkeys` blame
-//! `\pgfkeys@addpath`, `\setlist` `\enit@setlist@i`, `\captionsetup`
-//! `\caption@setup@options@`, and `\geometry` fails differently again (`Missing
-//! \endcsname inserted`). Pointing at the blank line is the whole value of the
-//! rule: the compiler's own diagnostic points into package internals.
-//!
-//! Three scope limits, each measured rather than assumed:
-//!
-//! - **Top level of the argument only.** A blank line *nested* inside a value's
-//!   brace group (`\tikzset{aa/.style={draw,\n\nthick}}`) compiles clean — the
-//!   value is stored as a token list rather than walked — so only a `\par`
-//!   between entries is a fault. This is the same depth rule the formatter's
-//!   `segment_delimited_body` uses for comma splitting.
-//! - **Closed groups only.** An unclosed `{` already draws a parse error, and
-//!   the runaway group's contents are a recovery artifact rather than the
-//!   author's key list; flagging blank lines inside it would bury the real
-//!   finding under noise.
-//! - **Mandatory `{…}` only.** A `ContentKind::Keyval` optional cannot reach
-//!   this shape: the parser's bracket gate refuses across a paragraph break, so
-//!   `\begin{axis}[a=1,\n\nb=2]` never builds an `OPTIONAL` node at all.
-//!
-//! Only the curated built-in tier is consulted, which costs nothing here: the
-//! CWL converter deliberately drops a `%keyvals` mark on a mandatory group, so
-//! a mandatory `Keyval` claim is hand-curated by construction.
-//!
-//! The `Safe` autofix drops the blank line, keeping the last newline and the
-//! indentation that follows it. It is correct by construction: the edit touches
-//! only whitespace, and `ContentKind::Keyval` is precisely the assertion that
-//! the processor strips spaces around entries (see `formatter.md`), so the
-//! surviving newline cannot change what the argument means. Nor can it change
-//! typeset output, since the input it repairs did not typeset at all.
+//! Inspect closed mandatory groups only. A nested group can store a paragraph
+//! break as part of a value, and the parser declines optional arguments with
+//! paragraph breaks. Curated signatures identify processors that strip
+//! whitespace around entries, so retaining one newline repairs the input
+//! without changing how entries are read.
 
 use std::path::PathBuf;
 
@@ -105,7 +77,7 @@ impl Rule for BlankLineInKeyval {
             return;
         }
         // A name the file redefines is the user's macro, whose argument protocol
-        // we know nothing about — the same conservatism `deprecated-command` and
+        // we know nothing about - the same conservatism `deprecated-command` and
         // `missing-required-argument` apply.
         if ctx.user_definitions().command(&name).is_some() {
             return;
@@ -152,7 +124,7 @@ impl Rule for BlankLineInKeyval {
     }
 }
 
-/// Whether `spec` is a mandatory `{…}` slot carrying the keyval claim.
+/// Whether `spec` is a mandatory `{...}` slot carrying the keyval claim.
 fn is_keyval_brace(spec: &ArgSpec) -> bool {
     spec.required && spec.kind == ArgKind::Brace && spec.content == ContentKind::Keyval
 }
@@ -175,7 +147,7 @@ struct BlankRun {
 }
 
 /// The maximal runs of pure whitespace trivia among the group's *direct*
-/// children that hold two or more newlines — TeX's `\par`. A `%` comment breaks
+/// children that hold two or more newlines - TeX's `\par`. A `%` comment breaks
 /// a run, since `a\n%c\nb` is not a paragraph break; the run on either side of
 /// it is still tested on its own.
 fn blank_runs(group: &SyntaxNode) -> Vec<BlankRun> {

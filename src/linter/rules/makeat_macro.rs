@@ -1,42 +1,11 @@
-//! `makeat-macro`: an `@`-in-name macro (`\foo@bar`, `\p@`, `\@ifnextchar`) used
-//! *outside* a `\makeatletter`/`\makeatother` region, where `@` is an ordinary
-//! character rather than a letter.
+//! Detect internal macros that split at `@` outside `\makeatletter`.
+//! Use the token split because the lexer already knows when `@` is a letter.
+//! For example, `\foo@bar` can split after the control word and
+//! `\@ifnextchar` after the control symbol. The sentence-space marker
+//! `\@` stays valid, and xypic commands may intentionally use `@` suffixes.
 //!
-//! Internal LaTeX macros conventionally carry `@` in their name so they are
-//! unreachable from a document body, where `@` has its default catcode-12 ("other")
-//! and so cannot be part of a control word. Writing `\foo@bar` outside
-//! `\makeatletter`…`\makeatother` therefore does *not* call the macro `\foo@bar`:
-//! TeX reads `\foo` and then the literal text `@bar`. This is almost always a
-//! mistake -- either the surrounding `\makeatletter`/`\makeatother` was forgotten,
-//! or the internal macro is being used where it should not be.
-//!
-//! **Decided exactly from letter-mode tracking, not heuristically.** The lexer
-//! already tracks `\makeatletter` state (`parser::lexer`, the `at_letter` flag) and
-//! glues `@` into a control word only while it is on. So the *only* way a
-//! control-word/control-symbol token can end up immediately abutted (no trivia) by
-//! a `WORD` carrying the `@` is if `@` was not a letter there -- i.e. we were
-//! outside a region. Inside a region the whole name lexes as a single
-//! `CONTROL_WORD` (`\foo@bar`), which this rule never sees split and so never flags.
-//! Region membership is deliberately absent from the CST (AGENTS.md); the token
-//! split *is* the durable signal, so no region lookup is needed. Two split shapes:
-//!
-//! - **Embedded/trailing `@`** (`\foo@bar`, `\p@`): `CONTROL_WORD "\foo"` followed
-//!   by `WORD "@bar"`. Detected off the `COMMAND` node's control word.
-//! - **Leading `@`** (`\@ifnextchar`): `\@` is not a control word (its one char is
-//!   not a letter), so it lexes as a bare `CONTROL_SYMBOL "\@"` followed by
-//!   `WORD "ifnextchar"`. The legitimate end-of-sentence `\@` (as in `NASA\@.`) is
-//!   spared: there the next token is punctuation/whitespace, not a name run.
-//!
-//! **xypic carve-out.** A small curated set of control words (`\ar`,
-//! `\xymatrix`) is exempt from the embedded shape: xypic uses `@` as intentional
-//! DSL right after the name (`\ar@{->}`, `\xymatrix@C=3pc`), which produces the
-//! same `CONTROL_WORD` + `@`-`WORD` split, so those names are gated out
-//! (`XYPIC_AT_COMMANDS`), mirroring `space_before_command`'s `NO_SPACE_COMMANDS`.
-//!
-//! **Report-only.** A correct-by-construction fix would have to wrap the use in
-//! `\makeatletter`…`\makeatother` (or move it into an existing region), which is not
-//! a tight, local edit, so per tenet 1 no autofix is offered -- the finding stands
-//! on its own.
+//! Changing catcodes would alter how surrounding source tokenizes, so this is
+//! report-only.
 
 use std::path::PathBuf;
 

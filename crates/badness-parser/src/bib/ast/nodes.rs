@@ -1,6 +1,4 @@
-//! Typed [`AstNode`](super::AstNode) wrappers over the BibTeX CST, with syntactic
-//! accessors. The bib analog of [`crate::ast::nodes`]. Purely syntactic: they know
-//! nothing about what a field or entry *means* (AGENTS.md decisions #2, #10).
+//! Syntactic accessors for BibTeX CST nodes.
 
 use rowan::{NodeOrToken, TextRange};
 
@@ -51,7 +49,7 @@ ast_node!(
     Value, VALUE
 );
 ast_node!(
-    /// The type word following `@` (`article`, `string`, …).
+    /// The type word following `@` (`article`, `string`, ...).
     EntryType, ENTRY_TYPE
 );
 ast_node!(
@@ -80,7 +78,7 @@ pub(crate) fn joined_words(node: &SyntaxNode) -> String {
     text
 }
 
-/// [`joined_words`], but `None` for an empty run — the shape every name/key accessor
+/// [`joined_words`], but `None` for an empty run -- the shape every name/key accessor
 /// wants.
 fn nonempty_words(node: &SyntaxNode) -> Option<String> {
     let text = joined_words(node);
@@ -109,7 +107,7 @@ impl FieldName {
 }
 
 impl Entry {
-    /// The entry type — the word following `@` (`article`, …), or `None` for a
+    /// The entry type -- the word following `@` (`article`, ...), or `None` for a
     /// malformed entry with no `ENTRY_TYPE` child.
     pub fn entry_type(&self) -> Option<String> {
         child::<EntryType>(&self.syntax)?.text()
@@ -130,7 +128,7 @@ impl Entry {
 
 impl StringEntry {
     /// The macro name defined by `@string{ name = value }` and the byte range of its
-    /// `FIELD_NAME` node, or `None` for a malformed `@string` with no `name = …` field.
+    /// `FIELD_NAME` node, or `None` for a malformed `@string` with no `name = ...` field.
     pub fn def_name(&self) -> Option<(String, TextRange)> {
         let name = child::<Field>(&self.syntax)?.name_node()?;
         name.text().map(|text| (text, name.syntax.text_range()))

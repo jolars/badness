@@ -1,33 +1,15 @@
-//! In-process formatter micro-benchmarks: parse vs format vs full pipeline.
-//!
-//! Unlike `benches/compare_format.sh` (a wall-clock CLI comparison against
-//! tex-fmt/latexindent that *includes* process startup), this bench runs the
-//! library entry points in-process, so it measures the **per-byte** cost with
-//! no startup floor (binary load, allocator warmup, salsa/db setup). It is the
-//! tool for the TODO's "separate startup floor from per-byte cost" attribution.
-//!
-//! It splits the pipeline three ways, like the sibling panache's
-//! `benches/formatting.rs`:
-//!   - **parse**: [`parse_with_flavor`] only (CST construction).
-//!   - **format** (CST pre-built): [`format_node`] — lower CST → `Doc` IR →
-//!     print, the reparse-free entry the LSP uses.
-//!   - **full**: [`format_with_style_flavored`] — parse + lower + print, what a
-//!     `badness format` invocation does per byte.
-//!
-//! `harness = false`: a plain `main` with fixed iteration counts (not criterion)
-//! so a flamegraph attaches cleanly to a single hot document. Profile one doc:
+//! Measure parsing, formatting an existing CST, and the full formatting
+//! pipeline in-process. This isolates per-byte costs from CLI startup.
 //!
 //! ```bash
 //! BADNESS_BENCH_DOC=masters_dissertation.tex BADNESS_BENCH_ITERATIONS=20 \
 //!     cargo flamegraph --bench formatting
 //! ```
 //!
-//! Env knobs:
-//!   - `BADNESS_BENCH_DOC` — profile only this doc under `benches/documents/`.
-//!   - `BADNESS_BENCH_SCALING` — generate documents with increasing paragraph
-//!     counts inside one environment instead of loading the corpus.
-//!   - `BADNESS_BENCH_ITERATIONS` — iteration count for single-doc or scaling mode (10).
-//!   - `BADNESS_BENCH_OUTPUT_JSON` — write a machine-readable report to this path.
+//! - `BADNESS_BENCH_DOC` selects a document under `benches/documents/`.
+//! - `BADNESS_BENCH_SCALING` uses synthetic documents of increasing size.
+//! - `BADNESS_BENCH_ITERATIONS` sets the iterations for either of those modes.
+//! - `BADNESS_BENCH_OUTPUT_JSON` sets the path for a machine-readable report.
 
 use badness::formatter::{FormatStyle, format_node, format_with_style_flavored};
 use badness::parser::{LatexFlavor, parse_with_flavor};
@@ -64,7 +46,7 @@ fn bench_full(input: &str, iterations: usize) -> Duration {
     start.elapsed()
 }
 
-/// Format from a pre-built CST: lower → `Doc` IR → print, no parse. Mirrors the
+/// Format from a pre-built CST: lower -> `Doc` IR -> print, no parse. Mirrors the
 /// LSP's reparse-free path ([`format_node`] over the salsa-cached tree).
 fn bench_format_only(input: &str, iterations: usize) -> Duration {
     let tree = parse_with_flavor(input, LatexFlavor::Document).syntax();
@@ -109,7 +91,7 @@ fn run_benchmark(name: &str, input: &str, iterations: usize) -> Option<Benchmark
     );
 
     // Sanity gate (mirrors compare_format.sh): only documents that format
-    // cleanly are benched — the formatter refuses input with parser diagnostics.
+    // cleanly are benched - the formatter refuses input with parser diagnostics.
     match format_with_style_flavored(input, style(), LatexFlavor::Document) {
         Ok(_) => {}
         Err(e) => {
@@ -184,13 +166,8 @@ fn paragraph_scaling(iterations: usize) -> Vec<BenchmarkResult> {
         .collect()
 }
 
-/// Measure the one-time signature-DB init. The builtin `data/signatures.json` is
-/// a `LazyLock` parsed once per process — a fixed *startup-floor* component the
-/// CLI pays once and the timed per-byte loops below never see (warmup triggers it
-/// first). The CWL tier is now a build-time `phf` map baked into the binary, so
-/// its "init" is ~0 (was a ~4.5 ms gz-decompress+JSON-parse `LazyLock`); the line
-/// is kept as a regression guard. Must run before any other DB access, or the
-/// builtin number is a warm hit (~0).
+/// Measure signature DB initialization before other accesses warm it.
+/// The CWL data is built into the binary as a perfect hash map.
 fn report_signature_db_init() {
     let start = Instant::now();
     black_box(badness::semantic::signature::builtin());

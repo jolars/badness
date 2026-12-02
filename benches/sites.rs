@@ -1,18 +1,5 @@
-//! The corpus and the edit sites, shared by `keystroke.rs` and `reparse.rs`.
-//!
-//! Both benches must edit *the same place in the same document*, or their numbers
-//! are not two views of one keystroke. Phase 3 of the incremental-reparse work
-//! found the keystroke bench silently timing a construct the token tier declines,
-//! two runs of the same binary differing 45x; a second copy of this logic is the
-//! same bug with an extra way to drift.
-//!
-//! Cargo compiles this module once per bench binary and each uses a subset, hence
-//! the blanket `dead_code` allow — the alternative is a feature matrix over a
-//! hundred lines of site arithmetic.
-//!
-//! This is a module, not a bench: `autobenches = false` in `Cargo.toml` is what
-//! stops Cargo auto-discovering it as a target, which is why every bench there is
-//! declared explicitly.
+//! Share corpus files and edit offsets so both benchmarks time the same
+//! workload. Each benchmark uses only part of this module.
 
 #![allow(dead_code)]
 
@@ -27,14 +14,8 @@ use badness_parser::syntax::SyntaxKind;
 /// Where the corpus lives, relative to the workspace root `cargo bench` runs from.
 pub const DOCUMENTS_DIR: &str = "benches/documents";
 
-/// A corpus document and the size it has at the revision `download.sh` pins.
-///
-/// The size is asserted by [`check_corpus`], not decoration. Speedup floors are a
-/// function of document size, so a document that grew silently moves every floor
-/// that reads it — panache lost two floors that way when upstream grew a fixture
-/// from 300 856 to 304 665 bytes, and spent a debugging session establishing that
-/// its parser had not regressed. `download.sh` pins release tags, so this is the
-/// cheap other half: pin the bytes those tags produce.
+/// Pin file sizes so a change to the input cannot move the expected
+/// speedup without also changing the benchmark configuration.
 pub struct Document {
     pub name: &'static str,
     pub bytes: usize,
@@ -103,12 +84,9 @@ pub enum Site {
     Verbatim,
     /// A backslash typed into that same word of prose: no tier claims it.
     ///
-    /// Deliberately the *same offset* as [`Site::Word`], differing only in what is
-    /// typed, so the pair isolates the guard rather than confounding it with
-    /// position. It is also the decline that costs the most to reach: the cascade
-    /// clears the newline ban, the flavor ban, the kind allow-list and the context
-    /// scan, then relexes `wo\rd` into two tokens and refuses. A decline that bails
-    /// on the first guard would price nothing.
+    /// Use the same offset as [`Site::Word`] so the cases differ only in the
+    /// inserted text. A backslash passes the initial guards but changes
+    /// the token sequence during relexing, exercising the fallback cost.
     Decline,
 }
 
@@ -151,9 +129,7 @@ impl Site {
     /// This is the site pin *and* the injection check in one assertion: a site that
     /// relocated onto a different construct, an injection that stopped happening,
     /// and a corpus document whose content drifted all fail here, before anything
-    /// is timed. Phase 4 asked for the injection check specifically — "a site that
-    /// stopped injecting would read as a speedup" — and grepping the text for
-    /// `lstlisting` would prove the block exists, not that the offset is inside it.
+    /// is timed.
     pub fn expected_leaf(self) -> SyntaxKind {
         match self {
             Self::Word | Self::Decline => SyntaxKind::WORD,
@@ -162,7 +138,7 @@ impl Site {
     }
 }
 
-/// One line of the synthetic listing, sized so the block is a few kilobytes — big
+/// One line of the synthetic listing, sized so the block is a few kilobytes - big
 /// enough that relexing it is a real cost, small enough to stay a plausible listing.
 pub const LISTING_LINE: &str =
     "    for (int i = 0; i < n; i++) { total += weights[i] * values[i]; }\n";
@@ -173,7 +149,7 @@ pub const LISTING_LINES: usize = 32;
 /// No document under `benches/documents/` contains a verbatim environment, a
 /// `\verb`, or a `\url`, so the protected-body site has to *inject* its construct.
 /// That makes the `verbatim` numbers comparable across runs but not against the
-/// `word` ones on a different document — which is why the site is printed and
+/// `word` ones on a different document - which is why the site is printed and
 /// recorded rather than inferred.
 pub fn prepare(text: &str, site: Site) -> (String, usize) {
     match site {
@@ -200,19 +176,9 @@ pub fn prepare(text: &str, site: Site) -> (String, usize) {
     }
 }
 
-/// The first offset at or after `from` that sits strictly inside a word on a line
-/// of plain prose — a place where inserting a letter extends one word and changes
-/// nothing else about the document.
-///
-/// "Two adjacent letters" is not enough on its own: that is also the inside of
-/// `\lesssim`, and at 80% of a real thesis that is exactly what it finds. So the
-/// line has to be free of every character that makes it something other than
-/// prose, which is what keeps the bench measuring the keystroke it claims to.
-///
-/// Falls back to `from` (snapped to a char boundary) when the tail holds no such
-/// line, so a pathological document still benches — it just benches a different
-/// keystroke, which the site pin then rejects rather than letting it pass as a
-/// number.
+/// Find an edit inside a prose word so typing a letter extends that token.
+/// Requiring a plain-text line avoids mistaking a command name for a word.
+/// Fall back to a character boundary near `from` if no such line exists.
 pub fn word_interior_at_or_after(text: &str, from: usize) -> usize {
     const STRUCTURE: [char; 8] = ['\\', '{', '}', '$', '%', '&', '#', '~'];
     let mut offset = 0usize;

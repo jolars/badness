@@ -40,7 +40,7 @@ fn every_bib_rule_is_documented() {
     }
 }
 
-/// Every documented example must actually produce a finding of its own rule —
+/// Every documented example must actually produce a finding of its own rule -
 /// guards against a snippet that looks plausible but no longer triggers.
 #[test]
 fn documented_bib_examples_actually_trigger() {

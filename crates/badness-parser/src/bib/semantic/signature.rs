@@ -19,13 +19,13 @@ use smol_str::SmolStr;
 /// fields default to [`FieldCategory::Literal`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FieldCategory {
-    /// A `and`-separated list of person/organization names (`author`, `editor`, …).
+    /// A `and`-separated list of person/organization names (`author`, `editor`, ...).
     Name,
-    /// A date or date component (`date`, `year`, `month`, `urldate`, …).
+    /// A date or date component (`date`, `year`, `month`, `urldate`, ...).
     Date,
     /// A value the formatter must not reshape (`url`, `doi`, `eprint`, `file`).
     Verbatim,
-    /// Anything else — a plain literal/title field.
+    /// Anything else -- a plain literal/title field.
     Literal,
 }
 

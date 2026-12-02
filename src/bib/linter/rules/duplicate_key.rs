@@ -1,13 +1,5 @@
-//! `duplicate-key`: a cite key used by more than one entry in the same `.bib`
-//! file (the 2nd+ occurrence).
-//!
-//! BibTeX compares keys case-insensitively and silently keeps one of the colliding
-//! entries, so this is a [`Severity::Warning`], not an error — the bib analog of
-//! [`duplicate-label`](crate::linter::rules::duplicate_label). The duplicate flag is
-//! already computed by the semantic model's resolve pass
-//! ([`Model::duplicate_keys`](crate::bib::semantic::Model::duplicate_keys)); this
-//! rule only turns the fact into a diagnostic. A cross-file branch ("also defined in
-//! other.bib") is deferred to Phase 4, mirroring the LaTeX side.
+//! Warn about later entries with the same case-insensitive key in one
+//! bibliography. BibTeX silently keeps one of the colliding entries.
 
 use std::path::PathBuf;
 
@@ -92,7 +84,6 @@ mod tests {
     fn flags_case_insensitively() {
         let out = findings("@misc{Key, t = {a}}\n@book{key, t = {b}}\n");
         assert_eq!(out.len(), 1);
-        // Points at the second key node.
         assert_eq!(out[0].start, "@misc{Key, t = {a}}\n@book{".len());
     }
 

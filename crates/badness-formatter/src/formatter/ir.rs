@@ -40,11 +40,8 @@ pub(crate) enum Ir {
     EmptyLine,
     /// Increase the indent of everything inside by one `indent_width` step.
     Indent(Rc<Ir>),
-    /// Increase the indent of everything inside by an explicit number of columns
-    /// — unlike [`Ir::Indent`], not tied to `indent_width`. Used for a *hanging
-    /// indent* that must align continuation lines under a marker of arbitrary
-    /// width, e.g. a list item's wrapped lines aligning under the text after
-    /// `\item `. Build via [`Ir::align`].
+    /// Indent by an explicit number of columns so wrapped list item text can
+    /// align after a marker of any width. Build via [`Ir::align`].
     Align(usize, Rc<Ir>),
     /// Set continuation indentation to the column where `inner` begins. Unlike
     /// [`Ir::Align`], this reads the actual rendered column, so a block nested
@@ -69,8 +66,8 @@ pub(crate) enum Ir {
     /// `hug` enables trailing-block hugging: the fit measurement stops
     /// *successfully* at the first forced line break (the opening of a trailing
     /// block) rather than failing on it. This lets a group whose last element is
-    /// a block (`f(a, {`…`})`) stay flat — the prefix hugs the block's open
-    /// brace — when only the prefix needs to fit. A comment in the prefix
+    /// a block (`f(a, {`...`})`) stay flat - the prefix hugs the block's open
+    /// brace - when only the prefix needs to fit. A comment in the prefix
     /// (`Verbatim { force_break: true }`) still fails the fit, forcing expansion.
     Group {
         inner: Rc<Ir>,
@@ -85,7 +82,7 @@ pub(crate) enum Ir {
         /// would overflow whether or not the list breaks, so it must not, by
         /// itself, force the hug to expand. Set by the rule only when every
         /// leading argument is such a bare atom (no nested breakable group, so
-        /// nothing is rescuable by breaking). See the `test_that("<long>", {…})`
+        /// nothing is rescuable by breaking). See the `test_that("<long>", {...})`
         /// case: breaking buys no width, only lines.
         hug_excuse_overflow: bool,
     },
@@ -98,7 +95,7 @@ pub(crate) enum Ir {
     /// Pre-rendered trailing text that contributes **zero width** to every fit
     /// measurement (a rustfmt-style trailing comment): the printer splices
     /// `text` verbatim, but the flat/fill/rest measurements skip it entirely,
-    /// so its length never influences how the code before it breaks — the
+    /// so its length never influences how the code before it breaks - the
     /// rendered line may simply overflow. Must sit immediately before a line
     /// break (the text ends its physical line, e.g. a `%` comment); it is the
     /// caller's job to guarantee nothing follows on the same line. Build via
@@ -107,7 +104,7 @@ pub(crate) enum Ir {
     /// A verbatim chunk pinned to column 0: before splicing `text` the printer
     /// discards any pending indent so the chunk starts flush at the line's left
     /// margin. Used for a `.dtx` documentation margin (`%`) or docstrip guard
-    /// (`%<…>`), which docstrip anchors at column 0 regardless of the surrounding
+    /// (`%<...>`), which docstrip anchors at column 0 regardless of the surrounding
     /// LaTeX nesting. Always the first visible token of its physical line, so
     /// zeroing the indent is exactly the column-0 rule. Behaves as opaque inline
     /// text otherwise (no forced break). Build via [`Ir::column_zero`].
@@ -120,53 +117,42 @@ pub(crate) enum Ir {
     /// "break-aware group": flat if its first line fits, broken otherwise.
     /// Must contain at least one candidate.
     ConditionalGroup(Rc<[Ir]>),
-    /// Same shape as [`Ir::ConditionalGroup`] but selected by an *all-lines*
-    /// measurement: the printer renders each candidate at the current column
-    /// and picks the first whose every rendered line fits within
-    /// `line_width`. The last candidate is rendered broken when none fit.
-    /// Use for choices like "keep this body bare if every rendered line fits,
-    /// else wrap in braces" — the IR port of the legacy `fits_with_newlines`
-    /// check.
+    /// An ordered list of candidates measured at the current column. The printer
+    /// picks the first whose rendered lines all fit. When none fit, it renders
+    /// the final candidate in break mode.
     ConditionalGroupAllLines(Rc<[Ir]>),
-    /// A Wadler/Prettier *fill*: an alternating list `[atom, sep, atom, sep, …,
+    /// A Wadler/Prettier *fill*: an alternating list `[atom, sep, atom, sep, ...,
     /// atom]` (even indices content, odd indices separators, each separator an
     /// [`Ir::Line`]). Unlike a [`Ir::Group`], the printer decides each separator
-    /// *independently* — it stays flat (a space) when the surrounding pair fits
-    /// and breaks otherwise — so a run of words greedily fills each line. This is
+    /// *independently* - it stays flat (a space) when the surrounding pair fits
+    /// and breaks otherwise - so a run of words greedily fills each line. This is
     /// the primitive paragraph reflow lowers to. Build via [`Ir::fill`].
     ///
     /// `Group`/`ConditionalGroup` cannot express this: a group is all-or-nothing
     /// (every `Line` flat or every `Line` broken), and a conditional group picks
-    /// among whole-layout candidates — neither wraps word-by-word.
+    /// among whole-layout candidates - neither wraps word-by-word.
     Fill(Rc<[Ir]>),
-    /// A *sticky-break* fill: laid out greedily like [`Ir::Fill`], but the break
-    /// decision cascades — once any atom is placed on a broken (multi-line) line,
-    /// every subsequent atom breaks too, instead of each gap deciding
-    /// independently. Same alternating `[atom, sep, atom, …]` shape as
-    /// [`Ir::Fill`]. Used for expl3 statement lines, whose hanging brace arguments
-    /// must all move to their own line once the true-branch body detonates
-    /// (`\@ifpackageloaded {pkg} {…block…} {}` → the empty false-branch drops to
-    /// its own line rather than gluing onto the block's short closing `}` line).
-    /// The greedy fill's independent gaps would glue it back — and, worse,
-    /// unstably, since where the block's own body happens to break is not a
-    /// pass-invariant (issue #94). Shares [`Ir::Fill`]'s builder shape; the
-    /// expl3 statement lowering constructs it directly.
+    /// Like [`Ir::Fill`], but once an item spans multiple lines, each
+    /// remaining item starts a new line. For conditional branches this
+    /// keeps the next argument off a preceding branch's closing line.
+    /// Measuring that closing line would make layout depend on breaks
+    /// the current pass inserted (#94).
     StickyFill(Rc<[Ir]>),
     /// A *hugging* fill: laid out greedily like [`Ir::Fill`], but an atom that
     /// carries a forced break is measured by its **first line** (the prefix up
     /// to that break, [`crate::formatter::printer::FlatMeasure::HugPrefix`])
-    /// instead of a whole-atom flat width it can never have. So a detonating
+    /// instead of a whole-atom flat width it can never have. So a multiline
     /// block stays glued to the head it follows and lets its own body break
-    /// below, exactly as [`Ir::group_hug`] does for a single trailing block —
+    /// below, exactly as [`Ir::group_hug`] does for a single trailing block -
     /// the fill-level form of the same rule. Same alternating `[atom, sep,
-    /// atom, …]` shape as [`Ir::Fill`].
+    /// atom, ...]` shape as [`Ir::Fill`].
     ///
     /// Used for expl3 *fallback* statement lines, where whether an atom is
     /// forced is not pass-invariant: a width wrap inside a fallback statement's
-    /// content mints newlines the next parse re-segments into hard-broken
+    /// content introduces line breaks that the next parse treats as separate
     /// statements, so a plain fill's `flat_width` dispatch renders one layout on
     /// pass 1 and another on pass 2 (`\vbox to \Gin@req@height{%`,
-    /// `\hbox_set_to_wd:Nnn \l_shipout_box \l_shipout_box_wd_dim {…}`). Measuring
+    /// `\hbox_set_to_wd:Nnn \l_shipout_box \l_shipout_box_wd_dim {...}`). Measuring
     /// the first line is invariant under that flip: a soft atom's prefix *is* its
     /// flat width, so both passes place the atom identically.
     HugFill(Rc<[Ir]>),
@@ -295,7 +281,7 @@ impl Ir {
 
     /// Build an [`Ir::Fill`] from a sequence of content `atoms`, interleaving an
     /// [`Ir::Line`] separator between consecutive atoms (so the printer may break
-    /// at any gap). `Nil` atoms are dropped. Zero atoms → [`Ir::Nil`]; one atom →
+    /// at any gap). `Nil` atoms are dropped. Zero atoms -> [`Ir::Nil`]; one atom ->
     /// that atom (no fill needed).
     pub(crate) fn fill(atoms: impl IntoIterator<Item = Ir>) -> Ir {
         let atoms: Vec<Ir> = atoms

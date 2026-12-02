@@ -1,35 +1,9 @@
-//! `times-variable`: a literal `x` used as a multiplication sign between two
-//! numbers (`640x200`). Mirrors ChkTeX rule 29 ("`$\times$` may look prettier
-//! here").
+//! Find a likely multiplication sign written as `x` between numbers
+//! (ChkTeX 29). Require one word with ASCII digits on both sides, exclude
+//! hex prefixes and opaque keys, and use the document mode to decide whether
+//! the `\times` replacement needs math delimiters.
 //!
-//! Authors routinely write dimensions and products as `640x200` or `3x3`, where
-//! the `x` stands in for a multiplication cross. TeX sets that `x` as an italic
-//! letter, not the `\times` symbol, so it reads wrong. This rule flags such an
-//! `x` and offers a fix to `\times`.
-//!
-//! The shape is deliberately narrow to stay out of false positives: the whole
-//! `WORD` must be `digits x digits` -- exactly one lowercase `x` with a run of
-//! ASCII digits on each side and nothing else. That excludes ordinary words with
-//! an `x` (`matrix`, `box`), spaced products (`n x m`, three separate tokens),
-//! and hex literals (`0xFF` carries a non-digit; `0x12` is excluded by the extra
-//! guard that the leading number is not a lone `0`, the `0x` hex marker). The
-//! rule reads only `WORD` tokens, so comments, `\verb`, and verbatim (which never
-//! lex as `WORD`) are untouched. Key arguments (`\label{fig:3x3}`, `\ref`,
-//! `\cite`, …) are skipped via the shared `super::in_key_argument` gate: the `x`
-//! there is part of an opaque identifier, never a cross.
-//!
-//! The fix is `Unsafe` (an intent heuristic -- a bare `x` between numbers is
-//! *usually* a cross, but occasionally a real variable) and its content depends
-//! on context, so it stays correct by construction (tenet 1) either way:
-//!
-//! - **In math mode** (`$640x200$`) the `x` becomes `\times`, valid where the
-//!   letter stood.
-//! - **In text mode** (`640x200`) the `x` becomes `$\times$`, wrapping the symbol
-//!   in inline math so the result compiles -- exactly what ChkTeX suggests.
-//!
-//! Both edits are a single contiguous splice that re-parses and stays lossless.
-//! Because it changes the typeset glyph, `--fix` leaves it alone; `--unsafe-fixes`
-//! and the editor code action apply it.
+//! The fix is unsafe because the italic letter might be an intended variable.
 
 use std::path::PathBuf;
 
@@ -93,8 +67,8 @@ impl Rule for TimesVariable {
         let Some(xi) = times_x_position(text) else {
             return;
         };
-        // A key argument (`\label{fig:3x3}`, `\ref`, `\cite`, …) holds an opaque
-        // identifier — the `x` there is part of a key, never a cross.
+        // A key argument (`\label{fig:3x3}`, `\ref`, `\cite`, ...) holds an opaque
+        // identifier - the `x` there is part of a key, never a cross.
         if super::in_key_argument(tok, ctx) {
             return;
         }
@@ -240,7 +214,7 @@ mod tests {
 
     #[test]
     fn label_and_ref_keys_are_left_alone() {
-        // The `x` in a key is part of an opaque identifier, never a cross —
+        // The `x` in a key is part of an opaque identifier, never a cross -
         // in text and in math alike.
         assert!(findings("\\label{fig:3x3}\n").is_empty());
         assert!(findings("$\\ref{fig:3x3}$\n").is_empty());
@@ -281,8 +255,8 @@ mod tests {
     }
 
     /// A declared alias is gated exactly as the command it copies. The key here is
-    /// deliberately unextractable (`\textbf{…}` nested in the group), the shape
-    /// that yields no `LabelRef` at all — so the gate has to answer by name.
+    /// deliberately unextractable (`\textbf{...}` nested in the group), the shape
+    /// that yields no `LabelRef` at all - so the gate has to answer by name.
     #[test]
     fn a_declared_reference_alias_is_a_key_argument() {
         let src = "\\myref{\\textbf{3x3}}\n";

@@ -1,33 +1,33 @@
-//! Parser for the **xparse argument specification** mini-language — the string in
-//! the second group of `\NewDocumentCommand{\foo}{<spec>}{…}` (and the environment
+//! Parser for the **xparse argument specification** mini-language -- the string in
+//! the second group of `\NewDocumentCommand{\foo}{<spec>}{...}` (and the environment
 //! variants). It describes argument shapes; processing behavior is ignored.
 //!
 //! The full grammar is tokenized so the cursor never desyncs on a type's trailing
 //! material (delimiter tokens, `{default}` groups, embellishment sets). But our
-//! [`ArgSpec`] model only distinguishes a `{…}` [`ArgKind::Brace`] from a `[…]`
+//! [`ArgSpec`] model only distinguishes a `{...}` [`ArgKind::Brace`] from a `[...]`
 //! [`ArgKind::Bracket`] slot, because that is all the CST produces and all a
 //! consumer (the formatter's arity glue) can act on. So an [`ArgSpec`] is emitted
-//! **only** for argument types that yield an actual `{…}`/`[…]` node:
+//! **only** for argument types that yield an actual `{...}`/`[...]` node:
 //!
-//! - `m` → required brace; `o`, `O{default}` → optional bracket.
-//! - `r⟨t1⟩⟨t2⟩` / `R⟨…⟩{default}` (required delimited) and `d⟨t1⟩⟨t2⟩` /
-//!   `D⟨…⟩{default}` (optional delimited) → an [`ArgSpec`] **only** when the
+//! - `m` -> required brace; `o`, `O{default}` -> optional bracket.
+//! - `r<t1><t2>` / `R<...>{default}` (required delimited) and `d<t1><t2>` /
+//!   `D<...>{default}` (optional delimited) -> an [`ArgSpec`] **only** when the
 //!   delimiters are literally `[`/`]` (bracket) or `{`/`}` (brace); other delimiters
-//!   (`(`/`)`, `<`/`>`, …) produce no CST node, so no slot.
-//! - `s` (star), `t⟨token⟩` (optional token), `v` (verbatim), and `e`/`E`
-//!   (embellishments) produce no `{…}`/`[…]` node, so no slot — but their trailing
+//!   (`(`/`)`, `<`/`>`, ...) produce no CST node, so no slot.
+//! - `s` (star), `t<token>` (optional token), `v` (verbatim), and `e`/`E`
+//!   (embellishments) produce no `{...}`/`[...]` node, so no slot -- but their trailing
 //!   material is still consumed.
 //!
 //! This keeps the emitted slot count equal to the `GROUP`/`OPTIONAL` nodes the
 //! greedy parser actually attaches, which is what the formatter counts. Modifiers
-//! (`+`, `!`) and argument processors (`>{…}`) are skipped. Unknown type letters
+//! (`+`, `!`) and argument processors (`>{...}`) are skipped. Unknown type letters
 //! stop the scan (conservative: never panic, never invent slots).
 //! A final `c` yields no slot but can prove verbatim body capture for environments
 //! when every preceding type has a supported brace or bracket shape.
 
 use super::signature::{ArgKind, ArgSpec, ContentKind};
 
-/// Parse an xparse argument-spec string into the `{…}`/`[…]` argument slots it
+/// Parse an xparse argument-spec string into the `{...}`/`[...]` argument slots it
 /// declares, in order. See the module docs for the type-by-type mapping.
 pub fn parse_spec(spec: &str) -> Vec<ArgSpec> {
     parse_environment_spec(spec).0
@@ -90,7 +90,7 @@ pub(crate) fn parse_environment_spec(spec: &str) -> (Vec<ArgSpec>, bool) {
                 cursor.skip_group(); // {<defaults>}
                 capture_supported = false;
             }
-            // `s` (star), `v` (verbatim): consumed, no `{…}`/`[…]` node.
+            // `s` (star), `v` (verbatim): consumed, no `{...}`/`[...]` node.
             's' | 'v' => capture_supported = false,
             'c' => {
                 cursor.skip_ws();
@@ -198,8 +198,8 @@ impl Cursor<'_> {
         Some(token)
     }
 
-    /// If the next non-whitespace char opens a `{…}` group, skip the whole balanced
-    /// group (nested braces included). A no-op otherwise — tolerant of a malformed
+    /// If the next non-whitespace char opens a `{...}` group, skip the whole balanced
+    /// group (nested braces included). A no-op otherwise -- tolerant of a malformed
     /// spec missing the group a type would normally carry. Returns whether a
     /// complete group was consumed, for callers that require a proven shape.
     fn skip_group(&mut self) -> bool {

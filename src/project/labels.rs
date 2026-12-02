@@ -1,14 +1,7 @@
-//! Cross-file label resolution: union the per-file label definitions across the
-//! inclusion graph so a `\ref` can be resolved against the whole document, and
-//! a key defined in two files of one document can be flagged as a duplicate.
-//!
-//! Layered like [`crate::project::graph`]: [`ResolvedLabels::build`] is the
-//! **pure** algorithm (no salsa, no disk), and [`crate::project::resolved_labels`]
-//! is a thin tracked wrapper. The CLI calls the pure builder directly (one-shot,
-//! no salsa); the language server (eventually) uses the query. Both feed the same
-//! data into the linter, so results match.
-//!
-//! Each document root owns a scope, and shared files can belong to several.
+//! Resolve label definitions and references within each document's
+//! inclusion scope. Shared files can belong to several scopes. The CLI
+//! and the Salsa query both use [`ResolvedLabels::build`] so they agree
+//! about which references and duplicates to report.
 
 use super::scopes::{DocumentRoot, DocumentScopes, document_scopes};
 use std::collections::{HashMap, HashSet};
@@ -24,7 +17,7 @@ use crate::project::include::{IncludeEdge, IncludeKind, IncludeTarget, collect_i
 use crate::semantic::{RefCommand, SemanticModel};
 use crate::syntax::{SyntaxKind, SyntaxNode};
 
-/// The distinct label names defined in `model`, sorted and deduped—the per-file
+/// The distinct label names defined in `model`, sorted and deduped - the per-file
 /// label input to [`ResolvedLabels::build`]. Shared by the CLI
 /// (one-shot, non-salsa) and the [`crate::incremental::file_labels`] firewall so
 /// both feed identical data into the resolver.
@@ -39,7 +32,7 @@ pub fn document_label_names(model: &SemanticModel) -> Vec<SmolStr> {
     names
 }
 
-/// The distinct `\ref`-family key names *used* in `model`, sorted and deduped —
+/// The distinct `\ref`-family key names *used* in `model`, sorted and deduped -
 /// the per-file reference input to [`ResolvedLabels::build`], the mirror image of
 /// [`document_label_names`]. A `\cref{a,b}` contributes both `a` and `b` (the
 /// model already splits key lists). Feeds the cross-file `unreferenced-label`
@@ -53,7 +46,7 @@ pub fn document_ref_names(model: &SemanticModel) -> Vec<SmolStr> {
 }
 
 /// The distinct glossary/acronym keys defined in `model`
-/// (`\newglossaryentry`/`\newacronym`/…), sorted and deduped — the per-file input
+/// (`\newglossaryentry`/`\newacronym`/...), sorted and deduped - the per-file input
 /// to the [`crate::incremental::file_glossary_keys`] firewall, the glossary
 /// analog of [`document_label_names`].
 pub fn document_glossary_keys(model: &SemanticModel) -> Vec<SmolStr> {
@@ -67,7 +60,7 @@ pub fn document_glossary_keys(model: &SemanticModel) -> Vec<SmolStr> {
     keys
 }
 
-/// Whether `root` carries a `\documentclass` or a `\begin{document}` — the
+/// Whether `root` carries a `\documentclass` or a `\begin{document}` - the
 /// document-root signal gating the `undefined-ref` lint (see [`ResolvedLabels`]).
 /// Shared by the CLI and the [`crate::incremental::file_is_document_root`]
 /// firewall.
@@ -78,7 +71,7 @@ pub fn is_document_root(root: &SyntaxNode) -> bool {
 /// Label definitions and references within one document scope.
 #[derive(Debug, Default)]
 struct Component {
-    /// Label name → the files in this component that define it, sorted & deduped.
+    /// Label name -> the files in this component that define it, sorted & deduped.
     defs: HashMap<SmolStr, Vec<PathBuf>>,
     /// Every `\ref`-family key *used* by any file in the component. Membership
     /// only (order-free), so a `HashSet`: `unreferenced-label` asks "is this
@@ -516,8 +509,8 @@ pub struct ResolvedLabels {
 }
 
 impl ResolvedLabels {
-    /// Resolve labels for `files` — each a `(path, distinct sorted label names,
-    /// distinct sorted `\ref` key names, is_document_root)` tuple — partitioned by
+    /// Resolve labels for `files` - each a `(path, distinct sorted label names,
+    /// distinct sorted `\ref` key names, is_document_root)` tuple - partitioned by
     /// the inclusion `graph`.
     ///
     /// Pure and deterministic: components are assigned in sorted-path order and
@@ -557,8 +550,8 @@ impl ResolvedLabels {
             }
         }
 
-        // Canonicalize definer lists (a file appears at most once per name —
-        // `file_labels` is already deduped — but distinct files arrive unordered).
+        // Deduplicate definer lists so repeated labels in one file do not count
+        // as cross-file duplicates.
         for comp in &mut components {
             for definers in comp.defs.values_mut() {
                 definers.sort_unstable();
@@ -742,7 +735,7 @@ impl ResolvedLabels {
 /// `file_labels`, `file_refs`, `file_is_document_root`, and `include_edges` all
 /// backdated, so neither [`crate::project::project_graph`] nor this query re-executes. A `\ref`
 /// edit *does* rebuild this query (it changes `file_refs`), because
-/// `unreferenced-label` depends on the cross-file reference union — but a pure
+/// `unreferenced-label` depends on the cross-file reference union - but a pure
 /// prose edit still backdates both firewalls.
 #[salsa::tracked(returns(ref), no_eq, unsafe(non_salsa_values))]
 pub fn resolved_labels(db: &dyn IncrementalDb) -> ResolvedLabels {
@@ -903,7 +896,7 @@ mod tests {
             ],
             &g,
         );
-        // `k` defined in both a and b → both are cross-file definers, sorted.
+        // `k` defined in both a and b -> both are cross-file definers, sorted.
         assert_eq!(
             r.definers(Path::new("/p/a.tex"), "k"),
             &[PathBuf::from("/p/a.tex"), PathBuf::from("/p/b.tex")]
@@ -1006,7 +999,7 @@ mod tests {
 
     #[test]
     fn external_include_opens_the_component() {
-        // `/p/missing.tex` is not an analyzed member → unresolved → open.
+        // `/p/missing.tex` is not an analyzed member -> unresolved -> open.
         let g = graph(&[("/p/main.tex", &[(IncludeKind::Input, "/p/missing.tex")])]);
         let r = ResolvedLabels::build(
             &[(PathBuf::from("/p/main.tex"), names(&[]), names(&[]), true)],

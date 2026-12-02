@@ -1,14 +1,6 @@
-//! End-to-end smoke test for the minimal LSP server (Phase 4).
-//!
-//! Drives the full transcript over an in-process `Connection::memory()` pair:
-//! `initialize` → `initialized` → `didOpen` (a doc with a parse error) →
-//! assert pushed diagnostics → `didChange` (to a valid, messy doc) → assert the
-//! diagnostics clear → `textDocument/formatting` → assert the edit equals the
-//! formatter's own output → `shutdown` → `exit`.
+//! Run the language server through an in-process LSP connection.
 
-// `lsp_types::Uri` carries an internal `Cell` that trips `clippy::mutable_key_type`
-// when used as a map key. Our URIs are owned + parsed and hash through `as_str()`,
-// so this is sound — allow it test-wide, as `src/lsp.rs` does module-wide.
+// URI keys are stable because the tests never take mutable views of them.
 #![allow(clippy::mutable_key_type)]
 
 #[path = "lsp/config.rs"]
@@ -19,9 +11,6 @@ use std::time::Duration;
 use badness::formatter::{FormatStyle, format_with_style};
 use lsp_server::{Connection, Message, Notification, Request, RequestId, Response, ResponseError};
 
-/// lsp-server 0.10 replaced `Response`'s `response_kind` enum with a plain
-/// `response_result: Result<_, _>`. Restore the old field-style accessors as
-/// methods so the tests can keep reading the ok payload or the error uniformly.
 trait ResponseExt {
     fn result(&self) -> Option<serde_json::Value>;
     fn error(&self) -> Option<ResponseError>;
@@ -62,11 +51,8 @@ use lsp_types::{
     WorkspaceSymbolResponse,
 };
 
-/// Build a valid `file://` URI from a filesystem path, cross-platform. A raw
-/// path can't be string-formatted into a URI directly: on Windows it uses
-/// backslashes and a drive-letter colon (`C:\dir`), which is not valid URI
-/// syntax. Normalize separators to `/` and ensure a leading `/` so a drive
-/// path becomes `file:///C:/dir` (matching the server's `uri_to_fs_path`).
+/// Build a file URI with a leading slash before the drive letter on Windows,
+/// where raw paths use backslashes and a colon.
 fn path_to_file_uri(path: &std::path::Path) -> Uri {
     let mut s = path.display().to_string().replace('\\', "/");
     if !s.starts_with('/') {
@@ -121,9 +107,6 @@ fn send_notification(client: &Connection, method: &str, params: serde_json::Valu
         .unwrap();
 }
 
-/// Spawn an in-process server, perform the `initialize`/`initialized` handshake
-/// (passing `init_options` as `initializationOptions`), and return the client end
-/// plus the server thread handle.
 fn start_server(
     init_options: Option<serde_json::Value>,
 ) -> (Connection, std::thread::JoinHandle<()>) {
@@ -314,7 +297,7 @@ fn assert_server_capabilities(init: &InitializeResult) {
 
 /// Spawn an in-process server and handshake as a **pull-capable** client (advertises
 /// `textDocument/diagnostic` and `workspace.diagnostic.refreshSupport`). Such a
-/// client is served diagnostics pull-only — the server suppresses `publishDiagnostics`.
+/// client is served diagnostics pull-only -- the server suppresses `publishDiagnostics`.
 fn start_server_pull() -> (Connection, std::thread::JoinHandle<()>) {
     let (server, client) = Connection::memory();
     let server_thread = std::thread::spawn(move || badness::lsp::serve(server).unwrap());
@@ -357,7 +340,6 @@ fn start_server_pull() -> (Connection, std::thread::JoinHandle<()>) {
     (client, server_thread)
 }
 
-/// Send a `textDocument/diagnostic` pull request.
 fn pull_diagnostic(client: &Connection, id: i32, uri: &Uri, previous_result_id: Option<String>) {
     send_request(
         client,
@@ -395,7 +377,6 @@ fn recv_document_diagnostic_report(client: &Connection, id: i32) -> DocumentDiag
                 panic!("pull-mode client must not receive a publishDiagnostics push")
             }
             Message::Notification(_) => continue,
-            // Ack a server→client request (e.g. workspace/diagnostic/refresh) and keep waiting.
             Message::Request(req) => {
                 client
                     .sender
@@ -409,7 +390,6 @@ fn recv_document_diagnostic_report(client: &Connection, id: i32) -> DocumentDiag
     }
 }
 
-/// Extract the items from a full report (or `None` if it is an `unchanged` report).
 fn report_items(report: &DocumentDiagnosticReport) -> Option<&[lsp_types::Diagnostic]> {
     match report {
         DocumentDiagnosticReport::Full(full) => Some(&full.full_document_diagnostic_report.items),
@@ -417,7 +397,6 @@ fn report_items(report: &DocumentDiagnosticReport) -> Option<&[lsp_types::Diagno
     }
 }
 
-/// The `result_id` carried by either report kind.
 fn report_result_id(report: &DocumentDiagnosticReport) -> Option<String> {
     match report {
         DocumentDiagnosticReport::Full(full) => {
@@ -469,7 +448,6 @@ fn lsp_formatting_and_diagnostics_transcript() {
 
     let uri: Uri = "file:///test.tex".parse().unwrap();
 
-    // didOpen a document with an unclosed environment → diagnostics.
     let broken = "\\begin{itemize}\n\\item a\n";
     did_open(&client, &uri, 1, broken);
     let diags = recv_diagnostics(&client);
@@ -479,7 +457,6 @@ fn lsp_formatting_and_diagnostics_transcript() {
         "an unclosed environment must produce at least one diagnostic"
     );
 
-    // didChange to a valid but messy document → diagnostics clear.
     let messy = "\\section{Hi}   \n\n\n\ntext.  ";
     send_notification(
         &client,
@@ -504,8 +481,6 @@ fn lsp_formatting_and_diagnostics_transcript() {
         diags.diagnostics
     );
 
-    // textDocument/formatting → a single whole-document edit equal to the
-    // formatter's own output at the requested tab size.
     send_request(
         &client,
         2,
@@ -544,9 +519,8 @@ fn lsp_range_formatting_formats_only_the_selected_block() {
     let (client, server_thread) = start_server(None);
     let uri: Uri = "file:///range.tex".parse().unwrap();
 
-    // Two messy top-level paragraphs (extra inter-word spaces). Range formatting
-    // the first must collapse only its spaces, leaving the second untouched — the
-    // distinguishing property versus whole-document formatting.
+    // Leave both paragraphs unformatted so the test can detect changes outside
+    // the requested range.
     let doc = "first    paragraph.\n\nsecond    paragraph.\n";
     did_open(&client, &uri, 1, doc);
     let diags = recv_diagnostics(&client);
@@ -587,8 +561,6 @@ fn lsp_range_formatting_formats_only_the_selected_block() {
         "only the selected block is formatted; the second paragraph is untouched"
     );
 
-    // Seam idempotence: with the buffer now holding the post-edit text, the same
-    // selection yields no edits.
     send_notification(
         &client,
         "textDocument/didChange",
@@ -763,7 +735,6 @@ fn lsp_range_formatting_reindents_multiline_environment() {
     let (client, server_thread) = start_server(None);
     let uri: Uri = "file:///range_env.tex".parse().unwrap();
 
-    // A poorly-indented multi-line environment followed by a messy paragraph.
     let doc = "\\begin{itemize}\n\\item one\n\\item two\n\\end{itemize}\n\nsecond    paragraph.\n";
     did_open(&client, &uri, 1, doc);
     let diags = recv_diagnostics(&client);
@@ -826,7 +797,6 @@ fn lsp_on_type_formatting_reindents_on_environment_close() {
     let (client, server_thread) = start_server(None);
     let uri: Uri = "file:///ontype_env.tex".parse().unwrap();
 
-    // A poorly-indented multi-line environment followed by a messy paragraph.
     let doc = "\\begin{itemize}\n\\item one\n\\item two\n\\end{itemize}\n\nsecond    paragraph.\n";
     did_open(&client, &uri, 1, doc);
     let diags = recv_diagnostics(&client);
@@ -850,8 +820,6 @@ fn lsp_on_type_formatting_reindents_on_environment_close() {
         "closing `\\end{{itemize}}` reindents the environment; the paragraph is untouched"
     );
 
-    // Idempotence at the seam: with the buffer now holding the reindented text,
-    // typing the same `}` again yields no edits.
     send_notification(
         &client,
         "textDocument/didChange",
@@ -935,7 +903,6 @@ fn lsp_on_type_formatting_refuses_when_buffer_has_parse_errors() {
         "the stray `\\end` must produce a parse diagnostic"
     );
 
-    // Cursor just past the `}` of the (well-formed) `\end{itemize}` on line 2.
     send_request(
         &client,
         2,
@@ -960,7 +927,6 @@ fn lsp_document_symbol_outline() {
     let (client, server_thread) = start_server(None);
     let uri: Uri = "file:///outline.tex".parse().unwrap();
 
-    // A section containing a figure (with a label), a theorem, and a Beamer frame.
     let doc = "\\section{Intro}\n\
         \\begin{figure}\n\
         \\label{fig:one}\n\
@@ -994,7 +960,6 @@ fn lsp_document_symbol_outline() {
         panic!("expected a nested documentSymbol response");
     };
 
-    // One root section; the figure, theorem, and frame nest under it.
     assert_eq!(symbols.len(), 1);
     let section = &symbols[0];
     assert_eq!(section.name, "Intro");
@@ -1003,7 +968,6 @@ fn lsp_document_symbol_outline() {
     let names: Vec<&str> = children.iter().map(|c| c.name.as_str()).collect();
     assert_eq!(names, vec!["figure", "theorem", "Summary"]);
 
-    // The figure carries its label as a leaf.
     let figure = &children[0];
     assert_eq!(figure.kind, SymbolKind::OBJECT);
     let figure_kids: &[DocumentSymbol] = figure.children.as_deref().unwrap_or_default();
@@ -1127,7 +1091,6 @@ fn lsp_document_symbol_dtx_documented_macros() {
         panic!("expected a nested documentSymbol response");
     };
 
-    // One root section; the documented macros nest under it as FUNCTION symbols.
     assert_eq!(symbols.len(), 1);
     let section = &symbols[0];
     assert_eq!(section.name, "Implementation");
@@ -1179,8 +1142,6 @@ fn lsp_folding_ranges() {
         .iter()
         .map(|r| (r.start_line, r.end_line, r.kind.clone()))
         .collect();
-    // The section spans the whole document; the comment block folds 1..3; the
-    // itemize folds 4..6.
     assert!(
         triples.contains(&(0, 6, None)),
         "section fold, got {triples:?}"
@@ -1202,7 +1163,7 @@ fn lsp_selection_ranges() {
     let (client, server_thread) = start_server(None);
     let uri: Uri = "file:///sel.tex".parse().unwrap();
 
-    // \section{Intro}\n — cursor on the 'n' of Intro (line 0, char 10).
+    // \section{Intro}\n -- cursor on the 'n' of Intro (line 0, char 10).
     let doc = "\\section{Intro}\n";
     did_open(&client, &uri, 1, doc);
     let diags = recv_diagnostics(&client);
@@ -1225,12 +1186,8 @@ fn lsp_selection_ranges() {
     let ranges: Vec<SelectionRange> =
         serde_json::from_value(resp.result().unwrap()).expect("a selectionRange response");
 
-    // One chain per input position.
     assert_eq!(ranges.len(), 1, "one chain per position, got {ranges:?}");
 
-    // Flatten the chain innermost -> outermost and assert it widens through the
-    // expected CST levels: the "Intro" word, the {Intro} group, the \section command,
-    // and the document root.
     let mut flat: Vec<Range> = Vec::new();
     let mut cur = Some(Box::new(ranges[0].clone()));
     while let Some(node) = cur {
@@ -1270,7 +1227,6 @@ fn lsp_selection_ranges() {
 
 #[test]
 fn lsp_document_links() {
-    // Document links are disk-aware: only targets that exist on disk are linked.
     let dir = tempfile::tempdir().expect("temp dir");
     std::fs::write(dir.path().join("part.tex"), "").unwrap();
     std::fs::write(dir.path().join("mypkg.sty"), "").unwrap();
@@ -1280,7 +1236,6 @@ fn lsp_document_links() {
     // asserts the *local-only* contract, and a machine with TeX installed would
     // otherwise resolve the system `amsmath` and add a fifth link.
     let main_path = dir.path().join("main.tex");
-    // `\usepackage{amsmath}` has no local file, so it must NOT be linked.
     let main = "\\input{part}\n\
         \\usepackage{mypkg}\n\
         \\usepackage{amsmath}\n\
@@ -1317,7 +1272,6 @@ fn lsp_document_links() {
     let links: Vec<DocumentLink> =
         serde_json::from_value(resp.result().unwrap()).expect("a documentLink response");
 
-    // Four resolvable targets; the system `amsmath` package is absent, so no link.
     let targets: Vec<Uri> = links.iter().filter_map(|l| l.target.clone()).collect();
     assert_eq!(links.len(), 4, "got {targets:?}");
     assert!(targets.contains(&path_to_file_uri(&dir.path().join("part.tex"))));
@@ -1338,8 +1292,6 @@ fn lsp_document_links() {
 
 #[test]
 fn lsp_bib_document_links() {
-    // A `.bib` file has no include structure, but its `doi`/`url` fields become
-    // clickable external links (a bare DOI resolves under `https://doi.org/`).
     let (client, server_thread) = start_server(None);
     let uri: Uri = "file:///refs.bib".parse().unwrap();
     let doc = "@article{k,\n\
@@ -1380,7 +1332,6 @@ fn lsp_bib_document_links() {
     assert!(targets.contains(&"https://doi.org/10.1000/xyz".to_owned()));
     assert!(targets.contains(&"https://example.com/a".to_owned()));
 
-    // The DOI link underlines just the value (line 1, after `doi = {`).
     let doi_link = links
         .iter()
         .find(|l| {
@@ -1399,8 +1350,6 @@ fn lsp_code_action_quickfix() {
     let (client, server_thread) = start_server(None);
     let uri: Uri = "file:///ca.tex".parse().unwrap();
 
-    // `\bf` is a deprecated font switch; the `deprecated-command` rule flags it and
-    // carries a `\bf` → `\bfseries` safe autofix.
     let doc = "\\bf hi\n";
     did_open(&client, &uri, 1, doc);
     let diags = recv_diagnostics(&client);
@@ -1450,7 +1399,6 @@ fn lsp_code_action_quickfix() {
     assert_eq!(edits[0].range.start, Position::new(0, 0));
     assert_eq!(edits[0].range.end, Position::new(0, 3));
 
-    // A range that misses the command (the trailing prose) yields no actions.
     let off_bf = Range {
         start: Position::new(0, 5),
         end: Position::new(0, 5),
@@ -1627,11 +1575,8 @@ fn lsp_code_action_adds_a_table_column() {
 #[test]
 fn lsp_bib_diagnostics_formatting_and_symbols() {
     let (client, server_thread) = start_server(None);
-    // A `.bib` URI: the server routes by extension to the BibTeX pipeline.
     let uri: Uri = "file:///refs.bib".parse().unwrap();
 
-    // Two entries sharing a cite key (a lint warning, not a parse error) plus
-    // unformatted spacing. The duplicate is reported; formatting still works.
     let doc = "@article{k, title={A}}\n@misc{k, title={B}}\n";
     did_open(&client, &uri, 1, doc);
     let diags = recv_diagnostics(&client);
@@ -1645,8 +1590,6 @@ fn lsp_bib_diagnostics_formatting_and_symbols() {
         diags.diagnostics
     );
 
-    // textDocument/formatting → a whole-document edit equal to the bib formatter's
-    // own output at the requested tab size.
     send_request(
         &client,
         2,
@@ -1677,7 +1620,6 @@ fn lsp_bib_diagnostics_formatting_and_symbols() {
     .unwrap();
     assert_eq!(edits[0].new_text, expected);
 
-    // textDocument/documentSymbol → a flat list of entries (cite key + type).
     send_request(
         &client,
         3,
@@ -1714,13 +1656,12 @@ fn incremental_did_change_splices_buffer() {
     let (client, server_thread) = start_server(None);
     let uri: Uri = "file:///inc.tex".parse().unwrap();
 
-    // Open a clean doc → diagnostics clear.
     did_open(&client, &uri, 1, "\\section{Hi}\nworld\n");
     let diags = recv_diagnostics(&client);
     assert!(diags.diagnostics.is_empty());
 
     // Ranged change: replace "world" (line 1, cols 0..5) with an unclosed
-    // environment. It must surface as a diagnostic — proving the splice landed in
+    // environment. It must surface as a diagnostic -- proving the splice landed in
     // the buffer the parser sees, not the original clean text.
     send_notification(
         &client,
@@ -1747,9 +1688,6 @@ fn incremental_did_change_splices_buffer() {
         "the spliced unclosed environment must produce a diagnostic"
     );
 
-    // Format the spliced buffer: the edit must equal formatting "\\section{Hi}\n"
-    // + the spliced line. We assert the server formats the *spliced* text, not the
-    // original — i.e. the new text contains the inserted command.
     send_request(
         &client,
         2,
@@ -1779,10 +1717,8 @@ fn incremental_did_change_splices_buffer() {
     shutdown(&client, server_thread);
 }
 
-/// A `didChange` may carry several changes, each expressed against the text its
-/// predecessors produced. The server has to fold them in order — and, since the
-/// incremental reparse replays exactly that fold, a batch that lands wrong here is
-/// the shape that would have it splice against the wrong text.
+/// Each range uses the text produced by the preceding change. Resolving
+/// all ranges against the original buffer would misapply later edits.
 #[test]
 fn incremental_did_change_folds_a_multi_change_batch() {
     let (client, server_thread) = start_server(None);
@@ -1794,7 +1730,7 @@ fn incremental_did_change_folds_a_multi_change_batch() {
     let diags = recv_diagnostics(&client);
     assert!(diags.diagnostics.is_empty());
 
-    // Insert "XYZ" after "a", then replace "b" — the second range counts columns in
+    // Insert "XYZ" after "a", then replace "b" -- the second range counts columns in
     // "aXYZb", so a server folding both against the original text would land on the
     // "Z" instead.
     send_notification(
@@ -1829,8 +1765,6 @@ fn incremental_did_change_folds_a_multi_change_batch() {
     let diags = recv_diagnostics(&client);
     assert!(diags.diagnostics.is_empty());
 
-    // Formatting reads the buffer back, so its output says which text the server
-    // holds — a mis-resolved second range would leave the `b` or eat the `Z`.
     send_request(
         &client,
         2,
@@ -1895,7 +1829,6 @@ fn did_change_ranged(client: &Connection, uri: &Uri, v: i32, changes: &[RangedCh
     );
 }
 
-/// Ask for whole-document formatting and return the single edit.
 fn one_formatting_edit(client: &Connection, uri: &Uri, id: i32) -> TextEdit {
     send_request(
         client,
@@ -1931,15 +1864,8 @@ fn formatted(text: &str) -> String {
     .unwrap()
 }
 
-/// A CRLF document, edited incrementally. The line table is patched across an
-/// edit rather than rescanned, and a `\r\n` is the one terminator whose verdict an
-/// edit can flip without touching either of its bytes — so a Windows-authored
-/// file is where a patch bug shows up and an LF one is not (`TODO.md` records
-/// panache losing the whole feature exactly there).
-///
-/// The batch's second change targets a line the first one created, so it can only
-/// resolve if the table shifted; and the reply's *range* is computed through the
-/// patched table too, which is what makes this more than a text assertion.
+/// The second change targets a line the first created. Both that splice and
+/// the formatting reply depend on byte offsets from the patched CRLF table.
 #[test]
 fn incremental_did_change_patches_a_crlf_document() {
     let (client, server_thread) = start_server(None);
@@ -1974,9 +1900,8 @@ fn incremental_did_change_patches_a_crlf_document() {
     shutdown(&client, server_thread);
 }
 
-/// The same, over non-ASCII content. An edit beside an astral character makes the
-/// wide-line flags splice *and* the lines the edit joined be re-derived, together
-/// — and the columns below are in UTF-16 units, so they only land if both did.
+/// Editing beside an astral character updates UTF-16 columns as well as
+/// line boundaries.
 #[test]
 fn incremental_did_change_patches_a_document_with_wide_chars() {
     let (client, server_thread) = start_server(None);
@@ -2156,7 +2081,7 @@ fn did_close_clears_and_allows_reopen() {
     let diags = recv_diagnostics(&client);
     assert!(!diags.diagnostics.is_empty(), "unclosed env → diagnostic");
 
-    // Close → diagnostics cleared.
+    // Close -> diagnostics cleared.
     send_notification(
         &client,
         "textDocument/didClose",
@@ -2168,7 +2093,7 @@ fn did_close_clears_and_allows_reopen() {
     let diags = recv_diagnostics(&client);
     assert!(diags.diagnostics.is_empty(), "close must clear diagnostics");
 
-    // Reopen the same URI with a clean doc → a fresh input, clean diagnostics.
+    // Reopen the same URI with a clean doc -> a fresh input, clean diagnostics.
     did_open(&client, &uri, 1, "\\section{Hi}\n");
     let diags = recv_diagnostics(&client);
     assert_eq!(diags.uri, uri);
@@ -2261,7 +2186,7 @@ fn lsp_hover_command_signature_and_null() {
     assert!(md.contains("\\section"), "prototype: {md}");
     assert!(md.contains("sectioning level"), "facts: {md}");
 
-    // Hover on plain prose resolves to nothing → `null`.
+    // Hover on plain prose resolves to nothing -> `null`.
     assert!(
         hover_markdown(&client, 3, &uri, Position::new(2, 2)).is_none(),
         "prose hover should be null"
@@ -2309,13 +2234,13 @@ fn lsp_signature_help_active_argument_and_null() {
     did_open(&client, &uri, 1, doc);
     let _ = recv_diagnostics(&client);
 
-    // Inside the second `{…}` of `\frac` (line 0, right after `b`).
+    // Inside the second `{...}` of `\frac` (line 0, right after `b`).
     let help = signature_help(&client, 2, &uri, Position::new(0, 10)).expect("help for \\frac");
     assert_eq!(help.signatures.len(), 1);
     assert_eq!(help.signatures[0].label, "\\frac{#1}{#2}");
     assert_eq!(help.active_parameter, Some(1));
 
-    // A prose position resolves to nothing → `null`.
+    // A prose position resolves to nothing -> `null`.
     assert!(
         signature_help(&client, 3, &uri, Position::new(2, 2)).is_none(),
         "prose position should be null"
@@ -2640,7 +2565,7 @@ fn lsp_completion_file_paths() {
     let uri = path_to_file_uri(&dir.path().join("main.tex"));
     let (client, server_thread) = start_server(None);
 
-    // `\input{|}` → `.tex` files and directories (not the image or the `.txt`).
+    // `\input{|}` -> `.tex` files and directories (not the image or the `.txt`).
     did_open(&client, &uri, 1, "\\input{}\n");
     let _ = recv_diagnostics(&client);
     let inputs = complete(&client, 2, &uri, Position::new(0, 7));
@@ -2654,7 +2579,7 @@ fn lsp_completion_file_paths() {
     let chapters = inputs.iter().find(|i| i.label == "chapters").unwrap();
     assert_eq!(chapters.kind, Some(CompletionItemKind::FOLDER));
 
-    // `\includegraphics{|}` → the image and directories (not the `.tex`).
+    // `\includegraphics{|}` -> the image and directories (not the `.tex`).
     send_notification(
         &client,
         "textDocument/didChange",
@@ -2747,7 +2672,7 @@ fn lsp_completion_package_names() {
     // Ranking is carried by `sortText`, not the alphabetical label order.
     assert!(amsmath.sort_text.is_some(), "sortText set for ranking");
 
-    // `\documentclass{art|}` → the baked class list (`article`), not packages.
+    // `\documentclass{art|}` -> the baked class list (`article`), not packages.
     send_notification(
         &client,
         "textDocument/didChange",
@@ -2827,7 +2752,7 @@ fn lsp_cross_file_resolution_clears_diagnostics() {
     // A real on-disk project: a root that `\input`s a chapter (defining the
     // referenced label) and an `\addbibresource` bibliography (defining the cited
     // key). Only the root is opened; the server discovers the siblings on disk,
-    // assembles a project, and the cross-file rules resolve — no diagnostics.
+    // assembles a project, and the cross-file rules resolve -- no diagnostics.
     let dir = tempfile::tempdir().expect("temp dir");
     std::fs::write(dir.path().join("part.tex"), "\\label{sec:intro}\n").unwrap();
     std::fs::write(
@@ -2863,7 +2788,7 @@ fn lsp_cross_file_resolution_clears_diagnostics() {
 #[test]
 fn lsp_cross_file_undefined_ref_and_citation_fire() {
     // The same shape, but the root references a label and a cite key that nothing
-    // in the (now closed, rooted) project defines — so `undefined-ref` and
+    // in the (now closed, rooted) project defines -- so `undefined-ref` and
     // `undefined-citation` fire live in the editor.
     let dir = tempfile::tempdir().expect("temp dir");
     std::fs::write(dir.path().join("part.tex"), "\\label{sec:intro}\n").unwrap();
@@ -2948,13 +2873,13 @@ fn lsp_definition_same_file_ref_to_label() {
     did_open(&client, &uri, 1, doc);
     let _ = recv_diagnostics(&client);
 
-    // Cursor inside `\ref{sec:intro}` on line 1 → jumps to the `\label` on line 0.
+    // Cursor inside `\ref{sec:intro}` on line 1 -> jumps to the `\label` on line 0.
     let locs = definition(&client, 2, &uri, Position::new(1, 6));
     assert_eq!(locs.len(), 1, "one definition, got {locs:?}");
     assert_eq!(locs[0].uri, uri);
     assert_eq!(locs[0].range.start, Position::new(0, 0));
 
-    // Cursor in plain prose / on nothing → no definition (empty array).
+    // Cursor in plain prose / on nothing -> no definition (empty array).
     let none = definition(&client, 3, &uri, Position::new(0, 0));
     assert!(none.is_empty(), "the `\\label` site is not a reference");
 
@@ -2988,7 +2913,7 @@ fn lsp_definition_cross_file_ref_and_cite() {
     did_open(&client, &uri, 1, main);
     let _ = recv_diagnostics(&client);
 
-    // `\ref{sec:intro}` (line 4) → the `\label` in part.tex (line 0).
+    // `\ref{sec:intro}` (line 4) -> the `\label` in part.tex (line 0).
     let ref_locs = definition(&client, 2, &uri, Position::new(4, 6));
     assert_eq!(ref_locs.len(), 1, "one label definition, got {ref_locs:?}");
     assert_eq!(
@@ -2997,7 +2922,7 @@ fn lsp_definition_cross_file_ref_and_cite() {
     );
     assert_eq!(ref_locs[0].range.start, Position::new(0, 0));
 
-    // `\cite{knuth1984}` (line 5) → the `@article` key in refs.bib (line 0).
+    // `\cite{knuth1984}` (line 5) -> the `@article` key in refs.bib (line 0).
     let cite_locs = definition(&client, 3, &uri, Position::new(5, 8));
     assert_eq!(cite_locs.len(), 1, "one bib entry, got {cite_locs:?}");
     assert_eq!(
@@ -3028,7 +2953,7 @@ fn lsp_definition_jumps_to_include_and_package_files() {
     did_open(&client, &uri, 1, main);
     let _ = recv_diagnostics(&client);
 
-    // Cursor in `\input{part}` (line 1) → part.tex, whole-file target.
+    // Cursor in `\input{part}` (line 1) -> part.tex, whole-file target.
     let input_locs = definition(&client, 2, &uri, Position::new(1, 9));
     assert_eq!(
         input_locs.len(),
@@ -3041,7 +2966,7 @@ fn lsp_definition_jumps_to_include_and_package_files() {
     );
     assert_eq!(input_locs[0].range.start, Position::new(0, 0));
 
-    // Cursor in `\usepackage{mypkg}` (line 0) → the local mypkg.sty.
+    // Cursor in `\usepackage{mypkg}` (line 0) -> the local mypkg.sty.
     let pkg_locs = definition(&client, 3, &uri, Position::new(0, 13));
     assert_eq!(pkg_locs.len(), 1, "one package target, got {pkg_locs:?}");
     assert_eq!(
@@ -3204,7 +3129,7 @@ fn lsp_references_same_file_label_uses() {
     did_open(&client, &uri, 1, doc);
     let _ = recv_diagnostics(&client);
 
-    // Cursor inside the first `\ref` → both `\ref` use sites, declaration excluded.
+    // Cursor inside the first `\ref` -> both `\ref` use sites, declaration excluded.
     let uses = references(&client, 2, &uri, Position::new(1, 6), false);
     assert_eq!(
         sorted_starts(uses),
@@ -3212,7 +3137,7 @@ fn lsp_references_same_file_label_uses() {
         "both \\ref uses, no \\label"
     );
 
-    // includeDeclaration → the `\label` site joins the two uses.
+    // includeDeclaration -> the `\label` site joins the two uses.
     let with_decl = references(&client, 3, &uri, Position::new(1, 6), true);
     assert_eq!(
         sorted_starts(with_decl),
@@ -3293,7 +3218,7 @@ fn lsp_document_highlight_label_and_refs() {
     did_open(&client, &uri, 1, doc);
     let _ = recv_diagnostics(&client);
 
-    // Cursor on the first `\ref` key → the key spans of the `\label` definition
+    // Cursor on the first `\ref` key -> the key spans of the `\label` definition
     // (WRITE) and both `\ref` uses (READ).
     let expected = vec![
         (Position::new(0, 7), Some(DocumentHighlightKind::WRITE)),
@@ -3337,7 +3262,7 @@ fn lsp_document_highlight_cref_isolates_each_key() {
     did_open(&client, &uri, 1, doc);
     let _ = recv_diagnostics(&client);
 
-    // Cursor on `a` in `\cref{a,b}` → only the `a` family; the sibling `b` and
+    // Cursor on `a` in `\cref{a,b}` -> only the `a` family; the sibling `b` and
     // `\label{b}` are untouched.
     let on_a = document_highlight(&client, 2, &uri, Position::new(0, 6));
     assert_eq!(
@@ -3362,7 +3287,7 @@ fn lsp_document_highlight_citation_keys() {
     did_open(&client, &uri, 1, doc);
     let _ = recv_diagnostics(&client);
 
-    // Cursor on a `\cite{foo}` key → both `foo` citations (READ); `bar` excluded.
+    // Cursor on a `\cite{foo}` key -> both `foo` citations (READ); `bar` excluded.
     let on_foo = document_highlight(&client, 2, &uri, Position::new(0, 7));
     assert_eq!(
         highlight_starts(on_foo),
@@ -3385,7 +3310,7 @@ fn lsp_document_highlight_environment_pair() {
     did_open(&client, &uri, 1, doc);
     let _ = recv_diagnostics(&client);
 
-    // Cursor on the `\begin` name → both the begin and end name spans (TEXT).
+    // Cursor on the `\begin` name -> both the begin and end name spans (TEXT).
     let expected = vec![
         (Position::new(0, 7), Some(DocumentHighlightKind::TEXT)),
         (Position::new(2, 5), Some(DocumentHighlightKind::TEXT)),
@@ -3413,7 +3338,7 @@ fn lsp_document_highlight_environment_pair() {
 }
 
 /// Send a change-environment `workspace/executeCommand` under `command` (the
-/// `badness.…` id or its `texlab.…` alias), with the texlab-shaped single
+/// `badness....` id or its `texlab....` alias), with the texlab-shaped single
 /// `RenameParams` argument.
 fn change_environment(
     client: &Connection,
@@ -3613,7 +3538,7 @@ fn lsp_change_environment_declines_without_environment() {
     did_open(&client, &uri, 1, doc);
     let _ = recv_diagnostics(&client);
 
-    // No environment encloses the cursor → an error, never a silent no-op.
+    // No environment encloses the cursor -> an error, never a silent no-op.
     change_environment(
         &client,
         2,
@@ -3692,7 +3617,7 @@ fn lsp_references_cross_file_cite_from_tex_and_bib() {
     let part_uri = path_to_file_uri(&dir.path().join("part.tex"));
     let bib_uri = path_to_file_uri(&dir.path().join("refs.bib"));
 
-    // From the `\cite` in main (line 4) → both cite sites across the namespace.
+    // From the `\cite` in main (line 4) -> both cite sites across the namespace.
     let uses = references(&client, 2, &main_uri, Position::new(4, 8), false);
     let mut found: Vec<(Uri, u32)> = uses
         .iter()
@@ -6141,7 +6066,7 @@ fn lsp_prepare_rename_anchors_to_key_token() {
     did_open(&client, &uri, 1, doc);
     let _ = recv_diagnostics(&client);
 
-    // Cursor inside the `\ref` key → the prepare range covers exactly `sec:intro`
+    // Cursor inside the `\ref` key -> the prepare range covers exactly `sec:intro`
     // (line 1, characters 5..14), with the key as the placeholder.
     let prepared = prepare_rename(&client, 2, &uri, Position::new(1, 6));
     let response: PrepareRenameResponse = serde_json::from_value(prepared).unwrap();
@@ -6153,11 +6078,11 @@ fn lsp_prepare_rename_anchors_to_key_token() {
         other => panic!("expected RangeWithPlaceholder, got {other:?}"),
     }
 
-    // Cursor on the `\ref` command word (not the key) → declined (`null`).
+    // Cursor on the `\ref` command word (not the key) -> declined (`null`).
     let on_command = prepare_rename(&client, 3, &uri, Position::new(1, 2));
     assert!(on_command.is_null(), "the command word is not renameable");
 
-    // Cursor on an empty line → declined.
+    // Cursor on an empty line -> declined.
     let on_nothing = prepare_rename(&client, 4, &uri, Position::new(2, 0));
     assert!(on_nothing.is_null(), "no key under an empty position");
 
@@ -6229,7 +6154,7 @@ fn lsp_rename_label_rewrites_def_and_uses_cross_file() {
 
     let part_uri = path_to_file_uri(&dir.path().join("part.tex"));
 
-    // Rename from the `\ref` in main (line 3) → edits in both files.
+    // Rename from the `\ref` in main (line 3) -> edits in both files.
     let changes = rename(&client, 2, &main_uri, Position::new(3, 6), "sec:overview");
     assert_eq!(changes.len(), 2, "edits span both files, got {changes:?}");
 
@@ -6281,7 +6206,7 @@ fn lsp_rename_cite_key_rewrites_entry_and_uses() {
 
     let bib_uri = path_to_file_uri(&dir.path().join("refs.bib"));
 
-    // Rename from the `\cite` use (line 3) → the bib entry and the cite use.
+    // Rename from the `\cite` use (line 3) -> the bib entry and the cite use.
     let changes = rename(&client, 2, &main_uri, Position::new(3, 8), "knuth-texbook");
     assert_eq!(changes.len(), 2, "edits span the .tex and the .bib");
 
@@ -6348,7 +6273,7 @@ fn lsp_citation_rename_refreshes_cached_positions_after_edits() {
 fn lsp_lone_fragment_has_no_cross_file_diagnostics() {
     // A bare chapter opened standalone (no `\documentclass`): its namespace is
     // rootless, so `undefined-ref` stays inert even though `\ref{x}` resolves to
-    // nothing — exactly the gate that keeps fragments quiet.
+    // nothing -- exactly the gate that keeps fragments quiet.
     let dir = tempfile::tempdir().expect("temp dir");
     let frag_path = dir.path().join("frag.tex");
     let frag = "\\section{Loose}\n\\ref{nowhere}\n";
@@ -6411,7 +6336,7 @@ fn lsp_bib_completion_entry_types() {
     let (client, server_thread) = start_server(None);
     let uri: Uri = "file:///refs.bib".parse().unwrap();
 
-    // Cursor at the end of `@art` → entry-type candidates.
+    // Cursor at the end of `@art` -> entry-type candidates.
     did_open(&client, &uri, 1, "@art\n");
     let items = complete_draining(&client, 2, &uri, Position::new(0, 4));
     let names = labels(&items);
@@ -6443,7 +6368,7 @@ fn lsp_bib_completion_string_macros() {
     let (client, server_thread) = start_server(None);
     let uri: Uri = "file:///strings.bib".parse().unwrap();
 
-    // A `@string` def then a value position referencing it → macro candidates.
+    // A `@string` def then a value position referencing it -> macro candidates.
     let doc = "@string{els = {Elsevier}}\n@article{k, publisher = e}\n";
     did_open(&client, &uri, 1, doc);
     let items = complete_draining(&client, 2, &uri, Position::new(1, 25));
@@ -6473,7 +6398,7 @@ fn lsp_cite_completion_cross_file() {
     let uri = path_to_file_uri(&main_path);
     did_open(&client, &uri, 1, main);
 
-    // Cursor inside `\cite{kn|}` → the project's entry key. The list is not
+    // Cursor inside `\cite{kn|}` -> the project's entry key. The list is not
     // prefix-filtered server-side; each item carries a `filterText` of key + title +
     // authors for the client to filter on.
     let items = complete_draining(&client, 2, &uri, Position::new(1, 8));
@@ -6513,7 +6438,7 @@ fn lsp_gls_completion_cross_file() {
     let uri = path_to_file_uri(&chap_path);
     did_open(&client, &uri, 1, chap);
 
-    // Cursor inside `\gls{fp|}` → the preamble-defined key, prefix-filtered.
+    // Cursor inside `\gls{fp|}` -> the preamble-defined key, prefix-filtered.
     let items = complete_draining(&client, 2, &uri, Position::new(0, 7));
     let names = labels(&items);
     assert!(names.contains(&"fps"), "{names:?}");
@@ -6591,8 +6516,7 @@ fn lsp_pull_diagnostics_suppress_push_and_report_full() {
 
 #[test]
 fn lsp_pull_diagnostics_current_right_after_change() {
-    // The regression guard mirroring panache's fix: a pull issued immediately after
-    // an edit (without waiting) must reflect the CURRENT buffer, never one behind.
+    // A pull queued immediately after an edit must see the latest buffer.
     let (client, server_thread) = start_server_pull();
     let uri: Uri = "file:///pull_change.tex".parse().unwrap();
 
@@ -6718,7 +6642,7 @@ fn did_change_watched_files(client: &Connection, events: &[(Uri, FileChangeType)
 }
 
 /// Drain server messages until a `publishDiagnostics` for `uri` whose rule codes
-/// satisfy `want`, acking any server→client request along the way. Panics on timeout.
+/// satisfy `want`, acking any server->client request along the way. Panics on timeout.
 fn recv_diagnostics_matching(
     client: &Connection,
     uri: &Uri,
@@ -6780,7 +6704,7 @@ fn lsp_registers_file_watchers_on_initialized() {
 fn lsp_no_watcher_registration_without_capability() {
     // The default client advertises no dynamic registration, so the server must not
     // send a `client/registerCapability`. `initialized` is processed before `didOpen`,
-    // so a stray registration would arrive ahead of the diagnostics push — asserting
+    // so a stray registration would arrive ahead of the diagnostics push -- asserting
     // the first message is `publishDiagnostics` is sufficient.
     let (client, server_thread) = start_server(None);
     let uri: Uri = "file:///nowatch.tex".parse().unwrap();
@@ -6977,12 +6901,8 @@ fn lsp_watched_extended_config_change_reanalyzes_open_doc() {
 
 #[test]
 fn lsp_watched_config_change_reseeds_declarations() {
-    // The sharper half of the test above: a config change that alters the
-    // *parse* rather than the rule filter. Declaring `mycode` verbatim
-    // (`AGENTS.md` decision #12) protects its body, so the finding inside it
-    // disappears — but only if the config path actually re-seeds the
-    // declarations input and invalidates the cached parse. A server that
-    // re-resolved settings and reused its tree would still report it.
+    // A verbatim declaration affects the cached tree, not just lint
+    // selection. The finding disappears only after the open buffer reparses.
     let dir = tempfile::tempdir().expect("temp dir");
     let main_path = dir.path().join("main.tex");
     let main = "\\begin{mycode}\nWait ... what\n\\end{mycode}\n";
@@ -7095,7 +7015,7 @@ fn lsp_requests_reload_declarations_without_watcher_notifications() {
 fn lsp_a_request_is_answered_under_its_own_workspace_declarations() {
     // The declarations ride a project-wide *singleton* salsa input, so a session
     // holding two workspaces overwrites it as attention crosses between them. A
-    // request must therefore republish before its job runs — which is why the
+    // request must therefore republish before its job runs -- which is why the
     // dispatcher does it for every request rather than each handler doing it for
     // itself. `documentSymbol` is the case that pins it: it reads a tree but
     // resolves settings only for `[build]`, so nothing in its own handler would
@@ -7140,7 +7060,7 @@ fn lsp_a_request_is_answered_under_its_own_workspace_declarations() {
         );
         let resp = recv_response(&client);
         // An empty outline comes back as a bare `[]`, which deserializes as the
-        // flat variant — so both are accepted here rather than only the nested
+        // flat variant -- so both are accepted here rather than only the nested
         // one the populated case produces.
         match serde_json::from_value::<DocumentSymbolResponse>(resp.result().unwrap())
             .expect("a documentSymbol response")
@@ -7688,7 +7608,7 @@ fn lsp_definition_user_command_and_environment() {
 
     let sty_uri = path_to_file_uri(&dir.path().join("mystyle.sty"));
 
-    // Command use → the `\foo` name inside the `.sty` definition.
+    // Command use -> the `\foo` name inside the `.sty` definition.
     let defs = definition(&client, 2, &main_uri, Position::new(4, 2));
     assert_eq!(defs.len(), 1);
     assert_eq!(defs[0].uri, sty_uri);
@@ -7697,7 +7617,7 @@ fn lsp_definition_user_command_and_environment() {
         Range::new(Position::new(0, 12), Position::new(0, 16))
     );
 
-    // Environment name → the `\newenvironment{myenv}` name argument.
+    // Environment name -> the `\newenvironment{myenv}` name argument.
     let env_defs = definition(&client, 3, &main_uri, Position::new(5, 9));
     assert_eq!(env_defs.len(), 1);
     assert_eq!(env_defs[0].uri, main_uri);
@@ -7856,7 +7776,7 @@ fn forward_search_invokes_the_viewer_with_substituted_arguments() {
 #[test]
 fn forward_search_targets_the_root_documents_pdf_from_a_child() {
     // `%f` is the *cursor's* file (SyncTeX indexes per input file) while `%p` is
-    // the *root's* PDF — a `\input`ed child has no PDF of its own.
+    // the *root's* PDF -- a `\input`ed child has no PDF of its own.
     let dir = tempfile::tempdir().unwrap();
     let main = "\\documentclass{article}\n\\begin{document}\n\\input{chapter}\n\\end{document}\n";
     let chapter = "Chapter text.\n";
@@ -7958,7 +7878,7 @@ fn forward_search_honors_build_root_for_an_unseeded_parent() {
     assert_eq!(forward_search(&client, 2, &uri, Position::new(0, 0)), 0);
     // Compare *files*, not path spellings. This is the one branch where the root
     // comes from `[build] root`, which is absolutized against the config's own
-    // directory — and `Config::discover` reaches that directory by canonicalizing.
+    // directory -- and `Config::discover` reaches that directory by canonicalizing.
     // So on macOS `%p` comes back under `/private/var` while `%f`, taken straight
     // off the LSP URI, stays under `/var`. Which of the two spellings a viewer
     // receives is not what this test pins.

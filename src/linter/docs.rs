@@ -1,12 +1,6 @@
-//! Rendering the linter-rules reference from rule metadata.
-//!
-//! [`render_rule_doc`] and [`render_reference_page`] are the single source of
-//! truth shared by the snapshot test (`tests/rule_docs.rs`) and the docs
-//! generator (`examples/docgen.rs`), so the committed
-//! `docs/src/reference/linter-rules.md` and the pinned snapshots can never
-//! diverge from behavior. Every example is linted by the *real* driver
-//! ([`demo_diagnostics`]), so the rendered diagnostics and the autofix
-//! before/after always reflect the current rules.
+//! Render rule documentation with the real lint and fix drivers so the examples
+//! show current diagnostics and edits. The documentation generator and
+//! snapshot tests use the same rendering functions.
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -39,33 +33,22 @@ fn example_path() -> PathBuf {
     PathBuf::from("example.tex")
 }
 
-/// Lint `source` as a self-contained document under a synthetic **closed,
-/// rooted** single-file project view, so even the cross-file rules
-/// (`undefined-ref`, `undefined-citation`) are demonstrable from one snippet.
-///
-/// Labels defined in the snippet are honored (a `\ref` to a *defined* label does
-/// not flag), and every `\bibliography`/`\addbibresource` resource the snippet
-/// names is registered as an analyzed, empty bibliography so the namespace is
-/// closed and any cited key reads as undefined.
+/// Lint a snippet in a closed, rooted project so cross-file rules can report
+/// in isolated examples. Treat any referenced bibliography as an empty file
+/// so an example can demonstrate a missing citation key.
 pub fn demo_diagnostics(source: &str) -> Vec<Diagnostic> {
     demo_diagnostics_at(&example_path(), source)
 }
 
-/// Like [`demo_diagnostics`] but lints the snippet under a given synthetic path.
-/// Path-sensitive rules (gated on the file extension, like `missing-provides`)
-/// pass their [`Rule::example_path`](crate::linter::rules::Rule::example_path) so
-/// their examples fire.
+/// Lint at a synthetic path so extension-sensitive rules can demonstrate
+/// findings in a package or class source.
 pub fn demo_diagnostics_at(path: &Path, source: &str) -> Vec<Diagnostic> {
     demo_diagnostics_with(path, source, &[])
 }
 
-/// Like [`demo_diagnostics_at`] with synthetic sibling files linted alongside
-/// the snippet — the two-file story a cross-file rule like `unknown-option`
-/// needs (its example loads a `.sty` whose declared options live in a
-/// companion). Each companion is parsed under its own file kind and its
-/// package-option facts folded into the project view; companion paths are
-/// relative, so a bare `mypkg.sty` is exactly what the snippet's
-/// `\usepackage{mypkg}` resolves to next to `example.tex`.
+/// Add synthetic siblings to the snippet's project. Relative paths let a
+/// package load such as `\usepackage{mypkg}` resolve a companion
+/// `mypkg.sty` and see its declared options.
 pub fn demo_diagnostics_with(
     path: &Path,
     source: &str,

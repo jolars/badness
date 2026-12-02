@@ -123,10 +123,8 @@ pub struct RuleContext<'a> {
     pub path: &'a Path,
     pub root: &'a SyntaxNode,
     pub model: &'a SemanticModel,
-    /// Cross-file label resolution for the project `path` belongs to, or `None`
-    /// when there is no project view (stdin, or a context — like the language
-    /// server today — that hasn't assembled one). Cross-file rules are inert when
-    /// this is `None`. `path` keys into it to find this file's label namespace.
+    /// Cross-file label facts keyed by `path`. Rules requiring those facts
+    /// stay inactive without a project view.
     pub resolution: Option<&'a ResolvedLabels>,
     /// Cross-file citation resolution (cite keys reachable via the project's
     /// `.bib` resources), or `None` when there is no project view. Gates
@@ -139,32 +137,20 @@ pub struct RuleContext<'a> {
     /// Effective text/math/unknown mode, computed once for all mode-sensitive
     /// rules.
     mode_index: ModeIndex,
-    /// The primitive and macro conditional path per byte offset, computed once so the
-    /// duplicate-detection rules share one conditional tracker instead of each
-    /// interpreting `\else`/`\fi` tokens themselves (see
-    /// [`crate::linter::conditional`]). Same posture as `math_regions`: a
-    /// read-only side index derived purely from the tree.
+    /// Share one conditional scan across duplicate checks so they agree about
+    /// which earlier occurrences can execute on the current path.
     conditionals: super::conditional::ConditionalIndex,
-    /// The document's expl3 code regions (byte ranges), shared with the formatter's
-    /// [`crate::formatter::core::expl3_regions`] so the two never drift on what
-    /// counts as expl3 code. Only `unclosed-math-delimiter` reads it (to stay
-    /// silent on `\[`/`$` demoted to data inside expl3 code), and demoted
-    /// delimiters are rare, so — unlike `math_regions` — it is computed *lazily*
-    /// on first [`RuleContext::in_expl3`] call rather than for every lint.
+    /// Use the formatter's expl3 boundaries so the math delimiter rule treats
+    /// code tokens as data in the same regions. Build the index only on demand.
     expl3_regions: OnceLock<Vec<TextRange>>,
     // Cache both answers so multiple findings in one paragraph share a scan.
     ambiguous_dollars: RefCell<HashMap<TextRange, Option<TextRange>>>,
-    /// Executable expl3 calls and their argument context, shared by the three
-    /// semantic rules instead of rediscovered by each rule's traversal.
+    /// Build one expl3 call index on demand for rules that share it.
     expl3_calls: OnceLock<super::expl3::Expl3Index>,
     expl3_variables: OnceLock<super::expl3::VariableIndex>,
     expl3_lexical: OnceLock<badness_parser::semantic::expl3::mode::ModeIndex>,
-    /// The document's user command/environment definitions ([`scan_definitions`]),
-    /// shared by the rules that must not flag a name the file itself redefines
-    /// (`missing-required-argument`, `deprecated-command`, `primitive-command`).
-    /// Same lazy posture as `expl3_regions`: scanned once, on the first
-    /// [`RuleContext::user_definitions`] call, so a lint that never asks (the common
-    /// case, since these rules ask only after matching a curated name) pays nothing.
+    /// Scan local definitions on demand so rules can skip names whose meanings
+    /// the document redefines, without making every lint pay for the scan.
     user_definitions: OnceLock<SignatureDb>,
     /// Parsed suppression directives and their resolved ranges, computed once for
     /// both meta rules and the driver's post-filter.
@@ -172,9 +158,8 @@ pub struct RuleContext<'a> {
 }
 
 impl<'a> RuleContext<'a> {
-    /// Assemble the context for one file, precomputing the shared math-region
-    /// index. `resolution`/`citations`/`packages` are `None` when there is no
-    /// project view.
+    /// Share syntax and semantic indexes across rules for one file.
+    /// Project models are optional for single-buffer callers.
     pub fn new(
         path: &'a Path,
         root: &'a SyntaxNode,
@@ -202,7 +187,7 @@ impl<'a> RuleContext<'a> {
         }
     }
 
-    /// The conditional branch path in effect at byte `offset` — empty when the
+    /// The conditional branch path in effect at byte `offset` - empty when the
     /// offset is not inside a recognized conditional branch. Compare sites with
     /// [`crate::linter::conditional::guaranteed_before`]. `pub(crate)` (unlike
     /// [`RuleContext::in_math`]) so `Frame` stays out of the crate's public API.
@@ -239,11 +224,8 @@ impl<'a> RuleContext<'a> {
             })
     }
 
-    /// Whether byte `offset` falls inside an expl3 code region (`\ExplSyntaxOn`…
-    /// `\ExplSyntaxOff`, or a `\ProvidesExpl*` opener). Computed lazily from the
-    /// shared [`crate::formatter::core::expl3_regions`] on first use and cached,
-    /// so a lint that never asks (the common case) pays nothing. `O(log n)` over
-    /// the disjoint, document-ordered regions.
+    /// Use the formatter's expl3 region scan on demand, then binary search
+    /// the cached ranges for subsequent findings.
     pub(crate) fn in_expl3(&self, offset: usize) -> bool {
         let regions = self
             .expl3_regions
@@ -259,7 +241,7 @@ impl<'a> RuleContext<'a> {
     /// The document's user command/environment definitions, scanned lazily and
     /// cached. A command a rule would otherwise flag by name (a deprecated switch,
     /// a discouraged primitive, a low-arity built-in) must be left alone when the
-    /// file redefines it: `\renewcommand\sp{…}` turns every later `\sp` into the
+    /// file redefines it: `\renewcommand\sp{...}` turns every later `\sp` into the
     /// user's macro, not the primitive. Query with
     /// [`SignatureDb::command`]/[`SignatureDb::environment`].
     pub(crate) fn user_definitions(&self) -> &SignatureDb {
@@ -303,20 +285,10 @@ impl<'a> RuleContext<'a> {
 
 pub(crate) use crate::semantic::define::in_reference_position;
 
-/// Whether `tok` sits inside an argument of a key-argument command — `\label`,
-/// the `\ref`/`\cite`/`\gls`/color families, `\tag`, `\hyperref` (see
-/// [`crate::semantic::builder::key_argument_command`]) — whose content is an
-/// opaque key or text rather than typeset math. The shared gate the math-shape
-/// rules (`math-operator-name`, `times-variable`) and `dash-length` use to keep
-/// identifier keys like `\label{eq:thing_max}` and `\cite{smith2020-1}` out of
-/// scope. *All* argument groups of such a
-/// command are skipped, not just the key slot: argument attachment is greedy
-/// (arity is unknown at parse time, AGENTS.md decision #8), so index mapping is
-/// unreliable, and a false negative beats flagging a key.
-///
-/// The lookup goes through [`SemanticModel::is_key_argument_command`] rather than
-/// the curated table alone, so a project-declared alias
-/// (`[commands.myref] like = "cref"`) is gated exactly as its target is.
+/// Suppress prose and math rules inside opaque keys such as
+/// `\label{eq:thing_max}`. Greedy attachment does not prove which group is
+/// the key, so skip every attached argument. Use the semantic model so
+/// declared command aliases receive the same treatment.
 pub(crate) fn in_key_argument(tok: &crate::syntax::SyntaxToken, ctx: &RuleContext<'_>) -> bool {
     tok.parent_ancestors().any(|node| {
         matches!(node.kind(), SyntaxKind::GROUP | SyntaxKind::OPTIONAL)
@@ -328,22 +300,14 @@ pub(crate) fn in_key_argument(tok: &crate::syntax::SyntaxToken, ctx: &RuleContex
     })
 }
 
-/// The curated set of commands whose braced argument holds a *foreign programming
-/// language* (Lua), not LaTeX prose: the LuaTeX primitives `\directlua`/`\latelua`
-/// and luacode's `\luadirect`/`\luaexec`. Their body is source code executed by the
-/// engine, so ASCII `"`, `...`, and friends there are Lua syntax, never typeset
-/// text. Curated and deliberately small — a wrong entry only silences a prose lint
-/// inside that command (a false negative), never the reverse.
+/// These commands execute Lua source, where quotes and other punctuation
+/// can be syntax.
 fn is_code_argument_command(name: &str) -> bool {
     matches!(name, "directlua" | "latelua" | "luadirect" | "luaexec")
 }
 
-/// Whether `tok` sits inside the argument of a code-argument command
-/// ([`is_code_argument_command`]) — Lua source passed to `\directlua` and its kin.
-/// The prose rules (`straight-quotes`, …) use this to stay off Lua string literals
-/// like `require("lfs")`, which are code, not quotation. Same greedy-attachment
-/// caveat as [`in_key_argument`]: *all* argument groups are skipped, since arity is
-/// unknown at parse time (AGENTS.md decision #8) and a false negative is preferred.
+/// Exclude Lua source such as `require("lfs")` from prose lints. As with
+/// [`in_key_argument`], greedy attachment makes exact slot matching unsafe.
 pub(crate) fn in_code_argument(tok: &crate::syntax::SyntaxToken) -> bool {
     tok.parent_ancestors().any(|node| {
         matches!(node.kind(), SyntaxKind::GROUP | SyntaxKind::OPTIONAL)
@@ -355,23 +319,13 @@ pub(crate) fn in_code_argument(tok: &crate::syntax::SyntaxToken) -> bool {
     })
 }
 
-/// The curated set of commands whose braced argument is a *font-map line*, not
-/// LaTeX prose: pdfTeX's `\pdfmapline`/`\pdfmapfile`. Their body is a dvips-style
-/// map entry (`+cmr10 <cmr10.pfb " .167 SlantFont"`), where a `"` delimits a
-/// PostScript transform and a `-`/`--` is a flag, never quotation or a dash.
-/// Curated and deliberately small like [`is_code_argument_command`]; a wrong entry
-/// only silences a prose lint inside that command (a false negative), never the
-/// reverse.
+/// Protect font-map data, where quotes delimit PostScript transforms and
+/// hyphens can be flags.
 fn is_pdfmap_command(name: &str) -> bool {
     matches!(name, "pdfmapline" | "pdfmapfile")
 }
 
-/// Whether `tok` sits inside the argument of a font-map command
-/// ([`is_pdfmap_command`]) — a `\pdfmapline` map entry, which is font-map data, not
-/// prose. `straight-quotes` uses this to stay off the `"` PostScript-transform
-/// delimiters there. Same greedy-attachment posture as [`in_key_argument`]: *all*
-/// argument groups are skipped, since arity is unknown at parse time (AGENTS.md
-/// decision #8) and a false negative is preferred.
+/// Skip attached arguments so prose rules cannot rewrite font-map syntax.
 pub(crate) fn in_pdfmap_argument(tok: &crate::syntax::SyntaxToken) -> bool {
     tok.parent_ancestors().any(|node| {
         matches!(node.kind(), SyntaxKind::GROUP | SyntaxKind::OPTIONAL)
@@ -382,7 +336,7 @@ pub(crate) fn in_pdfmap_argument(tok: &crate::syntax::SyntaxToken) -> bool {
     })
 }
 
-/// Whether `tok` sits inside a doc/ltxdoc *description* command — `\DescribeMacro`
+/// Whether `tok` sits inside a doc/ltxdoc *description* command - `\DescribeMacro`
 /// or `\DescribeEnv`, whose argument is the macro or environment *being
 /// documented*, rendered as a syntax illustration in the margin rather than as
 /// running prose. Syntax-placeholder idioms are the norm there (`\foo[...]`,
@@ -399,14 +353,8 @@ pub(crate) fn in_describe_argument(tok: &crate::syntax::SyntaxToken) -> bool {
     })
 }
 
-/// The curated set of commands that typeset their braced argument in a
-/// *typewriter (monospace)* font, where the `--`/`---` dash ligatures are off and
-/// a literal hyphen is the intended glyph — an MSC classification code
-/// (`\texttt{03-02}`), a hyphenated identifier, a flag (`--verbose`). Curated and
-/// deliberately small like [`is_code_argument_command`]; a wrong entry only
-/// silences the dash lint inside that command (a false negative), never the
-/// reverse. Verbatim monospace commands (`\verb`, `\lstinline`, `\url`) need no
-/// entry: their content never lexes as `WORD`, so `dash-length` already skips it.
+/// Typewriter text can use a hyphen literally, as in `\texttt{03-02}`.
+/// Verbatim commands are excluded by their token kind.
 fn is_typewriter_argument_command(name: &str) -> bool {
     matches!(name, "texttt")
 }
@@ -426,19 +374,9 @@ pub(crate) fn in_typewriter_argument(tok: &crate::syntax::SyntaxToken) -> bool {
     })
 }
 
-/// Whether `tok` sits inside the *range list* of a pgffor `\foreach` — the
-/// `{0,20,...,350}` in `\foreach \x in {0,20,...,350}`. That `...` is pgffor's
-/// range operator (it loops `0,20,40,…,350`), not prose, and `\dots` would break
-/// the loop, so `ellipsis` must stay off it. Unlike the other argument gates the
-/// range list is *not* a direct argument of `\foreach`: it is a sibling separated
-/// by the loop variable and the `in` keyword, so we anchor on that structure with
-/// a previous-sibling walk. The list group is the one immediately preceded
-/// (skipping trivia) by the `in` keyword, with a `\foreach` command reachable
-/// across the loop header before it. Anchoring on `in` keeps the gate off the
-/// loop *body* group (`\foreach \x in {…} {body}`), whose immediate predecessor
-/// is the list group rather than `in` and whose `...` would be real text. Reads
-/// only the `\foreach` name (curated, like the rule-span gate); a wrong
-/// suppression is just a false negative.
+/// Protect pgffor's `...` operator in a list such as
+/// `\foreach \x in {0,20,...,350}`. The group is a sibling of the command.
+/// Find it by the preceding `in` to avoid treating the loop body as a range.
 pub(crate) fn in_foreach_range(tok: &crate::syntax::SyntaxToken) -> bool {
     let is_foreach = |node: &SyntaxNode| {
         node.kind() == SyntaxKind::COMMAND
@@ -482,23 +420,9 @@ pub(crate) fn in_foreach_range(tok: &crate::syntax::SyntaxToken) -> bool {
     false
 }
 
-/// Whether `tok` sits inside an argument of a horizontal-rule command — `\cline`,
-/// booktabs `\cmidrule`/`\specialrule`, … per the *curated* signature DB's `rule`
-/// flag — whose content is a column span or dimension spec, never typeset text.
-/// Keeps `dash-length` off `\cline{1-3}` (issue #34): the `1-3` there is a column
-/// span, not a number range. Two shapes, both anchored on the nearest enclosing
-/// argument node:
-///
-/// - *Attached:* the `GROUP`/`OPTIONAL`'s parent is a rule `COMMAND`
-///   (`\cline{1-3}`, `\cmidrule[0.5pt]{4-5}` — greedy attachment, decision #8).
-/// - *Detached:* a `\cmidrule(lr){2-3}` paren trim breaks greedy attachment, so
-///   the span `GROUP` is a *sibling* of the command. Walk previous non-whitespace
-///   siblings past at most one paren-trim `WORD`
-///   ([`crate::formatter::core::is_paren_trim_word`], the same shape the
-///   formatter's rule-line recognizer consumes) to the rule `COMMAND`.
-///
-/// Reads the curated built-in tier only (like `is_rule_command` on the formatter
-/// side): a wrong suppression is just a false negative, which these rules prefer.
+/// Protect column spans such as `\cline{1-3}` from the dash lint (#34).
+/// A paren trim detaches the group in `\cmidrule(lr){2-3}`, so follow the
+/// sibling past that trim. Use the same trim shape as the formatter.
 pub(crate) fn in_rule_span_argument(tok: &crate::syntax::SyntaxToken) -> bool {
     let is_rule_command = |node: &SyntaxNode| {
         node.kind() == SyntaxKind::COMMAND
@@ -536,24 +460,9 @@ pub(crate) fn in_rule_span_argument(tok: &crate::syntax::SyntaxToken) -> bool {
     false
 }
 
-/// The curated set of TikZ/pgf *picture* environments whose body is coordinate
-/// and pgfmath-expression space rather than typeset prose: `tikzpicture`,
-/// `pgfpicture`, and the pgfplots axis family. A `-` between numbers there is
-/// coordinate arithmetic or a pgfmath subtraction (`(2-1,3)`, `{(y^2-1)^2}`),
-/// never a typeset number range, so `dash-length`'s en-dash rewrite would turn a
-/// meaning-bearing minus into an en dash. Curated and deliberately small like the
-/// sibling pgf gate [`in_foreach_range`]; a wrong entry only silences a prose lint
-/// inside that environment (a false negative), never the reverse.
-///
-/// The same family is curated a second time, as the `statementBody` flag in
-/// `data/signatures.json`, which is what routes a picture body to statement
-/// layout in the formatter. The two sets are near-identical (that one also names
-/// `scope` and `pgfonlayer`, which need no entry here because the ancestor walk
-/// reaches the enclosing `tikzpicture` anyway) and should be kept in step —
-/// merging them requires the effective signature scope in [`RuleContext`]. Its
-/// lazy `user_definitions` database contains only file-local scanned definitions,
-/// not built-ins, project declarations, or loaded-package signatures (TODO.md,
-/// *Linter*).
+/// In PGF and TikZ pictures, a hyphen in `(2-1,3)` can be subtraction.
+/// Keep the dash lint off that expression space. Enclosing pictures also
+/// cover nested helpers such as `scope` and `pgfonlayer`.
 fn is_pgf_picture_environment(name: &str) -> bool {
     matches!(
         name,
@@ -570,7 +479,7 @@ fn is_pgf_picture_environment(name: &str) -> bool {
 }
 
 /// Whether `tok` sits inside a TikZ/pgf picture environment
-/// ([`is_pgf_picture_environment`]) — `tikzpicture`, a pgfplots `axis`, and kin,
+/// ([`is_pgf_picture_environment`]) - `tikzpicture`, a pgfplots `axis`, and kin,
 /// whose content is coordinate and pgfmath-expression space. `dash-length` uses
 /// this to stay off coordinate arithmetic (`(2-1,3)`, `{(y^2-1)^2}`), where its
 /// number-range en-dash rewrite would corrupt a meaning-bearing minus.
@@ -584,7 +493,7 @@ pub(crate) fn in_pgf_picture(tok: &crate::syntax::SyntaxToken) -> bool {
 }
 
 /// The curated set of pgf/pgfplots commands whose braced argument is a *pgfmath
-/// expression* — `\addplot{expr}`/`\addplot3{expr}` and the `\pgfmath…` setters —
+/// expression* - `\addplot{expr}`/`\addplot3{expr}` and the `\pgfmath...` setters -
 /// evaluated by the pgfmath parser, where `-` is subtraction, not a typeset range.
 /// Small and curated like [`is_typewriter_argument_command`]; a wrong entry only
 /// silences a lint inside that argument (a false negative), never the reverse.
@@ -599,13 +508,9 @@ fn is_pgfmath_expression_command(name: &str) -> bool {
     )
 }
 
-/// Whether `tok` sits inside a pgfmath-expression argument
-/// ([`is_pgfmath_expression_command`]). The argument group is either the command's
-/// direct child (`\pgfmathparse{y-1}`) or a *detached* sibling separated by a
-/// numeric-variant `WORD` (`\addplot3 {(y^2-1)^2}` — the `3` breaks greedy
-/// attachment, decision #8), mirroring the detached shape [`in_rule_span_argument`]
-/// handles for `\cmidrule(lr){2-3}`. `dash-length` uses this to stay off pgfmath
-/// subtraction, whose en-dash rewrite would corrupt a meaning-bearing minus.
+/// Protect PGF math arguments where a hyphen can mean subtraction.
+/// A numeric suffix in `\addplot3` detaches the argument, so recognize
+/// the group as a sibling past that suffix.
 pub(crate) fn in_pgfmath_argument(tok: &crate::syntax::SyntaxToken) -> bool {
     let is_pgfmath = |node: &SyntaxNode| {
         node.kind() == SyntaxKind::COMMAND
@@ -671,7 +576,7 @@ pub(crate) fn in_math_alphabet_or_operator_argument(tok: &crate::syntax::SyntaxT
 ///
 /// The rule reference (`docs/src/reference/linter-rules.md`) is generated by
 /// running the *real* linter on `source`, so the rendered diagnostics and the
-/// autofix "after" state are *derived* rather than stored — the snippet stays the
+/// autofix "after" state are *derived* rather than stored - the snippet stays the
 /// single source of truth (see [`crate::linter::docs`]).
 pub struct Example {
     /// One-line caption rendered above the snippet (markdown). May be empty.
@@ -680,19 +585,10 @@ pub struct Example {
     pub source: &'static str,
 }
 
-/// A single lint. `Send + Sync` so the registry can be shared across the LSP's
-/// read pool.
-///
-/// Rules come in two flavors, both driven by [`lint_document`](super::check::lint_document)'s
-/// single shared traversal:
-///
-/// - **Node-shape rules** subscribe to [`Rule::interests`] and implement
-///   [`Rule::check`]; the driver invokes `check` once per visited element whose
-///   kind they named. They never walk the tree themselves.
-/// - **Whole-file rules** leave `interests` empty and implement
-///   [`Rule::check_file`]; the driver calls it once, after the walk. This is for
-///   rules driven by the semantic model or cross-file resolution rather than by
-///   node shape.
+/// A rule shared across the language server's read pool. Subscribe to node
+/// kinds with [`Rule::interests`], request an ordered visitor with
+/// [`Rule::stream`], or use [`Rule::check_file`] for semantic and project
+/// facts. These entry points let the driver share one syntax traversal.
 pub trait Rule: Send + Sync {
     /// The stable, kebab-case identifier reported as the diagnostic's `rule` and
     /// targeted by `% badness-lint skip <id>`.
@@ -736,7 +632,7 @@ pub trait Rule: Send + Sync {
     }
 
     /// Synthetic `(path, source)` sibling files linted alongside every example
-    /// of the rule — the two-file story a cross-file rule (like
+    /// of the rule - the two-file story a cross-file rule (like
     /// `unknown-option`, whose example loads a local `.sty`) needs to fire
     /// under the docs renderer. Paths are relative to the example's directory.
     /// Defaults to none.
@@ -746,7 +642,7 @@ pub trait Rule: Send + Sync {
 
     /// The `SyntaxKind`s this rule subscribes to. During the driver's single
     /// shared traversal, [`Rule::check`] is invoked once for every element whose
-    /// kind appears here. The default (`&[]`) opts out of node dispatch entirely —
+    /// kind appears here. The default (`&[]`) opts out of node dispatch entirely -
     /// appropriate for rules that work off the whole file via [`Rule::check_file`].
     fn interests(&self) -> &'static [SyntaxKind] {
         &[]
@@ -766,14 +662,9 @@ pub trait Rule: Send + Sync {
         let _ = (ctx, sink);
     }
 
-    /// An **ordered, stateful** visitor riding the driver's single shared
-    /// traversal, for rules whose finding depends on the *sequence* of elements
-    /// (a running toggle, the previous heading's level, …) that a stateless
-    /// per-element [`check`](Rule::check) cannot carry. Returning `Some` opts the
-    /// rule into the shared walk instead of a private `check_file` re-traversal;
-    /// the default `None` opts out. The driver constructs one visitor per file and
-    /// feeds it every element in document order, then calls
-    /// [`StreamVisitor::finish`].
+    /// Keep state across elements, such as a spacing toggle or the preceding
+    /// heading. The driver creates a fresh visitor per file, feeds it elements in
+    /// order, then calls [`StreamVisitor::finish`].
     fn stream(&self) -> Option<Box<dyn StreamVisitor>> {
         None
     }
@@ -853,12 +744,8 @@ pub fn all_rules() -> Vec<Box<dyn Rule>> {
     ]
 }
 
-/// A prebuilt, shareable view of a rule set: the boxed rules plus the
-/// kind → subscriber dispatch table, computed once. The table is identical for
-/// every file, so `lint_document` borrows a cached registry instead of rebuilding
-/// it per file (the old per-invocation cost, quadratic over a project). Being
-/// `Sync` (rules are `Send + Sync`), one registry is also shared by reference
-/// across the CLI's rayon lint phase.
+/// Cache the rules and their dispatch table so linting can reuse them
+/// across files and Rayon workers.
 pub struct RuleRegistry {
     /// Every rule in the set, in registry order.
     pub rules: Vec<Box<dyn Rule>>,
@@ -866,8 +753,8 @@ pub struct RuleRegistry {
     /// rules subscribed to that `SyntaxKind`. Indexed by the `#[repr(u16)]`
     /// discriminant, so dispatch is an `O(1)` slice index.
     pub by_kind: Vec<Vec<usize>>,
-    /// Whether any rule subscribed to a node kind (lets the driver skip the walk
-    /// entirely when only whole-file/streaming rules are present).
+    /// Any node subscription requires a traversal. Stream visitors can require
+    /// one independently.
     pub any_node_rules: bool,
 }
 
@@ -962,14 +849,8 @@ pub const ALL_RULE_IDS: &[&str] = &[
 /// it cannot distinguish errors from valid input.
 pub const RETIRED_RULE_IDS: &[&str] = &["mismatched-delimiter"];
 
-/// Every current rule id across **both** linters (LaTeX ∪ BibTeX).
-///
-/// The CLI lints `.tex` and `.bib` files in one pass and folds their findings into
-/// a single diagnostic stream filtered by one [`RuleSelection`], so the selectable
-/// universe—and the set selection keys are validated against—must span both
-/// registries. Without the bib half, every bib finding's id reads as "not active"
-/// and the CLI silently drops it (the LSP, which doesn't post-filter, still shows
-/// them — the source of the CLI/LSP divergence).
+/// Include both LaTeX and BibTeX IDs because the CLI applies one selection
+/// to their combined diagnostics.
 fn all_current_rule_ids() -> impl Iterator<Item = &'static str> {
     ALL_RULE_IDS.iter().copied().chain(
         crate::bib::linter::ALL_BIB_RULE_IDS
@@ -1019,18 +900,10 @@ pub(crate) fn is_unsuppressible_suppression_meta_rule(id: &str) -> bool {
 /// Rule selection never touches it: a parse error always surfaces.
 pub const PARSE_RULE_ID: &str = "parse";
 
-/// The active lint-rule set after applying `select`, `extend-select`, and `ignore`.
-///
-/// Resolution by rule id (not by constructing the rule objects) so it can filter
-/// the diagnostics `lint_document` already produced without changing that shared
-/// entry point's signature. The semantics are:
-///
-/// 1. Base set = the current ids in `select` when it is `Some`, else every
-///    default-enabled built-in rule. Retired and opt-in ids remain accepted
-///    configuration entries.
-/// 2. Add current ids in `extend-select`, then subtract anything in `ignore`.
-/// 3. Unknown ids in the selection lists are returned via the second tuple
-///    element so the caller can surface them; they do not error.
+/// An active set keyed by ID so the CLI can filter diagnostics after the
+/// shared lint pass. Start with `select` when present or the default rules
+/// otherwise, then apply `extend-select` and `ignore`. Unknown IDs are
+/// returned to the caller for reporting.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RuleSelection {
     active: Vec<&'static str>,

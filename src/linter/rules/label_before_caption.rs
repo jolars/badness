@@ -1,63 +1,16 @@
-//! `label-before-caption`: a `\label` that precedes the statement which establishes
-//! its intended counter—a float's `\caption`, a `minipage`'s explicit
-//! `\captionof`, or an `enumerate` list's first `\item`.
+//! A label captures the current reference value, which a caption or numbered
+//! item has yet to set. A label before the step can resolve successfully to
+//! the wrong number, so LaTeX gives no warning.
 //!
-//! `\label` records whatever `\@currentlabel` holds, and inside a float that value
-//! is set by `\caption` (which `\refstepcounter`s the `figure`/`table` counter).
-//! A `\label` placed *before* the caption therefore stores whatever the last
-//! `\refstepcounter` left behind—normally the enclosing section number—so
-//! `\ref` prints a number that has nothing to do with the float it points at.
-//! The same applies before the first `\item` in `enumerate`, which has not stepped
-//! the item counter yet. LaTeX issues no warning: the reference resolves, it is
-//! simply wrong.
+//! Inspect statement-level labels in curated floats, `minipage` with
+//! `\captionof`, and `enumerate` before its first item. Nested labels often
+//! belong to an inner construct, such as a subcaption. Nested counters do not
+//! establish an outer float label, and uncertain counter effects are barriers.
 //!
-//! Scope is deliberately narrow, because a false positive here proposes moving
-//! content the author placed on purpose:
-//!
-//! - **Only curated float environments** ([`OutlineKind::Float`]—`figure`,
-//!   `table`, and their starred forms). The set is signature *data*, so widening
-//!   it is a data change rather than a rule change.
-//! - **Only curated non-float caption containers** for `\captionof`. Today this is
-//!   `minipage`, the standard boxed layout used for non-floating captions. An
-//!   ordinary `\caption` has no implicit caption type there and remains silent.
-//! - **Only the standard numbered `enumerate` list, and only before its first
-//!   statement-level `\item`.** A label after any item may legitimately belong to
-//!   that preceding item, even when another item follows. `itemize` and
-//!   `description` are excluded because their items do not step a reference
-//!   counter. An attached custom `[label]` and a complete Beamer overlay suffix
-//!   remain part of the first item's marker.
-//! - **Only statement-level `\label`s**—those reachable from the float or list
-//!   through `PARAGRAPH` nodes alone. A `\label` nested in a group or in a
-//!   command's argument belongs to whatever that construct does:
-//!   `\caption{Text\label{x}}` is the *recommended* idiom, and
-//!   `\subcaptionbox{A\label{x}}{…}` labels the subfigure. Neither may be touched,
-//!   and greedy argument attachment makes "which command owns this group" too
-//!   soft to lean on, so anything below statement level is skipped wholesale.
-//! - **Counter steps are classified against the outer float.** A nested
-//!   `subfigure`/`subtable` caption and `\subcaption`-family commands step a
-//!   sub-counter, so they do not silence an outer label. Dynamic counter names,
-//!   unrecognized nested scopes, starred captions, and `\stepcounter` remain
-//!   conservative barriers: uncertainty costs a miss, not an invented finding.
-//! - **A float with no caption or counter step is never flagged**: there is no
-//!   evidence of a numbered target, so the shape is left alone.
-//!
-//! **Unsafe autofix**, when a target exists: delete the `\label` and re-insert it
-//! immediately after the first statement-level outer `\caption` or first
-//! statement-level `\item` marker. It is `Unsafe` because it changes typeset
-//! output by design—that is the whole point—and because the author's intent
-//! is inferred, matching the sibling `\label`-placement rule
-//! `space-before-command`. The float insertion point is the *statement-level*
-//! caption specifically: inserting after a nested `subfigure`'s caption would
-//! move the label into that subfigure and relabel it.
-//!
-//! The fix owes correctness, never layout (AGENTS.md tenet 1). It re-inserts the
-//! label glued to its target and leaves the line break to the formatter. In a
-//! float, `\caption{…}\label{…}` is byte-equivalent to a separated spelling
-//! because the body is in vertical mode. In a list,
-//! `\item[marker]\label{…}` begins the item body immediately after `\item` has
-//! stepped the counter. When the `\label` sits alone on its line, the deletion
-//! takes the whole line so no whitespace-only line is left behind (that would be
-//! a `\par`, not nothing).
+//! The unsafe fix moves a label immediately after the proven caption or item
+//! marker while preserving comments and any options that belong to the item.
+//! An isolated label's line is removed in full because a leftover blank line
+//! would introduce a `\par` token.
 
 use std::path::PathBuf;
 
@@ -95,7 +48,7 @@ const CAPTION_COMMANDS: &[&str] = &[
 
 /// Commands that step a counter by hand. `\refstepcounter` sets `\@currentlabel`
 /// (so a following `\label` is fine); `\stepcounter` does not, but is included
-/// anyway for the same reason the starred captions are—silence over invention.
+/// anyway for the same reason the starred captions are - silence over invention.
 const COUNTER_STEPPERS: &[&str] = &["refstepcounter", "stepcounter"];
 
 pub struct LabelBeforeCaption;
@@ -308,7 +261,7 @@ fn caption_container_name(env: &SyntaxNode) -> Option<String> {
 
 /// The first statement-level command that may set `\@currentlabel`, provided it
 /// is a complete, unstarred `\captionof`. Any earlier caption or manual counter
-/// operation is a barrier—the later label may intentionally belong to it.
+/// operation is a barrier - the later label may intentionally belong to it.
 fn first_explicit_caption_target(container: &SyntaxNode) -> Option<SyntaxNode> {
     for command in container
         .descendants()
@@ -343,7 +296,7 @@ fn is_numbered_list(env: &SyntaxNode) -> bool {
 }
 
 /// Whether `node` is reachable from `container` through `PARAGRAPH` nodes
-/// alone—the container's own statement level. Anything separated by a `GROUP`, an
+/// alone - the container's own statement level. Anything separated by a `GROUP`, an
 /// `OPTIONAL`, or a nested `ENVIRONMENT` is owned by that construct instead.
 fn at_statement_level(node: &SyntaxNode, container: &SyntaxNode) -> bool {
     let mut cursor = node.parent();
@@ -637,7 +590,7 @@ fn build_move_fix(label: &SyntaxNode, insert_at: usize, description: &str) -> Op
 }
 
 /// The bytes to delete when lifting `label` out. When the label sits alone on its
-/// line, that is the whole line (indent and terminating newline included)—a
+/// line, that is the whole line (indent and terminating newline included) - a
 /// bare node deletion would leave a whitespace-only line, which is a paragraph
 /// break rather than nothing. Otherwise it is exactly the node.
 fn removal_span(label: &SyntaxNode) -> (usize, usize) {

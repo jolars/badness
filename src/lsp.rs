@@ -1,57 +1,16 @@
-//! The badness language server (Phase 4 + the ra-style threading follow-up).
+//! The Badness language server.
 //!
-//! badness uses **`lsp-server` + `lsp-types`** (rust-analyzer's synchronous
-//! stack), *not* tower-lsp-server — see the LSP note in `AGENTS.md`. salsa's
-//! single-writer / snapshot-readers model composes cleanly with `lsp-server`'s
-//! sync main loop.
+//! The main loop owns live buffers and editor settings. It sends changes to
+//! the sole database writer, which applies every write in order before
+//! coalescing pending diagnostics. The read pool uses short-lived snapshots
+//! so expensive requests can run off the writer thread. If a write cancels
+//! a read, request handlers can fall back to their captured text when needed.
 //!
-//! Scope: full-document **formatting**, a **document-symbol** outline,
-//! **completion** (command/environment names, `\ref` keys, file paths), and
-//! pushed parser **diagnostics**. Further features (hover, go-to-def, range
-//! formatting) are deferred.
-//!
-//! ## Architecture
-//!
-//! Three roles, message-passing between them:
-//!
-//! - **Main loop** ([`main_loop`]) — owns [`GlobalState`] (the open-document
-//!   buffers + editor settings), holds **no** database. It routes
-//!   `connection.receiver` messages to the worker, applies incremental
-//!   `didChange` edits to its buffers, resolves the [`FormatStyle`] for each
-//!   format request, and forwards [`Outbound`] results from the workers back to
-//!   the client (version-gating diagnostics).
-//! - **Worker thread** ([`Worker`]) — the *sole* database writer. A buffer edit
-//!   is a write-phase `upsert_file` (`&mut db`) — plus a one-time
-//!   [`seed_dir`](Worker::seed_dir) that pulls the rest of the project off disk —
-//!   followed by a read-phase *analyze* (parse diagnostics + lint over an interned
-//!   `Project`) dispatched onto the read pool, kept to at most one in flight via
-//!   [`decide`] and superseded by a fresher edit of the same URI. When seeding
-//!   grows the member set, every open document is re-linted ([`Outbound::RelintAll`]).
-//!   `didClose` evicts the file.
-//! - **Read pool** (`task_pool`) — runs the diagnostics analyze and formatting
-//!   reads off a short-lived [`Analysis`] snapshot, each wrapped in
-//!   [`salsa::Cancelled::catch`] so a racing write either drops the read
-//!   (diagnostics) or makes it recompute from the captured text (formatting).
-//!
-//! > Note (raised per AGENTS tenet): a whole-file `.tex` parse is sub-ms, so the
-//! > `decide`/supersede scheduler has little to actually preempt *today* — it is
-//! > built to match the documented target architecture and starts paying off the
-//! > moment an expensive async read (hover/completion/cross-file lint) lands.
-//!
-//! **Filesystem path as the salsa key.** A `file:` document URI is decoded to its
-//! real (normalized) filesystem path ([`uri_to_path`]); a non-`file` buffer
-//! (untitled, etc.) falls back to the URI string as a synthetic key and never
-//! joins a project. Open-buffer text always comes from `didOpen`/`didChange`,
-//! while non-open project members (siblings reached via `\input`/`\bibliography`)
-//! are read once off disk — see [`Worker::seed_dir`] — so `undefined-ref`,
-//! cross-file `duplicate-label`, and `undefined-citation` can fire live. Edits to
-//! a non-open member on disk are not yet watched (`workspace/didChangeWatchedFiles`
-//! is a follow-up; see `TODO.md`).
+//! File URIs are keyed by normalized path so reads of project dependencies
+//! can find the editor's live text. Untitled buffers use synthetic keys.
 
-// `lsp_types::Uri` (a `fluent_uri` newtype) carries an internal `Cell` tag for
-// its mutable-view mechanism, which trips `clippy::mutable_key_type` when a `Uri`
-// is used as a map key. Our URIs are owned + parsed (never "taken"), and `Uri`'s
-// `Hash`/`Eq` go through `as_str()`, so this is sound. Allow it module-wide.
+// Uri stores an internal Cell used for mutable views. We never take a
+// mutable view of a key, so hashing and equality see stable URI strings.
 #![allow(clippy::mutable_key_type)]
 
 mod code_action;
@@ -158,7 +117,6 @@ use name_refs::{NameKind, NameTarget};
 
 use task_pool::{Spawner, TaskPool, read_pool_size};
 
-/// A boxed error suitable for the LSP entry point.
 type DynError = Box<dyn std::error::Error + Sync + Send>;
 
 /// Start the language server over stdio, blocking until the client disconnects.
@@ -169,14 +127,9 @@ pub fn run() -> Result<(), DynError> {
     Ok(())
 }
 
-/// Perform the `initialize` handshake on `connection`, then run the message loop
-/// until shutdown. Split out from [`run`] so tests can drive it over a
-/// `Connection::memory()` pair.
-///
-/// The two-step `initialize_start`/`initialize_finish` handshake (rather than the
-/// one-shot `Connection::initialize`) is what lets [`server_capabilities`] depend
-/// on the *client's* params: the advertised position encoding and the pull-
-/// diagnostics provider are negotiated from what the client reports.
+/// Run the LSP session over the supplied connection, which can be in-memory
+/// for tests. Negotiate position encoding and diagnostic capabilities before
+/// finishing initialization so the advertised settings match the client.
 pub fn serve(connection: Connection) -> Result<(), DynError> {
     let (initialize_id, init_params) = connection.initialize_start()?;
     let encoding = negotiate_position_encoding(&init_params);
@@ -194,12 +147,8 @@ pub fn serve(connection: Connection) -> Result<(), DynError> {
     main_loop(connection, init_params, encoding)
 }
 
-/// Pick the position encoding from the client's `general.positionEncodings`:
-/// UTF-8 when offered (columns are then plain byte distances — no per-line
-/// re-count), else the protocol-mandatory UTF-16 default (also the fallback for
-/// a pre-3.17 client that sends no offer). Advertised back via
-/// `ServerCapabilities::position_encoding` and honored by every [`LineIndex`]
-/// conversion (each is built with [`LineIndex::with_encoding`]).
+/// Prefer UTF-8 so character positions can use byte offsets directly.
+/// UTF-16 is the protocol default when the client does not offer UTF-8.
 fn negotiate_position_encoding(init_params: &serde_json::Value) -> PositionEncoding {
     let offers = init_params
         .get("capabilities")
@@ -212,17 +161,8 @@ fn negotiate_position_encoding(init_params: &serde_json::Value) -> PositionEncod
     }
 }
 
-/// Advertise what we support: **incremental** text sync + whole-document
-/// formatting. Diagnostics are offered both ways — *pushed* via
-/// `publishDiagnostics` (the default, needing no flag) and *pulled* via
-/// `textDocument/diagnostic` (the `diagnostic_provider` capability, advertised
-/// only to a client that reports pull support). A client that advertises pull
-/// support is served pull-only; everyone else keeps push (see
-/// `supports_pull_diagnostics`). `workspace/diagnostic` is deferred (see `TODO.md`).
-/// The change-environment refactor's `workspace/executeCommand` id, plus the
-/// texlab-compatible alias so an editor keybinding written for texlab
-/// (`texlab.changeEnvironment`) works against badness unchanged. Both take one
-/// [`RenameParams`]-shaped argument (texlab's wire format).
+/// The alias uses texlab's method and argument shape so existing editor
+/// integrations can use either command.
 const CHANGE_ENVIRONMENT_COMMAND: &str = "badness.changeEnvironment";
 const CHANGE_ENVIRONMENT_COMMAND_TEXLAB: &str = "texlab.changeEnvironment";
 
@@ -231,7 +171,6 @@ fn server_capabilities(
     supports_pull_diagnostics: bool,
 ) -> ServerCapabilities {
     ServerCapabilities {
-        // Echo the negotiated encoding (see `negotiate_position_encoding`).
         position_encoding: Some(match encoding {
             PositionEncoding::Utf8 => PositionEncodingKind::UTF8,
             PositionEncoding::Utf16 => PositionEncodingKind::UTF16,
@@ -242,37 +181,21 @@ fn server_capabilities(
         diagnostic_provider: supports_pull_diagnostics.then(|| {
             DiagnosticServerCapabilities::Options(DiagnosticOptions {
                 identifier: Some("badness".to_owned()),
-                // Editing an `\input` target / `.bib` changes this file's
-                // `undefined-ref` / `undefined-citation` set, so a pull in one file
-                // can depend on another's content.
+                // Editing an included source or bibliography can change this file's diagnostics.
                 inter_file_dependencies: true,
-                // Deferred: workspace pull is a streaming/long-poll protocol that
-                // fits the one-shot read-job model poorly (see `TODO.md`).
                 workspace_diagnostics: false,
                 work_done_progress_options: Default::default(),
             })
         }),
         document_formatting_provider: Some(OneOf::Left(true)),
-        // Format the editor selection, expanded to whole document-level blocks (see
-        // `compute_range_format`).
         document_range_formatting_provider: Some(OneOf::Left(true)),
-        // Re-indent on close: typing `}` re-indents the containing block when that
-        // `}` structurally closes a multi-line group or an `\end{…}` (see
-        // `compute_on_type_format`). Client opt-in (e.g. `editor.formatOnType`).
         document_on_type_formatting_provider: Some(DocumentOnTypeFormattingOptions {
             first_trigger_character: "}".to_owned(),
             more_trigger_character: None,
         }),
         document_symbol_provider: Some(OneOf::Left(true)),
-        // Aggregate the per-file outline (sections, frames, labels, floats,
-        // theorems, macros, environments) across every tracked project file. No lazy
-        // `resolve`, so each result carries its full `Location`.
         workspace_symbol_provider: Some(OneOf::Left(true)),
-        // Surface linter autofixes and syntax-aware refactorings. `Simple(true)`
-        // returns fully-built actions (no `codeAction/resolve` step).
         code_action_provider: Some(CodeActionProviderCapability::Simple(true)),
-        // The change-environment refactor (see [`on_execute_command`]). The
-        // `texlab.…` alias keeps texlab client integrations working as-is.
         execute_command_provider: Some(ExecuteCommandOptions {
             commands: vec![
                 CHANGE_ENVIRONMENT_COMMAND.to_owned(),
@@ -281,11 +204,8 @@ fn server_capabilities(
             work_done_progress_options: Default::default(),
         }),
         hover_provider: Some(HoverProviderCapability::Simple(true)),
-        // Show the active argument while typing a command's/environment's
-        // `{…}`/`[…]` arguments. `{`/`[` open an argument; `}`/`]` as *retriggers*
-        // make the client re-query when one closes, so the between-arguments
-        // `null` dismisses the popup and a still-inside position advances the
-        // highlight. No `,`: a `\cite{a,b}` key list is one slot.
+        // Closing a delimiter retriggers help so the client can dismiss or
+        // update the popup. A comma in `\cite{a,b}` stays within one argument.
         signature_help_provider: Some(SignatureHelpOptions {
             trigger_characters: Some(vec!["{".to_owned(), "[".to_owned()]),
             retrigger_characters: Some(vec!["}".to_owned(), "]".to_owned()]),
@@ -293,31 +213,19 @@ fn server_capabilities(
         }),
         definition_provider: Some(OneOf::Left(true)),
         references_provider: Some(OneOf::Left(true)),
-        // Shade a cross-reference key and every same-key occurrence in the buffer.
-        // Single-file (the lightweight cousin of `references_provider`).
         document_highlight_provider: Some(OneOf::Left(true)),
-        // Rename a `\label`/`\cite` key and every referencing command across its
-        // namespace. `prepare_provider` lets the client pre-validate the cursor and
-        // anchor the prepare range to the key token.
+        // The client uses prepareRename to check the cursor and get the exact name span.
         rename_provider: Some(OneOf::Right(RenameOptions {
             prepare_provider: Some(true),
             work_done_progress_options: Default::default(),
         })),
         folding_range_provider: Some(FoldingRangeProviderCapability::Simple(true)),
-        // Expand-selection: nested ranges walking outward through the CST hierarchy
-        // (token -> group -> argument -> command -> environment -> ... -> root).
         selection_range_provider: Some(SelectionRangeProviderCapability::Simple(true)),
-        // Clickable include edges: `\input`/`\include`/`\import`, `\usepackage`/
-        // `\documentclass`, `\bibliography`/`\addbibresource`, `\includegraphics`.
-        // Links are built eagerly (target + range together), so no `resolve` step.
         document_link_provider: Some(DocumentLinkOptions {
             resolve_provider: Some(false),
             work_done_progress_options: Default::default(),
         }),
         completion_provider: Some(CompletionOptions {
-            // `\` opens command/env names; `{` opens a name/key/path argument;
-            // `/` re-triggers path segments. Snippet support is read off the
-            // client's capabilities, so no extra server flag is needed.
             trigger_characters: Some(vec![
                 "\\".to_owned(),
                 "{".to_owned(),
@@ -326,38 +234,27 @@ fn server_capabilities(
                 "_".to_owned(),
                 ":".to_owned(),
             ]),
-            // A highlighted item is sent back via `completionItem/resolve` to gain
-            // documentation and remaining detail lazily (see [`completion_resolve`]).
+            // Defer documentation until the client requests details for an item.
             resolve_provider: Some(true),
             completion_item: Some(lsp_types::CompletionOptionsCompletionItem {
                 label_details_support: Some(true),
             }),
             ..Default::default()
         }),
-        // texlab's spelling for the custom `textDocument/forwardSearch` method,
-        // so a client that already probes for it finds badness too. Advertised
-        // unconditionally: the viewer settings can arrive later (or change) via
-        // `didChangeConfiguration`, and it is the `Unconfigured` status — not a
-        // missing capability — that tells a client to prompt for a viewer.
+        // Use texlab's capability name for existing clients. Advertise it even
+        // without a configured viewer, since the client can configure one later.
         experimental: Some(serde_json::json!({ "textDocumentForwardSearch": true })),
         ..Default::default()
     }
 }
 
-/// An open document buffer: its current text and the version it is at.
-///
-/// The text is an [`Arc<TextBuffer>`] rather than a `String` because everything
-/// downstream of an edit only reads it: the worker job, the salsa input, and
-/// every read job the same keystroke fires. Capturing the buffer for one of
-/// those is a refcount bump, and they share the [`LineIndex`] the first of them
-/// builds.
 struct Document {
     text: Arc<TextBuffer>,
     version: i32,
 }
 
 /// The main loop's state: open-document buffers and the client's editor settings.
-/// Holds no database — the worker thread owns that.
+/// Holds no database -- the worker thread owns that.
 struct GlobalState {
     documents: HashMap<Uri, Document>,
     editor_settings: EditorSettings,
@@ -367,15 +264,13 @@ struct GlobalState {
     /// cannot register watched files still notice config changes on normal activity.
     /// The cache is also cleared wholesale on `didChangeConfiguration`.
     config_cache: HashMap<PathBuf, CachedSettings>,
-    /// The declarations the worker's salsa input currently holds — the last value
+    /// The declarations the worker's salsa input currently holds -- the last value
     /// [`GlobalState::analysis_settings`] sent it. The main loop keeps the mirror
     /// so it can send a [`WorkerJob::Declarations`] only when the value actually
     /// changes: writing that input reparses the whole database, so a redundant
     /// write per keystroke would defeat every memo salsa holds.
     declarations: Arc<ResolvedDeclarations>,
-    /// The client advertised `textDocument/diagnostic` pull support, so we serve
-    /// diagnostics pull-only and **suppress** the `publishDiagnostics` push (the two
-    /// are mutually exclusive, matching rust-analyzer/panache).
+    /// Use one diagnostic delivery mode per client to avoid duplicate reports.
     supports_pull_diagnostics: bool,
     /// The client advertised `workspace.diagnostic.refreshSupport`, so a cross-file
     /// change can nudge it to re-pull via `workspace/diagnostic/refresh` (the pull
@@ -386,12 +281,12 @@ struct GlobalState {
     /// and reanalyze on on-disk edits to non-open project files.
     supports_dynamic_watchers: bool,
     supports_completion_label_details: bool,
-    /// Monotonic id for server→client requests (e.g. `workspace/diagnostic/refresh`,
+    /// Monotonic id for server->client requests (e.g. `workspace/diagnostic/refresh`,
     /// `client/registerCapability`). Namespaced from the client's request ids, so they
     /// never collide.
     next_request_id: i32,
     /// The position encoding negotiated at `initialize` (see
-    /// [`negotiate_position_encoding`]), governing every `Position` ↔ byte-offset
+    /// [`negotiate_position_encoding`]), governing every `Position` <-> byte-offset
     /// conversion on the main loop (`didChange` splicing).
     position_encoding: PositionEncoding,
     /// The workspace folders this server was started on (see [`workspace_roots`]),
@@ -404,7 +299,7 @@ struct GlobalState {
 
 impl GlobalState {
     /// Whether `path` falls inside this server's workspace. A server with no
-    /// roots claims everything — it has no basis to decline, and declining would
+    /// roots claims everything -- it has no basis to decline, and declining would
     /// leave the request unanswered by anyone.
     fn owns_path(&self, path: &Path) -> bool {
         self.workspace_roots.is_empty()
@@ -418,19 +313,14 @@ impl GlobalState {
 /// Settings supplied by the editor, as `initializationOptions` at startup or via
 /// `workspace/didChangeConfiguration`. The width knobs are a fallback beneath a
 /// discovered `badness.toml` and the per-request [`FormattingOptions`]; `texmf` is
-/// *machine* configuration with no `badness.toml` counterpart — the editor is its
+/// *machine* configuration with no `badness.toml` counterpart -- the editor is its
 /// only source, and the file-wins rule does not apply to it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 struct EditorSettings {
     line_width: Option<u32>,
     indent_width: Option<u32>,
-    /// Installed-tree discovery for LSP package resolution (see [`TexmfConfig`]).
-    /// Session-stable in practice: the
-    /// [`texmf::global_index`](crate::project::texmf::global_index) it drives is
-    /// first-config-wins.
     texmf: TexmfConfig,
-    /// The PDF viewer forward search drives (see [`ForwardSearchSettings`]).
     forward_search: ForwardSearchSettings,
 }
 
@@ -449,8 +339,8 @@ struct ForwardSearchSettings {
     /// `"zathura --synctex-forward"` is a misconfiguration that cannot launch.
     executable: Option<String>,
     /// The viewer's argument vector, each element admitting `%f`/`%p`/`%l` (see
-    /// [`forward_search::viewer_args`]). There is no useful default — every
-    /// viewer spells forward search differently — so an unset `args` leaves
+    /// [`forward_search::viewer_args`]). There is no useful default -- every
+    /// viewer spells forward search differently -- so an unset `args` leaves
     /// forward search unconfigured exactly as an unset `executable` does.
     args: Option<Vec<String>>,
     /// Override for the inverse-search IPC directory. An escape hatch for
@@ -460,11 +350,6 @@ struct ForwardSearchSettings {
 }
 
 impl ForwardSearchSettings {
-    /// The configured viewer, or `None` when forward search is unconfigured.
-    ///
-    /// Both halves are required. That matches texlab, and it is not mere
-    /// compatibility: an `executable` with no `args` would launch a viewer on no
-    /// document at all.
     fn viewer(&self) -> Option<(&str, &[String])> {
         Some((self.executable.as_deref()?, self.args.as_deref()?))
     }
@@ -482,7 +367,6 @@ impl EditorSettings {
         serde_json::from_value(section.clone()).unwrap_or_default()
     }
 
-    /// Overlay these settings onto the formatter defaults.
     fn to_format_style(&self) -> FormatStyle {
         let mut style = FormatStyle::default();
         if let Some(width) = self.line_width {
@@ -505,7 +389,7 @@ struct ResolvedSettings {
     /// placeholder. `math_wrap` needs no per-file resolution here: its `Auto`
     /// default resolves against the effective wrap inside the formatter.
     style: FormatStyle,
-    /// Configured paragraph wrap, if any. `None` ⇒ the file-kind default applies.
+    /// When omitted, use the default for the file kind.
     wrap_override: Option<WrapMode>,
     /// Use the request's tab size when no project config or explicit indent width applies.
     use_request_tab_size: bool,
@@ -514,10 +398,8 @@ struct ResolvedSettings {
     lint: LintConfig,
     /// The sibling-discovery exclude filter, rooted at the config's directory. The
     /// exclude-nothing [`ExcludeFilter::none`] when no config governs (editor
-    /// fallback) — preserving the unfiltered walk that path always did.
+    /// fallback) -- preserving the unfiltered walk that path always did.
     exclude: ExcludeFilter,
-    /// The `sentence`/`semantic` language, resolved once from `[format] lang`.
-    /// English (the default) when no config governs; ignored by other wrap modes.
     sentence_lang: SentenceLanguage,
     /// The merged, normalized user no-break abbreviations from
     /// `[format.no-break-abbreviations]`. Held owned so a worker job can borrow it
@@ -525,13 +407,9 @@ struct ResolvedSettings {
     sentence_no_break: Vec<String>,
     /// The `[build]` settings locating the compiler's `.aux` artifacts. Consumed
     /// only by label hover and document symbols (resolved numbers), never the
-    /// formatter — so it cannot affect `badness format` output.
+    /// formatter -- so it cannot affect `badness format` output.
     build: BuildConfig,
-    /// The project's resolved declarations (`AGENTS.md` decision #12), the one
-    /// non-text input to the parse. Held behind an `Arc` because every dispatch
-    /// site clones the settings and the value is identical (and usually empty)
-    /// across a workspace. Reaches the worker's salsa input via
-    /// [`WorkerJob::Declarations`].
+    /// Explicit project declarations are the parser's only project-specific input.
     declarations: Arc<ResolvedDeclarations>,
 }
 
@@ -741,8 +619,7 @@ impl ResolvedSettings {
         style
     }
 
-    /// The active lint-rule set this config implies (unknown ids are dropped; the
-    /// CLI surfaces them, the LSP has no good channel to yet).
+    /// Unknown rule IDs are ignored by editor diagnostics.
     fn rule_selection(&self) -> RuleSelection {
         RuleSelection::resolve(
             self.lint.select.as_deref(),
@@ -783,11 +660,11 @@ impl GlobalState {
                     ResolvedSettings::from_config(&config, &source, &self.editor_settings);
                 if present {
                     // Compile the sibling-discovery exclude filter, rooted at the
-                    // config's directory — or at the document's directory for the
+                    // config's directory -- or at the document's directory for the
                     // global user config (the same `ConfigSource::exclude_root` rule
                     // as the CLI's `build_exclude_filter`; the LSP contributes no
                     // `--exclude`). A malformed pattern leaves the exclude-nothing
-                    // default rather than failing resolution — there is no good
+                    // default rather than failing resolution -- there is no good
                     // channel to report it.
                     let root = source.exclude_root(&anchor);
                     if let Ok(filter) = ExcludeFilter::new(root, &config.exclude_patterns(&[])) {
@@ -829,46 +706,22 @@ impl GlobalState {
         resolved
     }
 
-    /// Republish the declarations governing `uri` to the worker's salsa input
-    /// when they differ from what it holds.
-    ///
-    /// The input is a project-wide **singleton**, so any job that reads a tree
-    /// must find the cell holding *its own* document's block — and since a job
-    /// rides the same FIFO channel, sending the write ahead of it needs no
-    /// separate handshake. Requests are covered wholesale by
-    /// [`publish_declarations_for_request`], which calls this from the dispatcher
-    /// rather than from each handler; the notification sites that publish ahead
-    /// of an `Edit` job go through
-    /// [`analysis_settings`](Self::analysis_settings), which wants the settings
-    /// anyway.
-    ///
-    /// A session holding two workspaces with *different* blocks therefore
-    /// rewrites the input as attention crosses between them, reparsing the world
-    /// each time — the accepted cost of a single project-wide input (see
-    /// [`DeclarationsInput`](crate::incremental::DeclarationsInput)). Declaring
-    /// nothing, the overwhelming default, never writes it at all.
+    /// Publish the document's declarations before a job can read its tree. The
+    /// database has one declaration block, and FIFO job delivery ensures the
+    /// write reaches the worker before the job that needs it.
     fn publish_declarations(&mut self, uri: &Uri, job_tx: &Sender<WorkerJob>) {
         let declarations = self.resolve_settings(uri).declarations;
         self.publish_resolved_declarations(declarations, job_tx);
     }
 
-    /// [`resolve_settings`](Self::resolve_settings) for a notification whose work
-    /// *parses* — `didOpen`, `didChange`, a relint sweep — additionally
-    /// republishing the document's declarations ahead of the job it precedes.
-    ///
-    /// Requests do not need this: the dispatcher publishes for every one of them
-    /// ([`publish_declarations_for_request`]), so a handler is free to resolve
-    /// settings however it likes, or not at all. Resolving *once* matters here
-    /// and not there — `didChange` runs per keystroke, and `resolve_settings`
-    /// hands back a clone of the whole settings record.
+    /// Resolve settings once for notifications that need both declarations and
+    /// analysis options. The dispatcher handles declaration publishing for requests.
     fn analysis_settings(&mut self, uri: &Uri, job_tx: &Sender<WorkerJob>) -> ResolvedSettings {
         let resolved = self.resolve_settings(uri);
         self.publish_resolved_declarations(Arc::clone(&resolved.declarations), job_tx);
         resolved
     }
 
-    /// The write half of [`publish_declarations`](Self::publish_declarations),
-    /// over declarations already resolved.
     fn publish_resolved_declarations(
         &mut self,
         declarations: Arc<ResolvedDeclarations>,
@@ -885,25 +738,9 @@ impl GlobalState {
     }
 }
 
-/// Publish the declarations governing the document a request names, before the
-/// request is routed to its handler.
-///
-/// **One insertion point, not a call per handler.** Nearly every request reads a
-/// tree, the salsa input carrying the declarations is a project-wide singleton,
-/// and a per-handler call is a rule the next handler forgets — leaving that one
-/// feature parsing under whichever document was last analyzed. Reading
-/// `textDocument.uri` straight off the params covers every `textDocument/*`
-/// request, including ones not yet written.
-///
-/// A request that names no document (`workspace/symbol`) rides whatever the last
-/// one published, and a request whose job reads no tree (`forwardSearch`) pays at
-/// most one redundant write in a multi-workspace session — cheaper than the
-/// method allowlist that would avoid it, and unable to go stale.
-///
-/// `workspace/executeCommand` is the one shape a plain `params.textDocument`
-/// read misses: `changeEnvironment` carries its document one level down, in the
-/// first command argument. It reads a tree like any other, so the extractor
-/// knows both spellings.
+/// Publish declarations in the dispatcher so every request naming a document
+/// uses its settings, even if the handler otherwise needs no settings. The
+/// change-environment command carries its document URI inside its first argument.
 fn publish_declarations_for_request(
     state: &mut GlobalState,
     req: &Request,
@@ -962,21 +799,13 @@ enum WorkerJob {
         text: Arc<TextBuffer>,
         version: i32,
         kind: FileKind,
-        /// The document's resolved lint-rule selection, applied to the analyze.
         rules: RuleSelection,
         /// The document's resolved exclude filter, applied to sibling discovery
         /// ([`Worker::seed_dir`]). Built on the main side because the worker holds
         /// no config; exclude-nothing when no `badness.toml` governs.
         exclude: ExcludeFilter,
-        /// The exact transform from the text the db currently holds to `text`, for
-        /// the incremental reparse to splice (`AGENTS.md` decision #6). [`None`]
-        /// when the text arrived by a route carrying no edits — a `didOpen`, a
-        /// re-lint sweep — which clears the chain rather than leaving one that no
-        /// longer describes how this text was reached.
-        ///
-        /// Only ever a hint: a stale or missing chain costs a full parse and
-        /// nothing else, because [`reparse_edits`](crate::parser::reparse_edits)
-        /// rejects any chain that does not land on exactly this text.
+        /// Replay this transform against the old text to incrementally reparse
+        /// the new version. `None` clears the chain when no transform is known.
         edits: Option<Vec<Edit>>,
     },
     /// The project's declarations changed (or arrived): write them into the
@@ -984,7 +813,7 @@ enum WorkerJob {
     ///
     /// Sent by [`GlobalState::analysis_settings`] ahead of the parse-bearing job
     /// it governs, and only when the value actually differs from what the worker
-    /// holds — the write reparses the whole database.
+    /// holds -- the write reparses the whole database.
     Declarations {
         declarations: Arc<ResolvedDeclarations>,
     },
@@ -1003,7 +832,6 @@ enum WorkerJob {
         deleted: bool,
         exclude: ExcludeFilter,
     },
-    /// A formatting request: format on the read pool and reply to `id`.
     Format {
         id: RequestId,
         path: PathBuf,
@@ -1027,11 +855,6 @@ enum WorkerJob {
         sentence_lang: SentenceLanguage,
         sentence_no_break: Vec<String>,
     },
-    /// An on-type-formatting request (`textDocument/onTypeFormatting`): the user
-    /// typed `}`. Re-indents the containing top-level block, but only when the `}`
-    /// structurally closes a multi-line group or an `\end{…}` (see
-    /// [`compute_on_type_format`]); otherwise no edits. `position` is the cursor
-    /// just after the typed `}`.
     OnTypeFormat {
         id: RequestId,
         path: PathBuf,
@@ -1042,10 +865,6 @@ enum WorkerJob {
         sentence_lang: SentenceLanguage,
         sentence_no_break: Vec<String>,
     },
-    /// A document-symbol request: build the outline on the read pool and reply to
-    /// `id`. Cross-file only for the `.aux` enrichment (resolved numbers); the
-    /// database snapshot carries project membership, and `build` locates the aux
-    /// files.
     Symbols {
         id: RequestId,
         path: PathBuf,
@@ -1053,25 +872,16 @@ enum WorkerJob {
         kind: FileKind,
         build: BuildConfig,
     },
-    /// A `workspace/symbol` request: aggregate every tracked file's outline on the
-    /// read pool and reply to `id` with the matches for `query`. The database
-    /// snapshot supplies the whole project's membership.
     WorkspaceSymbols {
         id: RequestId,
         query: String,
     },
-    /// A folding-range request: compute foldable regions on the read pool and reply
-    /// to `id`. Single-file like [`Symbols`](Self::Symbols), with no project snapshot.
     FoldingRange {
         id: RequestId,
         path: PathBuf,
         text: Arc<TextBuffer>,
         kind: FileKind,
     },
-    /// A selection-range request: for each cursor `positions`, compute the nested
-    /// "expand selection" chain from the CST ancestor walk on the read pool and reply
-    /// to `id`. Single-file and positional like [`FoldingRange`](Self::FoldingRange),
-    /// with no project snapshot.
     SelectionRange {
         id: RequestId,
         path: PathBuf,
@@ -1079,12 +889,6 @@ enum WorkerJob {
         kind: FileKind,
         positions: Vec<Position>,
     },
-    /// A document-link request: build clickable include/package/bib/graphics links
-    /// on the read pool and reply to `id`. Single-file and positional (it bypasses
-    /// the range-free project graph); `path` supplies the base directory that
-    /// relative targets resolve and existence-check against. `texmf` gates the
-    /// installed-tree fallback (a system `\usepackage{amsmath}` → its real source);
-    /// the read pool builds/consults the index so the tree walk stays off the main loop.
     DocumentLink {
         id: RequestId,
         path: PathBuf,
@@ -1092,10 +896,6 @@ enum WorkerJob {
         kind: FileKind,
         texmf: TexmfConfig,
     },
-    /// A completion request: classify the cursor and build candidates on the read
-    /// pool and reply to `id`. Carries the `uri` (the salsa-key path is derived from
-    /// it) so file-path completion can read the document's on-disk directory, and the
-    /// `[texmf]` settings gating the installed-set completion tier.
     Completion {
         id: RequestId,
         uri: Uri,
@@ -1104,19 +904,11 @@ enum WorkerJob {
         texmf: TexmfConfig,
         supports_label_details: bool,
     },
-    /// A completion-resolve request: attach lazy signature/citation detail to a
-    /// highlighted item on the read pool and reply to `id`. The item's `data`
-    /// payload is self-contained, so no document buffer is needed; the cross-file
-    /// lookup reads membership from the database snapshot.
     ResolveCompletion {
         id: RequestId,
         // Boxed: a `CompletionItem` is large and would bloat every `WorkerJob`.
         item: Box<CompletionItem>,
     },
-    /// A hover request: describe the command/environment signature or `\cite` entry
-    /// under the cursor on the read pool and reply to `id`. Cross-file (the signature
-    /// scope folds in loaded packages, and a `\cite` resolves against the project
-    /// bibliography) through the membership in the database snapshot.
     Hover {
         id: RequestId,
         path: PathBuf,
@@ -1128,8 +920,8 @@ enum WorkerJob {
     },
     /// A `textDocument/forwardSearch` request: resolve the cursor file's document
     /// root and that root's compiled PDF, then hand `(%f, %p, %l)` to the
-    /// configured viewer. Cross-file — the root scan runs the salsa
-    /// `file_is_document_root` query over the label namespace—and none of it can
+    /// configured viewer. Cross-file -- the root scan runs the salsa
+    /// `file_is_document_root` query over the label namespace--and none of it can
     /// run on the main loop, which holds no database.
     ForwardSearch {
         id: RequestId,
@@ -1141,19 +933,12 @@ enum WorkerJob {
         executable: String,
         args: Vec<String>,
     },
-    /// A signature-help request: describe the command/environment whose argument
-    /// the cursor is typing in on the read pool and reply to `id`. The signature
-    /// scope folds in loaded packages from the database snapshot's project.
     SignatureHelp {
         id: RequestId,
         path: PathBuf,
         text: Arc<TextBuffer>,
         position: Position,
     },
-    /// A go-to-definition request: resolve the `\ref`/`\cite` under the cursor to
-    /// its `\label`/bib entry on the read pool and reply to `id`. `texmf` gates the
-    /// file-target fallback (an include/package argument jumps to its resolved
-    /// source, installed-tree-aware).
     GotoDefinition {
         id: RequestId,
         path: PathBuf,
@@ -1161,9 +946,6 @@ enum WorkerJob {
         position: Position,
         texmf: TexmfConfig,
     },
-    /// A find-references request: enumerate every `\ref`/`\cite` use of the
-    /// label/key under the cursor on the read pool and reply to `id`. It is
-    /// cross-file and invokable from a definition site.
     References {
         id: RequestId,
         path: PathBuf,
@@ -1171,29 +953,18 @@ enum WorkerJob {
         position: Position,
         include_declaration: bool,
     },
-    /// A `documentHighlight` request: shade the cross-reference key under the cursor
-    /// and every same-key occurrence in the *same* buffer. Single-file (the
-    /// lightweight cousin of [`References`](Self::References)); dispatched to the read
-    /// pool like the others to keep the threading model uniform.
     DocumentHighlight {
         id: RequestId,
         path: PathBuf,
         text: Arc<TextBuffer>,
         position: Position,
     },
-    /// A `prepareRename` request: confirm the cursor sits on a renameable label/cite
-    /// key and reply with that key's range + placeholder. The cursor target comes
-    /// from one parse; command/environment names additionally use the project-wide
-    /// user-definition gate.
     PrepareRename {
         id: RequestId,
         path: PathBuf,
         text: Arc<TextBuffer>,
         position: Position,
     },
-    /// A `rename` request: build the project-wide [`WorkspaceEdit`] renaming the
-    /// label/cite key under the cursor and every referencing command. Cross-file
-    /// scope comes from the database snapshot.
     Rename {
         id: RequestId,
         path: PathBuf,
@@ -1217,7 +988,7 @@ enum WorkerJob {
     },
     /// A `textDocument/diagnostic` pull request: compute diagnostics **on demand**
     /// off a fresh snapshot and reply to `id`. Carries the live `text` only as the
-    /// cancellation fallback's source—currency comes from the
+    /// cancellation fallback's source--currency comes from the
     /// FIFO `job_tx`: the preceding `didChange`'s `Edit` upserts before this job is
     /// handled, so the snapshot is already current (no debounce, no staleness).
     Diagnostic {
@@ -1226,7 +997,6 @@ enum WorkerJob {
         text: Arc<TextBuffer>,
         kind: FileKind,
         previous_result_id: Option<String>,
-        /// The document's resolved lint-rule selection, applied to the report.
         rules: RuleSelection,
     },
     /// A `textDocument/codeAction` request: re-lint the buffer off a fresh snapshot
@@ -1243,12 +1013,10 @@ enum WorkerJob {
         /// Action kinds requested by the client. A parent kind such as `refactor`
         /// admits its descendants, including `refactor.rewrite`.
         only: Option<Vec<CodeActionKind>>,
-        /// The document's resolved lint-rule selection, applied to the findings.
         rules: RuleSelection,
     },
 }
 
-/// A worker result that requires the main loop's document state or request IDs.
 enum Outbound {
     FileRename(Box<file_rename::Reply>),
     DiscoverFileRename(Box<file_rename::Job>),
@@ -1258,8 +1026,8 @@ enum Outbound {
         version: i32,
         diags: Vec<Diagnostic>,
     },
-    /// Answer an execute-command by *pushing* `edit` to the client — a
-    /// `workspace/applyEdit` server→client request (allocated a fresh request id by
+    /// Answer an execute-command by *pushing* `edit` to the client -- a
+    /// `workspace/applyEdit` server->client request (allocated a fresh request id by
     /// the main loop), followed by a `null` response to the originating request
     /// `id`. The client's applyEdit response is fire-and-forget.
     ApplyEdit {
@@ -1301,11 +1069,7 @@ fn uri_to_path(uri: &Uri) -> PathBuf {
     uri_to_fs_path(uri).unwrap_or_else(|| PathBuf::from(uri.as_str()))
 }
 
-/// Which language pipeline a document feeds, by its path extension. Defaults to
-/// [`FileKind::Tex`] for anything that is not a `.bib` file (including unsaved
-/// buffers with no extension), matching the conservative CLI/stdin behavior. The
-/// resolution itself lives in [`file_kind_or_tex`], shared with the CLI's
-/// `--stdin-filepath`.
+/// Untitled documents default to LaTeX.
 fn file_kind_for(path: &Path) -> FileKind {
     file_kind_or_tex(path)
 }
@@ -1331,11 +1095,6 @@ fn client_diagnostic_support(init_params: &serde_json::Value) -> (bool, bool) {
     (supports_pull, supports_refresh)
 }
 
-/// Whether the client supports dynamically registered file watchers, i.e.
-/// `capabilities.workspace.didChangeWatchedFiles.dynamicRegistration == true`.
-/// Pointer-walks the JSON like [`client_diagnostic_support`]. When `false` we skip
-/// registration and fall back to seed-on-open: on-disk edits to non-open includes go
-/// unnoticed until something re-seeds the directory.
 fn client_watched_files_support(init_params: &serde_json::Value) -> bool {
     init_params
         .get("capabilities")
@@ -1346,14 +1105,6 @@ fn client_watched_files_support(init_params: &serde_json::Value) -> bool {
         .unwrap_or(false)
 }
 
-/// Whether the client supports `window/showDocument`, i.e.
-/// `capabilities.window.showDocument.support == true`. Pointer-walks the JSON
-/// like [`client_diagnostic_support`].
-///
-/// This is the whole of inverse search's client contract, so the IPC listener is
-/// bound only when it holds: a server that cannot reveal the position has no
-/// business advertising itself to viewers and stealing the request from one that
-/// can.
 fn client_show_document_support(init_params: &serde_json::Value) -> bool {
     init_params
         .get("capabilities")
@@ -1400,13 +1151,11 @@ fn workspace_roots(init_params: &serde_json::Value) -> Vec<PathBuf> {
         .collect()
 }
 
-/// A bound inverse-search listener and the thread parked in its accept loop.
 struct IpcHandle {
     listener: Arc<crate::ipc::Listener>,
     thread: std::thread::JoinHandle<()>,
 }
 
-/// One accepted inverse-search request, on its way to the main loop.
 struct IpcMessage {
     request: crate::ipc::InverseSearchRequest,
     responder: crate::ipc::Responder,
@@ -1416,7 +1165,7 @@ struct IpcMessage {
 /// each request to the main loop over `ipc_tx`.
 ///
 /// `None` when the socket cannot be bound. Inverse search is a convenience, so a
-/// server that cannot listen still serves everything else — the viewer-side
+/// server that cannot listen still serves everything else -- the viewer-side
 /// command is what reports the absence, and it says so in terms the user can act
 /// on.
 fn spawn_ipc_listener(
@@ -1447,7 +1196,7 @@ fn spawn_ipc_listener(
 /// Build the inverse-search channel, or a receiver that can never become ready.
 ///
 /// A disconnected receiver is always ready in `select!`; leaving one installed
-/// when the client cannot show documents—or when binding the listener fails—
+/// when the client cannot show documents--or when binding the listener fails--
 /// turns the main loop into a busy spin. `never()` preserves the disabled arm's
 /// intended behavior without a dummy sender that could obscure listener failure.
 fn ipc_channel(
@@ -1501,7 +1250,7 @@ fn main_loop(
 
     // Register on-disk watchers now: `lsp-server`'s `Connection::initialize` already
     // consumed the client's `initialized` notification, so we never see it as a
-    // notification — the post-handshake point here is the LSP-legal place to fire
+    // notification -- the post-handshake point here is the LSP-legal place to fire
     // dynamic registrations.
     register_file_watchers(&connection, &mut state);
 
@@ -1624,7 +1373,7 @@ fn main_loop(
     }
 
     // The accept thread is parked in a blocking `accept`, which dropping a
-    // channel cannot wake, and `serve` runs *in-process* in the LSP test binary —
+    // channel cannot wake, and `serve` runs *in-process* in the LSP test binary --
     // so a detached listener would hold a bound socket for the whole run. Dial
     // ourselves once, join, and let `Listener`'s `Drop` unlink both nodes.
     if let Some(ipc) = ipc {
@@ -1639,7 +1388,6 @@ fn main_loop(
     Ok(())
 }
 
-/// Route a notification: edits and lifecycle to the worker, config inline.
 fn on_notification(
     connection: &Connection,
     state: &mut GlobalState,
@@ -1724,8 +1472,8 @@ fn on_notification(
                 path: uri_to_path(&uri),
             });
             // Clear stale squiggles immediately; the worker just evicts the file.
-            // In pull mode there is nothing to clear — the client drops a closed
-            // file's diagnostics itself by ceasing to pull — and we never push.
+            // In pull mode there is nothing to clear -- the client drops a closed
+            // file's diagnostics itself by ceasing to pull -- and we never push.
             if !state.supports_pull_diagnostics {
                 send_diagnostics(connection, uri, Vec::new(), None);
             }
@@ -1762,7 +1510,7 @@ const WATCHED_SOURCE_GLOB: &str = "**/*.{[tT][eE][xX],[tT][iI][kK][zZ],[pP][gG][
 /// non-open includes reanalyze open documents. Called once right after the initialize
 /// handshake. A no-op when the client lacks
 /// `didChangeWatchedFiles.dynamicRegistration` (we then rely on seed-on-open). The
-/// client's response is fire-and-forget — the main loop ignores it.
+/// client's response is fire-and-forget -- the main loop ignores it.
 fn register_file_watchers(connection: &Connection, state: &mut GlobalState) {
     if !state.supports_dynamic_watchers {
         return;
@@ -1800,7 +1548,7 @@ fn register_file_watchers(connection: &Connection, state: &mut GlobalState) {
 }
 
 /// Handle a `workspace/didChangeWatchedFiles` batch. For each event on a **non-open**
-/// file (an open buffer's overlay text is authoritative, so it is skipped — `didChange`
+/// file (an open buffer's overlay text is authoritative, so it is skipped -- `didChange`
 /// keeps it current): a config change clears the config cache and re-lints open
 /// docs. A source change is forwarded to the worker to update the project and
 /// re-lint.
@@ -1813,7 +1561,7 @@ fn on_watched_files_change(
     let mut config_changed = false;
     for event in params.changes {
         let path = uri_to_path(&event.uri);
-        // An open buffer's truth is the editor overlay, not disk — leave it to
+        // An open buffer's truth is the editor overlay, not disk -- leave it to
         // `didChange`. Compare by normalized path, since a watcher URI may be encoded
         // differently than the `didOpen` URI.
         if state.documents.keys().any(|open| uri_to_path(open) == path) {
@@ -1856,35 +1604,14 @@ fn canonical_config_event_path(path: &Path) -> PathBuf {
     path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
 }
 
-/// Apply a batch of `didChange` content changes to `buffer`, in order, and report
-/// the transform as a chain of [`Edit`]s. A change with no range replaces the
-/// whole buffer; a ranged change splices via the buffer's (encoding-aware)
-/// [`LineIndex`].
+/// Apply `didChange` changes in order. Each range is relative to the text
+/// and line index produced by the preceding change. Earlier snapshots retain
+/// their own buffers.
 ///
-/// Each change yields a *new* [`TextBuffer`], because each mutation shifts later
-/// offsets and so invalidates the index the next change resolves against —
-/// and because a job that captured the buffer before this notification must keep
-/// seeing the version it captured. The usual batch is one change, so the usual
-/// keystroke builds one index and rebuilds the text once.
-///
-/// The returned chain is the incremental reparse's only input (`AGENTS.md`
-/// decision #6: there is deliberately no whole-text `diff_edit` fallback inside
-/// `parsed_document`), and it is expressed the way that consumer reads it — each
-/// edit against the text its predecessors produced, so
-/// `apply_edits(old, &chain)` reproduces `buffer` exactly. The offsets are the
-/// *clamped* ones the splice actually used, never the raw client positions, so
-/// the chain describes the transform the buffer took rather than the one the
-/// client asked for.
-///
-/// [`None`] means an unknown transform: a range-less whole-buffer replacement
-/// somewhere in the batch, which is a ~100% edit window a cost guard would
-/// decline anyway. The whole batch degrades, because a chain has to describe the
-/// entire step from the old text to the new one or it describes nothing.
-///
-/// `pub` so `benches/keystroke.rs` can time the real splice rather than a
-/// re-implementation of it — the write phase it measures is exactly this call
-/// plus [`upsert_file`](crate::incremental::IncrementalDatabase::upsert_file)
-/// and the stage that follows it.
+/// The reparser replays the returned edits against the old buffer. Record
+/// the clamped byte offsets actually used by each splice so the replay
+/// matches the new text. A range-less replacement makes the transform
+/// unknown for the entire batch, so return `None`.
 #[must_use = "the edit chain is the incremental reparse's only input; dropping it \
               silently costs a full parse per keystroke"]
 pub fn apply_content_changes(
@@ -1924,8 +1651,6 @@ pub fn apply_content_changes(
     edits
 }
 
-/// `textDocument/formatting`: build a format job for the worker, or reply `null`
-/// when the document is unknown.
 fn on_formatting(
     connection: &Connection,
     state: &mut GlobalState,
@@ -1948,7 +1673,6 @@ fn on_formatting(
 
     let uri = params.text_document.uri;
     if !state.documents.contains_key(&uri) {
-        // Unknown document: nothing to format.
         let _ = connection.sender.send(Message::Response(Response::new_ok(
             id,
             serde_json::Value::Null,
@@ -1971,10 +1695,6 @@ fn on_formatting(
     });
 }
 
-/// `textDocument/rangeFormatting`: build a range-format job for the worker, or
-/// reply `null` when the document is unknown. Mirrors [`on_formatting`]; the only
-/// extra input is the selection `range`, resolved against the buffer on the read
-/// pool.
 fn on_range_formatting(
     connection: &Connection,
     state: &mut GlobalState,
@@ -1997,7 +1717,6 @@ fn on_range_formatting(
 
     let uri = params.text_document.uri;
     if !state.documents.contains_key(&uri) {
-        // Unknown document: nothing to format.
         let _ = connection.sender.send(Message::Response(Response::new_ok(
             id,
             serde_json::Value::Null,
@@ -2045,7 +1764,6 @@ fn on_type_formatting(
         }
     };
 
-    // We only re-indent on `}`. Any other trigger is a no-op (reply `null`).
     let uri = params.text_document_position.text_document.uri;
     if params.ch != "}" || !state.documents.contains_key(&uri) {
         let _ = connection.sender.send(Message::Response(Response::new_ok(
@@ -2071,8 +1789,6 @@ fn on_type_formatting(
     });
 }
 
-/// `textDocument/documentSymbol`: build an outline job for the worker, or reply
-/// `null` when the document is unknown.
 fn on_document_symbol(
     connection: &Connection,
     state: &mut GlobalState,
@@ -2095,7 +1811,6 @@ fn on_document_symbol(
 
     let uri = params.text_document.uri;
     let Some(doc) = state.documents.get(&uri) else {
-        // Unknown document: no symbols.
         let _ = connection.sender.send(Message::Response(Response::new_ok(
             id,
             serde_json::Value::Null,
@@ -2116,8 +1831,6 @@ fn on_document_symbol(
     });
 }
 
-/// `workspace/symbol`: forward the query to the worker, which scans every tracked
-/// project file. Unlike [`on_document_symbol`], it is not tied to an open buffer.
 fn on_workspace_symbol(connection: &Connection, job_tx: &Sender<WorkerJob>, req: Request) {
     let id = req.id.clone();
     let params = match req.extract::<WorkspaceSymbolParams>(WorkspaceSymbolRequest::METHOD) {
@@ -2138,8 +1851,6 @@ fn on_workspace_symbol(connection: &Connection, job_tx: &Sender<WorkerJob>, req:
     });
 }
 
-/// `textDocument/foldingRange`: build a folding job for the worker, or reply `null`
-/// when the document is unknown.
 fn on_folding_range(
     connection: &Connection,
     state: &GlobalState,
@@ -2162,7 +1873,6 @@ fn on_folding_range(
 
     let uri = params.text_document.uri;
     let Some(doc) = state.documents.get(&uri) else {
-        // Unknown document: no folds.
         let _ = connection.sender.send(Message::Response(Response::new_ok(
             id,
             serde_json::Value::Null,
@@ -2179,9 +1889,6 @@ fn on_folding_range(
     });
 }
 
-/// `textDocument/selectionRange`: build a selection-range job for the worker, or reply
-/// `null` when the document is unknown. Modeled on [`on_folding_range`], plus the
-/// cursor `positions` the expand-selection chains are computed at.
 fn on_selection_range(
     connection: &Connection,
     state: &GlobalState,
@@ -2204,7 +1911,6 @@ fn on_selection_range(
 
     let uri = params.text_document.uri;
     let Some(doc) = state.documents.get(&uri) else {
-        // Unknown document: no ranges.
         let _ = connection.sender.send(Message::Response(Response::new_ok(
             id,
             serde_json::Value::Null,
@@ -2222,9 +1928,6 @@ fn on_selection_range(
     });
 }
 
-/// `textDocument/documentLink`: dispatch a document-link job to the worker. Replies
-/// `null` for an unknown document; otherwise the read pool resolves the links.
-/// Single-file (with no project snapshot), modeled on [`on_folding_range`].
 fn on_document_link(
     connection: &Connection,
     state: &mut GlobalState,
@@ -2247,7 +1950,6 @@ fn on_document_link(
 
     let uri = params.text_document.uri;
     let Some(doc) = state.documents.get(&uri) else {
-        // Unknown document: no links.
         let _ = connection.sender.send(Message::Response(Response::new_ok(
             id,
             serde_json::Value::Null,
@@ -2323,7 +2025,7 @@ fn on_document_diagnostic(
 }
 
 /// Reply to a `textDocument/diagnostic` request with an empty *full* report. Used
-/// when there is nothing to compute (push-only client, unknown buffer) — the pull
+/// when there is nothing to compute (push-only client, unknown buffer) -- the pull
 /// protocol requires a report, so `null` is not an option.
 fn reply_empty_diagnostic_report(connection: &Connection, id: RequestId) {
     let report = DocumentDiagnosticReportResult::Report(DocumentDiagnosticReport::Full(
@@ -2335,8 +2037,6 @@ fn reply_empty_diagnostic_report(connection: &Connection, id: RequestId) {
         .send(Message::Response(Response::new_ok(id, value)));
 }
 
-/// `textDocument/completion`: build a completion job for the worker, or reply
-/// `null` when the document is unknown.
 fn on_completion(
     connection: &Connection,
     state: &mut GlobalState,
@@ -2360,7 +2060,6 @@ fn on_completion(
     let uri = params.text_document_position.text_document.uri;
     let position = params.text_document_position.position;
     let Some(doc) = state.documents.get(&uri) else {
-        // Unknown document: nothing to complete.
         let _ = connection.sender.send(Message::Response(Response::new_ok(
             id,
             serde_json::Value::Null,
@@ -2381,9 +2080,6 @@ fn on_completion(
     });
 }
 
-/// `completionItem/resolve`: dispatch a resolve job for the worker. The item's
-/// `data` is self-contained (it carries everything needed to recompute detail),
-/// so there is no document to look up — only invalid params short-circuit here.
 fn on_completion_resolve(connection: &Connection, job_tx: &Sender<WorkerJob>, req: Request) {
     let id = req.id.clone();
     let item = match req.extract::<CompletionItem>(ResolveCompletionItem::METHOD) {
@@ -2404,9 +2100,6 @@ fn on_completion_resolve(connection: &Connection, job_tx: &Sender<WorkerJob>, re
     });
 }
 
-/// `textDocument/hover`: build a hover job for the worker, or reply `null` when the
-/// document is unknown. A `.bib` cursor is not rejected — `compute_hover` simply finds
-/// nothing there today (no bib-field hover yet), so it returns `null` on its own.
 fn on_hover(
     connection: &Connection,
     state: &mut GlobalState,
@@ -2431,7 +2124,6 @@ fn on_hover(
     let position = params.text_document_position_params.position;
     let path = uri_to_path(&uri);
     let Some(doc) = state.documents.get(&uri) else {
-        // Unknown document: nothing to describe.
         let _ = connection.sender.send(Message::Response(Response::new_ok(
             id,
             serde_json::Value::Null,
@@ -2458,7 +2150,7 @@ fn on_hover(
 /// unconfigured viewer and a pathless buffer are both answered here, and only a
 /// request that can actually reach a viewer becomes a worker job.
 ///
-/// The document need *not* be open — the database may know it as a seeded
+/// The document need *not* be open -- the database may know it as a seeded
 /// sibling, and the namespace scan falls back to the file itself either way.
 ///
 /// One deliberate divergence from texlab, which answers every forward search with
@@ -2516,10 +2208,6 @@ fn on_forward_search(
     });
 }
 
-/// `textDocument/signatureHelp`: build a signature-help job for the worker, or
-/// reply `null` when the document is unknown. The request's `context` is ignored:
-/// help is recomputed statelessly per request, and with exactly one signature per
-/// reply `is_retrigger`/`active_signature_help` add nothing.
 fn on_signature_help(
     connection: &Connection,
     state: &mut GlobalState,
@@ -2544,7 +2232,6 @@ fn on_signature_help(
     let position = params.text_document_position_params.position;
     let path = uri_to_path(&uri);
     let Some(doc) = state.documents.get(&uri) else {
-        // Unknown document: nothing to describe.
         let _ = connection.sender.send(Message::Response(Response::new_ok(
             id,
             serde_json::Value::Null,
@@ -2560,10 +2247,6 @@ fn on_signature_help(
     });
 }
 
-/// `textDocument/codeAction`: build a code-action job for the worker, or reply with
-/// an empty action list when the document is unknown. Surfaces linter autofixes as
-/// quick-fixes and syntax-aware LaTeX refactorings; a `.bib` cursor is handled too
-/// (its bib-lint fixes are surfaced the same way).
 fn on_code_action(
     connection: &Connection,
     state: &mut GlobalState,
@@ -2588,7 +2271,6 @@ fn on_code_action(
     let range = params.range;
     let only = params.context.only;
     let Some(doc) = state.documents.get(&uri) else {
-        // Unknown document: no actions.
         let _ = connection.sender.send(Message::Response(Response::new_ok(
             id,
             serde_json::Value::Null,
@@ -2611,9 +2293,6 @@ fn on_code_action(
     });
 }
 
-/// `textDocument/definition`: build a go-to-definition job for the worker, or reply
-/// `null` when the document is unknown or is a `.bib` (cite/ref sites live in
-/// `.tex`, so a `.bib` cursor has nothing to jump *from*).
 fn on_goto_definition(
     connection: &Connection,
     state: &mut GlobalState,
@@ -2638,7 +2317,6 @@ fn on_goto_definition(
     let position = params.text_document_position_params.position;
     let path = uri_to_path(&uri);
     let Some(doc) = state.documents.get(&uri) else {
-        // Unknown document: nothing to resolve.
         let _ = connection.sender.send(Message::Response(Response::new_ok(
             id,
             serde_json::Value::Null,
@@ -2665,10 +2343,6 @@ fn on_goto_definition(
     });
 }
 
-/// `textDocument/references`: build a find-references job for the worker, or reply
-/// `null` when the document is unknown. Unlike go-to-definition, a `.bib` cursor is
-/// *not* rejected — find-references can start on an `@entry` key and report its
-/// `\cite` use sites.
 fn on_references(
     connection: &Connection,
     state: &GlobalState,
@@ -2694,7 +2368,6 @@ fn on_references(
     let include_declaration = params.context.include_declaration;
     let path = uri_to_path(&uri);
     let Some(doc) = state.documents.get(&uri) else {
-        // Unknown document: nothing to resolve.
         let _ = connection.sender.send(Message::Response(Response::new_ok(
             id,
             serde_json::Value::Null,
@@ -2710,10 +2383,6 @@ fn on_references(
     });
 }
 
-/// `textDocument/documentHighlight`: build a document-highlight job for the worker,
-/// or reply `null` when the document is unknown. Single-file, so no project membership
-/// is captured — the worker shades the key under the cursor against the cursor buffer
-/// alone.
 fn on_document_highlight(
     connection: &Connection,
     state: &GlobalState,
@@ -2738,7 +2407,6 @@ fn on_document_highlight(
     let position = params.text_document_position_params.position;
     let path = uri_to_path(&uri);
     let Some(doc) = state.documents.get(&uri) else {
-        // Unknown document: nothing to highlight.
         let _ = connection.sender.send(Message::Response(Response::new_ok(
             id,
             serde_json::Value::Null,
@@ -2753,9 +2421,6 @@ fn on_document_highlight(
     });
 }
 
-/// `textDocument/prepareRename`: build a prepare-rename job, or reply `null` when
-/// the document is unknown. The worker decides whether the cursor sits on a
-/// renameable key (and returns its range + placeholder) or declines with `null`.
 fn on_prepare_rename(
     connection: &Connection,
     state: &mut GlobalState,
@@ -2808,9 +2473,6 @@ fn on_prepare_rename(
     });
 }
 
-/// `textDocument/rename`: build a rename job, or reply `null` when the document is
-/// unknown. The worker resolves the key under the cursor and answers with a
-/// project-wide [`WorkspaceEdit`] (or `null` when the rename is declined).
 fn on_rename(
     connection: &Connection,
     state: &mut GlobalState,
@@ -2867,7 +2529,7 @@ fn on_rename(
 }
 
 /// `workspace/executeCommand`: route the change-environment refactor (either
-/// command id) to the worker. The single argument is `RenameParams`-shaped —
+/// command id) to the worker. The single argument is `RenameParams`-shaped --
 /// texlab's wire format, so texlab clients need no adaptation. Unlike the
 /// document-keyed handlers, failures reply with an *error* (not `null`): a command
 /// is an explicit user action, so a silent no-op would read as a bug.
@@ -3088,16 +2750,12 @@ fn relint_all_open(connection: &Connection, state: &mut GlobalState, job_tx: &Se
             rules: resolved.rule_selection(),
             exclude: resolved.exclude,
             // The same text at the same version: nothing moved, so there is no
-            // transform to describe. Clearing costs nothing — the base already is
+            // transform to describe. Clearing costs nothing -- the base already is
             // this text, so `parsed_document` answers from it without a chain.
             edits: None,
         });
     }
 }
-
-// ---------------------------------------------------------------------------
-// Worker thread (sole database writer).
-// ---------------------------------------------------------------------------
 
 /// Signal from a finished analyze read-phase back to the worker: the analyze for
 /// `uri`@`version` completed (or unwound on cancellation) and dropped its db
@@ -3134,7 +2792,7 @@ enum DispatchAction {
     /// The slot is free; start a fresh analyze for this URI.
     Start(Uri),
     /// A strictly-newer edit for the *in-flight* URI arrived; cancel the running
-    /// analyze and start this URI. Only ever the in-flight URI — a different
+    /// analyze and start this URI. Only ever the in-flight URI -- a different
     /// pending URI must never cancel the in-flight one.
     SupersedeAndStart(Uri),
 }
@@ -3287,7 +2945,7 @@ impl Worker {
                 recv(done_rx) -> done => {
                     let Ok(done) = done else { continue };
                     // Free the slot only if this `done` is for the *current*
-                    // in-flight analyze — a late `done` from a superseded one must
+                    // in-flight analyze -- a late `done` from a superseded one must
                     // not clear the new analyze.
                     if matches!(&self.inflight, Some(f) if f.uri == done.uri && f.version == done.version)
                     {
@@ -3299,13 +2957,8 @@ impl Worker {
         }
     }
 
-    /// Run [`handle_job`](Self::handle_job), catching any panic so one bad job
-    /// can't silently kill the single write-phase worker thread — which would
-    /// leave the server a zombie (the main loop keeps running, but every
-    /// `job_tx.send` then no-ops, so no further diagnostics, formatting, or
-    /// edits reach the db). Mirrors the read pool's per-job isolation
-    /// (`task_pool.rs`). Salsa `Cancelled` never unwinds this far: the writer
-    /// owns the db exclusively, so its writes are never cancelled.
+    /// Catch panics so a failed job cannot stop the only database writer.
+    /// The read pool catches cancellation separately.
     fn handle_job_guarded(&mut self, job: WorkerJob) {
         let guarded = std::panic::AssertUnwindSafe(|| self.handle_job(job));
         if let Err(panic) = std::panic::catch_unwind(guarded) {
@@ -3354,24 +3007,12 @@ impl Worker {
                 exclude,
                 edits,
             } => {
-                // Write-phase: push the live buffer into the db. Cheap — the parse
-                // is a lazy salsa query deferred to the analyze. Acquiring `&mut
-                // db` blocks until any outstanding read snapshot drops (single
-                // writer), which is how a fresher edit preempts an in-flight read.
                 let file = self.db.upsert_file(&path, text.text_arc());
-                // Stage the transform for the incremental reparse, **after** the
-                // write and never before: that `&mut db` is what proves no analyze
-                // is reading. A chain staged ahead of the text it describes could be
-                // peeked by an in-flight `parsed_document`, which would fail to
-                // verify it, full-parse, and then drain it — losing the edit for
-                // good. Staged unconditionally, including when `upsert_file` skipped
-                // its write: the chain is anchored at the reparse *base*, not at the
-                // db text, and a buffer that round-trips back to what salsa holds
-                // still took a transform to get there.
+                // Stage after the upsert, even if it skipped the write, so the reparser sees every edit.
                 self.db.reparse_stage_edits(file, edits);
                 // Lazily pull the rest of the project off disk so cross-file rules
                 // can fire. If this grows the member set, every open document's
-                // resolution may have changed — re-lint them all.
+                // resolution may have changed -- re-lint them all.
                 let mut membership_grew = self.seed_dir(&path, &exclude);
                 membership_grew |= seed_bibliographies_with(
                     &mut self.db,
@@ -3415,8 +3056,6 @@ impl Worker {
                 sentence_lang,
                 sentence_no_break,
             } => {
-                // Format reads run on the read pool against a snapshot, concurrent
-                // with the analyze slot (they are id-bound responses, not coalesced).
                 let snapshot = self.db.snapshot();
                 let out_tx = self.out_tx.clone();
                 self.read_spawner.spawn(move || {
@@ -3435,8 +3074,6 @@ impl Worker {
                 sentence_lang,
                 sentence_no_break,
             } => {
-                // Range formatting runs on the read pool against a snapshot, exactly
-                // like `Format` (an id-bound response, not coalesced).
                 let snapshot = self.db.snapshot();
                 let out_tx = self.out_tx.clone();
                 self.read_spawner.spawn(move || {
@@ -3457,8 +3094,6 @@ impl Worker {
                 sentence_lang,
                 sentence_no_break,
             } => {
-                // On-type formatting reads on the read pool against a snapshot,
-                // exactly like `RangeFormat` (an id-bound response, not coalesced).
                 let snapshot = self.db.snapshot();
                 let out_tx = self.out_tx.clone();
                 self.read_spawner.spawn(move || {
@@ -3476,15 +3111,12 @@ impl Worker {
                 kind,
                 build,
             } => {
-                // Symbol reads, like formatting, run on the read pool against a
-                // snapshot (id-bound responses, not coalesced).
                 let snapshot = self.db.snapshot();
                 let out_tx = self.out_tx.clone();
                 self.read_spawner
                     .spawn(move || run_symbols(&snapshot, id, &path, &text, kind, &build, &out_tx));
             }
             WorkerJob::WorkspaceSymbols { id, query } => {
-                // Workspace symbols scan every file in the database snapshot.
                 let snapshot = self.db.snapshot();
                 let out_tx = self.out_tx.clone();
                 self.read_spawner
@@ -3496,8 +3128,6 @@ impl Worker {
                 text,
                 kind,
             } => {
-                // Folding reads run on the read pool against a snapshot, like
-                // symbols (id-bound responses, not coalesced).
                 let snapshot = self.db.snapshot();
                 let out_tx = self.out_tx.clone();
                 self.read_spawner
@@ -3510,8 +3140,6 @@ impl Worker {
                 kind,
                 positions,
             } => {
-                // Selection ranges run on the read pool against a snapshot, like
-                // folding (single-file, id-bound responses).
                 let snapshot = self.db.snapshot();
                 let out_tx = self.out_tx.clone();
                 self.read_spawner.spawn(move || {
@@ -3525,10 +3153,6 @@ impl Worker {
                 kind,
                 texmf,
             } => {
-                // Document links run on the read pool against a snapshot, like
-                // folding (single-file, id-bound responses). Resolution is positional
-                // and disk-aware, so no project membership snapshot is needed. The
-                // TEXMF index is built/consulted here (off the main loop).
                 let snapshot = self.db.snapshot();
                 let out_tx = self.out_tx.clone();
                 self.read_spawner.spawn(move || {
@@ -3543,9 +3167,6 @@ impl Worker {
                 texmf,
                 supports_label_details,
             } => {
-                // Completion reads run on the read pool against a snapshot, like
-                // formatting/symbols (id-bound responses, not coalesced). The TEXMF
-                // index is built/consulted on the read pool, off the main loop.
                 let snapshot = self.db.snapshot();
                 let out_tx = self.out_tx.clone();
                 self.read_spawner.spawn(move || {
@@ -3656,8 +3277,6 @@ impl Worker {
                 text,
                 position,
             } => {
-                // Single-file like prepareRename: no project membership, just a db
-                // snapshot to reach the cached model when the buffer is current.
                 let snapshot = self.db.snapshot();
                 let out_tx = self.out_tx.clone();
                 self.read_spawner.spawn(move || {
@@ -3699,8 +3318,6 @@ impl Worker {
                 position,
                 new_name,
             } => {
-                // Single-file like prepareRename: only the cursor buffer's tree is
-                // read, so no membership snapshot is needed.
                 let snapshot = self.db.snapshot();
                 let out_tx = self.out_tx.clone();
                 self.read_spawner.spawn(move || {
@@ -3717,8 +3334,7 @@ impl Worker {
                 previous_result_id,
                 rules,
             } => {
-                // On-demand pull is a free, id-bound read—not the coalesced analyze
-                // slot—so it never blocks or supersedes the push analyze.
+                // Pulls carry request IDs and must receive replies independently of coalesced pushes.
                 let snapshot = self.db.snapshot();
                 let out_tx = self.out_tx.clone();
                 self.read_spawner.spawn(move || {
@@ -3745,8 +3361,6 @@ impl Worker {
                 only,
                 rules,
             } => {
-                // On-demand re-lint, like the pull-diagnostics path, runs against a
-                // snapshot on the read pool.
                 let snapshot = self.db.snapshot();
                 let out_tx = self.out_tx.clone();
                 self.read_spawner.spawn(move || {
@@ -3773,8 +3387,8 @@ impl Worker {
     /// whole project. Returns whether the member set grew.
     ///
     /// Skips unsaved/synthetic buffers (whose path isn't a real file) and the
-    /// filesystem root, so we never walk `/`. A sibling that is already tracked —
-    /// an open buffer, or one seeded earlier — keeps its live text (we never read
+    /// filesystem root, so we never walk `/`. A sibling that is already tracked --
+    /// an open buffer, or one seeded earlier -- keeps its live text (we never read
     /// it back from disk). Each directory is walked at most once (`seeded_dirs`).
     ///
     /// `exclude` is the document's resolved [`ExcludeFilter`] (built on the main
@@ -3806,12 +3420,12 @@ impl Worker {
         let mut grew = false;
         for (sibling, _kind) in files {
             if self.db.lookup_file(&sibling).is_some() {
-                continue; // open buffer or already seeded — keep its live text
+                continue; // open buffer or already seeded -- keep its live text
             }
             if let Ok(text) = std::fs::read_to_string(&sibling) {
                 let file = self.db.upsert_file(&sibling, text);
                 // A whole file off disk: no transform to describe. Pairing every
-                // `upsert_file` with a stage is what keeps the rule exceptionless —
+                // `upsert_file` with a stage is what keeps the rule exceptionless --
                 // and clearing a chain a fresh file never had is a no-op, entry
                 // included.
                 self.db.reparse_stage_edits(file, None);
@@ -3853,7 +3467,7 @@ impl Worker {
             return false;
         }
         let Ok(text) = std::fs::read_to_string(path) else {
-            return false; // unreadable (e.g. a delete racing the event) — leave as-is
+            return false; // unreadable (e.g. a delete racing the event) -- leave as-is
         };
         // Skip the relint when the content is identical to what we already track
         // (a `touch` or a metadata-only event), so we don't re-lint every open doc for
@@ -3868,7 +3482,6 @@ impl Worker {
         true
     }
 
-    /// Add `req` to the pending queue, keeping the highest version per URI.
     fn enqueue(&mut self, req: AnalyzeRequest) {
         match self.pending.get(&req.uri) {
             Some(existing) if existing.version >= req.version => {}
@@ -3906,9 +3519,8 @@ impl Worker {
         self.start_analyze(req);
     }
 
-    /// Dispatch the diagnostics read-phase for `req` onto the read pool, holding a
-    /// db clone. A superseding edit (or any write) trips `salsa::Cancelled`, caught
-    /// so a cancelled analyze publishes nothing.
+    /// Keep diagnostics in flight until the read drops its snapshot, so a newer
+    /// edit can supersede an older result without publishing it.
     fn start_analyze(&mut self, req: AnalyzeRequest) {
         let enc = self.encoding;
         let snapshot = self.db.snapshot();
@@ -3997,10 +3609,7 @@ fn analyze_tex(
     Some(diags)
 }
 
-/// Compute diagnostics for a `.bib` file off the snapshot: bib parse diagnostics
-/// plus bib lint-rule findings over the cached bib tree + model. The bib linter
-/// has no cross-file resolution argument (no bib rule is cross-file-sensitive
-/// yet).
+/// BibTeX lint rules run on individual files.
 fn analyze_bib(
     snapshot: &Analysis,
     path: &Path,
@@ -4030,17 +3639,10 @@ fn analyze_bib(
     Some(diags)
 }
 
-/// Map a linter [`crate::linter::Diagnostic`] (shared by the LaTeX and BibTeX
-/// linters) onto an LSP [`Diagnostic`].
-/// Base URL of the published LaTeX linter-rules reference; each rule is a
-/// heading whose anchor is the rule id (`#deprecated-command`), so
-/// `{BASE}#{rule}` deep-links the rule's docs.
 const LATEX_RULES_DOC_URL: &str = "https://badness.dev/reference/linter-rules";
 
-/// Convert a linter finding into an LSP diagnostic. `link_docs` attaches a
-/// `code_description` pointing at the rule's entry in the published reference;
-/// only the LaTeX rules are catalogued there today, so the bib arms pass `false`
-/// (their `code` still carries the rule id, just without a doc link).
+/// Keep rule IDs for all findings. Add documentation links only for LaTeX
+/// rules, since the published reference covers that rule set.
 fn lint_to_lsp(
     idx: &LineIndex,
     d: crate::linter::Diagnostic,
@@ -4071,7 +3673,7 @@ fn lint_to_lsp(
 /// when there are none, so the field stays absent for the common case.
 ///
 /// A secondary in the *current* file (`self_path`) resolves its range against
-/// `idx`; one in another file is **file-level** — a `0..0` byte range
+/// `idx`; one in another file is **file-level** -- a `0..0` byte range
 /// maps to the document start regardless of encoding, so we need neither that
 /// file's text nor its line index. An entry whose path cannot form a `file://`
 /// URI is skipped (mirrors [`location_for`]).
@@ -4104,16 +3706,9 @@ fn lint_related_to_lsp(
     (!items.is_empty()).then_some(items)
 }
 
-/// Map a lint rule id onto the LSP diagnostic tags editors render specially:
-/// `Unnecessary` dims/greys the span (dead code), `Deprecated` strikes it
-/// through. Keyed on the stable rule id rather than a field on
-/// [`crate::linter::Diagnostic`], so it stays a purely presentational LSP concern
-/// (the CLI renderer is untouched). Returns `None` for rules with no tag.
 fn lint_diagnostic_tags(rule: &str) -> Option<Vec<DiagnosticTag>> {
     match rule {
-        // A label defined but never referenced is a dead definition.
         "unreferenced-label" => Some(vec![DiagnosticTag::UNNECESSARY]),
-        // Commands/environments superseded by a modern LaTeX equivalent.
         "deprecated-command" | "obsolete-environment" | "primitive-command" => {
             Some(vec![DiagnosticTag::DEPRECATED])
         }
@@ -4121,14 +3716,8 @@ fn lint_diagnostic_tags(rule: &str) -> Option<Vec<DiagnosticTag>> {
     }
 }
 
-/// Compute a `textDocument/diagnostic` pull report on the read pool and reply.
-///
-/// Reuses the same per-file diagnostics the push path computes, then derives a
-/// content-addressed `result_id` and returns either a `full` report (with items)
-/// or, when `previous_result_id` matches, an `unchanged` report. `related_documents`
-/// is always `None`: cross-file rules fire in the file that *holds* the reference,
-/// so a single file's report is self-contained (the dependency is expressed by
-/// `inter_file_dependencies`, not by foreign-file diagnostics).
+/// Reuse the push diagnostics for pull. Cross-file findings still belong
+/// to the file containing the reference, so each report is self-contained.
 #[allow(clippy::too_many_arguments)]
 fn run_document_diagnostic(
     snapshot: &Analysis,
@@ -4162,14 +3751,8 @@ fn run_document_diagnostic(
     out_tx.respond(Response::new_ok(id, value));
 }
 
-/// The diagnostics for a pull, computed **on demand**.
-///
-/// Fast path: reuse the snapshot's salsa-cached parse, model, and cross-file
-/// resolution via [`analyze_tex`]/[`analyze_bib`]. The snapshot already reflects the
-/// pulled buffer (the preceding `Edit` upserted ahead of this job on the FIFO
-/// channel). On a racing write (`salsa::Cancelled`) or a missing file, fall back to a
-/// single-file recompute from the captured `text` ([`fallback_diagnostics`]) so the
-/// reply stays current — never a stale or empty flash (the bug panache fixed).
+/// The worker applies the edit before it takes this snapshot. If that
+/// snapshot is unavailable, lint the captured text to keep the reply current.
 fn compute_diagnostics(
     snapshot: &Analysis,
     path: &Path,
@@ -4189,16 +3772,11 @@ fn compute_diagnostics(
     }));
     match cached {
         Ok(Some(items)) => items,
-        // `Ok(None)` = file not in the snapshot; `Err` = cancelled by a racing edit.
-        // Either way recompute from the captured buffer (single-file: cross-file
-        // findings, if any, arrive on the client's next pull after the edit settles).
+        // Single-file fallback omits project findings until a later pull can use the database.
         Ok(None) | Err(_) => fallback_diagnostics(path, text, kind, rules, snapshot.declarations()),
     }
 }
 
-/// Single-file diagnostics computed directly from `text`, bypassing the salsa cache.
-/// The cancellation/cache-miss fallback for a pull — parse diagnostics plus
-/// node-shape lint findings, with no cross-file resolution (`None` resolvers).
 fn fallback_diagnostics(
     path: &Path,
     text: &TextBuffer,
@@ -4256,13 +3834,8 @@ fn fallback_diagnostics(
     diags
 }
 
-/// Compute a `textDocument/codeAction` reply on the read pool: re-lint the buffer,
-/// surface each fix-carrying finding overlapping `range` as a quick-fix, and add
-/// any conservative syntax-aware refactoring at the cursor.
-///
-/// Reuses the same on-demand lint the pull-diagnostics path runs (cached off the
-/// snapshot, single-file fallback on a racing write), but keeps the **raw** linter
-/// findings — with byte ranges and fixes — that the LSP diagnostic conversion drops.
+/// Keep raw findings so code actions can use the byte ranges and fixes
+/// that the diagnostic response leaves out.
 #[allow(clippy::too_many_arguments)]
 fn run_code_action(
     snapshot: &Analysis,
@@ -4278,12 +3851,8 @@ fn run_code_action(
     out_tx: &WorkerSender,
 ) {
     let findings = compute_lint_findings(snapshot, path, text, kind, rules);
-    // Only the LaTeX rules are catalogued in the published reference, so the
-    // echoed diagnostic on a bib quick-fix carries no doc link (mirrors
-    // `analyze_bib`/`lint_to_lsp`).
     let link_docs = !matches!(kind, FileKind::Bib);
-    // Resolve a cross-file fix's foreign target to its `(uri, text)` from the
-    // snapshot, so a quick-fix can carry edits in files other than this buffer.
+    // Convert foreign fix ranges using those files' own snapshot text.
     let resolve = |p: &Path| -> Option<(Uri, String)> {
         let file = snapshot.lookup_file(p)?;
         let uri = path_to_uri(p)?;
@@ -4338,9 +3907,6 @@ fn code_action_kind_requested(kind: &CodeActionKind, only: Option<&[CodeActionKi
     })
 }
 
-/// The raw linter findings (byte ranges + fixes) for a pull/code-action, computed
-/// **on demand**. The fix-carrying analog of [`compute_diagnostics`]: fast path off
-/// the snapshot's salsa cache, single-file recompute on a racing write or cache miss.
 fn compute_lint_findings(
     snapshot: &Analysis,
     path: &Path,
@@ -4359,9 +3925,6 @@ fn compute_lint_findings(
     }
 }
 
-/// Run the linter over the snapshot's cached tree + model, returning the raw
-/// findings (with their fixes). The lint half of [`analyze_tex`]/[`analyze_bib`]
-/// without the LSP conversion, so code actions can read each finding's `fix`.
 fn lint_findings(
     snapshot: &Analysis,
     path: &Path,
@@ -4399,9 +3962,6 @@ fn lint_findings(
     Some(retain_active(findings, rules))
 }
 
-/// Single-file raw findings computed directly from `text`, bypassing the salsa
-/// cache — the cancellation/cache-miss fallback for [`compute_lint_findings`] (no
-/// cross-file resolution, mirroring [`fallback_diagnostics`]).
 fn fallback_lint_findings(
     path: &Path,
     text: &str,
@@ -4443,10 +4003,7 @@ fn fallback_tex_model(snapshot: &Analysis, path: &Path, text: &str) -> (SyntaxNo
     (root, model)
 }
 
-/// Drop findings whose rule the config deselected (parse diagnostics always
-/// survive — see [`RuleSelection::is_active`]). The raw-findings analog of the
-/// inline `is_active` filter in [`analyze_tex`]/[`analyze_bib`], shared by the
-/// code-action paths. Mirrors the CLI's `diagnostics.retain(|d| rules.is_active(..))`.
+/// Parse diagnostics bypass lint rule selection.
 fn retain_active(
     mut findings: Vec<crate::linter::Diagnostic>,
     rules: &RuleSelection,
@@ -4455,11 +4012,8 @@ fn retain_active(
     findings
 }
 
-/// Derive a stable, content-addressed `result_id` from a diagnostic set, so a
-/// re-pull with no change reports `unchanged`. Hashes the JSON encoding because
-/// [`Diagnostic`] is not `Hash`; the encoding is order-stable (serde field order +
-/// deterministic diagnostic ordering), so identical diagnostics hash identically.
-/// Mirrors panache's `result_id_for`.
+/// Hash the stably ordered JSON so identical diagnostics produce the same
+/// result ID. Diagnostic values do not implement Hash.
 fn result_id_for(items: &[Diagnostic]) -> String {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -4636,7 +4190,7 @@ fn compute_range_format(
 
     // `Some(Some(e))` = computed edits (possibly empty); `Some(None)` = clean
     // refusal (parse errors); `None` = cache miss / stale snapshot / cancellation
-    // → reparse from the captured text.
+    // -> reparse from the captured text.
     let cached = salsa::Cancelled::catch(AssertUnwindSafe(|| {
         let file = snapshot.lookup_file(path)?;
         if !snapshot.text_is_current(file, text) {
@@ -4760,7 +4314,7 @@ fn compute_on_type_format(
 
     // Nesting mirrors `compute_range_format`: `Some(Some(e))` = computed edits;
     // `Some(None)` = clean refusal (parse errors); `None` = cache miss / stale
-    // snapshot / cancellation → reparse from the captured text.
+    // snapshot / cancellation -> reparse from the captured text.
     let cached = salsa::Cancelled::catch(AssertUnwindSafe(|| {
         let file = snapshot.lookup_file(path)?;
         if !snapshot.text_is_current(file, text) {
@@ -4807,9 +4361,9 @@ fn compute_on_type_format(
 
 /// Decide whether a `}` typed at byte `offset` (cursor just past the brace)
 /// structurally closes a *multi-line* construct that warrants a re-indent: a plain
-/// multi-line group, or an `\end{…}` terminating a multi-line environment. A `}`
+/// multi-line group, or an `\end{...}` terminating a multi-line environment. A `}`
 /// that closes an inline group (e.g. `\textbf{x}`) or that *opens* an environment
-/// (`\begin{…}`) returns `false`.
+/// (`\begin{...}`) returns `false`.
 fn closes_multiline_construct(root: &SyntaxNode, text: &str, offset: u32) -> bool {
     let Some(brace) = root.token_at_offset(TextSize::new(offset)).left_biased() else {
         return false;
@@ -4824,14 +4378,14 @@ fn closes_multiline_construct(root: &SyntaxNode, text: &str, offset: u32) -> boo
     };
     // The structural unit to (potentially) re-indent.
     let unit = match close_node.parent() {
-        // Closing `\end{…}` → re-indent the whole environment.
+        // Closing `\end{...}` -> re-indent the whole environment.
         Some(p) if p.kind() == SyntaxKind::END => p
             .parent()
             .filter(|e| e.kind() == SyntaxKind::ENVIRONMENT)
             .unwrap_or(p),
         // This `}` *opens* an environment; nothing is closed yet.
         Some(p) if p.kind() == SyntaxKind::BEGIN => return false,
-        // A plain group (command body, brace group, …).
+        // A plain group (command body, brace group, ...).
         _ => close_node,
     };
     let range = unit.text_range();
@@ -4839,13 +4393,6 @@ fn closes_multiline_construct(root: &SyntaxNode, text: &str, offset: u32) -> boo
     text.get(lo..hi).is_some_and(|s| s.contains('\n'))
 }
 
-/// Build the document-symbol outline for a [`WorkerJob::Symbols`] on the read pool
-/// and reply with a nested [`DocumentSymbolResponse`].
-///
-/// Fast path: reuse the snapshot's cached tree. On a racing write
-/// (`salsa::Cancelled`), a stale snapshot (`!text_is_current`), or a cache miss,
-/// reparse the captured `text` directly. Best-effort — unlike formatting, a parse
-/// error does *not* suppress the outline (the tree is error-tolerant).
 #[allow(clippy::too_many_arguments)]
 fn run_symbols(
     snapshot: &Analysis,
@@ -4936,7 +4483,7 @@ fn compute_bib_symbols(snapshot: &Analysis, path: &Path, text: &TextBuffer) -> V
 
 /// Aggregate every tracked LaTeX file's outline into a flat `workspace/symbol`
 /// reply, keeping only entries whose name contains `query` (case-insensitive; an
-/// empty query matches everything). `.bib` members are skipped — their cite keys
+/// empty query matches everything). `.bib` members are skipped -- their cite keys
 /// are reachable via go-to-def/references. A cancelled per-file read omits that
 /// file rather than failing the whole response.
 fn run_workspace_symbols(
@@ -5006,9 +4553,6 @@ fn collect_workspace_symbols(
     }
 }
 
-/// Compute folding ranges for a [`WorkerJob::FoldingRange`] on the read pool and
-/// reply with a `Vec<FoldingRange>`. Same snapshot fast-path / reparse fallback as
-/// [`run_symbols`].
 fn run_folding(
     snapshot: &Analysis,
     id: RequestId,
@@ -5022,9 +4566,6 @@ fn run_folding(
     out_tx.respond(Response::new_ok(id, result));
 }
 
-/// Compute LaTeX folding ranges for `text`, preferring the snapshot's cached tree and
-/// falling back to a direct reparse when it is unavailable or stale. `.bib` files have
-/// no LaTeX structure to fold (the LaTeX parser does not apply), so they yield none.
 fn compute_folding(
     snapshot: &Analysis,
     path: &Path,
@@ -5044,16 +4585,12 @@ fn compute_folding(
     }));
     match cached {
         Ok(Some(ranges)) => ranges,
-        // Cache miss, stale snapshot, or a cancelled read: reparse the buffer.
         Ok(None) | Err(_) => {
             folding::folding_ranges(&SyntaxNode::new_root(parse(text).green), &idx)
         }
     }
 }
 
-/// Compute selection ranges for a [`WorkerJob::SelectionRange`] on the read pool and
-/// reply with a `Vec<SelectionRange>` (one chain per input position). Mirrors
-/// [`run_folding`].
 #[allow(clippy::too_many_arguments)]
 fn run_selection_range(
     snapshot: &Analysis,
@@ -5069,10 +4606,6 @@ fn run_selection_range(
     out_tx.respond(Response::new_ok(id, result));
 }
 
-/// Compute the LaTeX expand-selection chains for each cursor in `positions`, preferring
-/// the snapshot's cached tree and falling back to a direct reparse when it is
-/// unavailable or stale. `.bib` files have no LaTeX structure (the LaTeX parser does not
-/// apply), so they yield an empty range per position. Mirrors [`compute_folding`].
 fn compute_selection_range(
     snapshot: &Analysis,
     path: &Path,
@@ -5103,7 +4636,6 @@ fn compute_selection_range(
     }));
     match cached {
         Ok(Some(ranges)) => ranges,
-        // Cache miss, stale snapshot, or a cancelled read: reparse the buffer.
         Ok(None) | Err(_) => selection_range::selection_ranges(
             &SyntaxNode::new_root(parse(text).green),
             &idx,
@@ -5112,8 +4644,6 @@ fn compute_selection_range(
     }
 }
 
-/// Compute document links for a [`WorkerJob::DocumentLink`] on the read pool and
-/// reply to `id`. Mirrors [`run_folding`].
 #[allow(clippy::too_many_arguments)]
 fn run_document_link(
     snapshot: &Analysis,
@@ -5148,7 +4678,7 @@ fn compute_document_link(
     let idx = text.line_index();
     let base_dir = path.parent();
     // The installed-tree index for the system-package fallback. Built lazily on first
-    // use (this read-pool thread), empty when scanning is disabled — either way the
+    // use (this read-pool thread), empty when scanning is disabled -- either way the
     // local `base_dir` resolution runs first and unchanged.
     let index = crate::project::texmf::global_index(texmf);
     let targets = salsa::Cancelled::catch(AssertUnwindSafe(|| {
@@ -5371,11 +4901,7 @@ fn document_aux(
     selection.aux_data(snapshot, resolution, build)
 }
 
-/// Convert an [`OutlineItem`] tree into an LSP [`DocumentSymbol`], mapping byte
-/// ranges through the (encoding-aware) [`LineIndex`].
-/// Map an [`OutlineSymbol`] to its LSP [`SymbolKind`]. Shared by the per-file
-/// `documentSymbol` ([`to_document_symbol`]) and project-wide `workspace/symbol`
-/// ([`run_workspace_symbols`]) outputs so the two never drift.
+/// Use the same LSP symbol kinds in the document and workspace outlines.
 fn outline_symbol_kind(kind: OutlineSymbol) -> SymbolKind {
     match kind {
         OutlineSymbol::Section => SymbolKind::MODULE,
@@ -5388,12 +4914,9 @@ fn outline_symbol_kind(kind: OutlineSymbol) -> SymbolKind {
     }
 }
 
-/// Enrichment from the compile's `.aux` (when one exists): a section name gets its
-/// toc number prefixed (`"1.2 Intro"`), a label its `\newlabel` number as
-/// `detail`, and a float/theorem its child label's number as `detail`. Section
-/// matching consumes toc entries in document order (`toc_cursor`) against
-/// whitespace-normalized titles, so a macro-heavy title that fails to match
-/// degrades to its plain, numberless name.
+/// Match sections against whitespace-normalized table-of-contents entries
+/// in document order. If a compiled title cannot be matched, keep the
+/// source title without a number.
 #[allow(deprecated)] // `DocumentSymbol::deprecated` is a required struct field.
 fn to_document_symbol(
     item: &OutlineItem,
@@ -5417,7 +4940,6 @@ fn to_document_symbol(
                 detail = aux.labels.get(item.name.as_str()).cloned();
             }
             OutlineSymbol::Float | OutlineSymbol::Theorem => {
-                // The float's own number is exactly its child label's.
                 detail = item
                     .children
                     .iter()
@@ -5460,7 +4982,6 @@ fn next_toc_number(aux: &AuxData, title: &str, cursor: &mut usize) -> Option<Str
     entry.number.clone()
 }
 
-/// Strip all whitespace for toc-title comparison.
 fn normalize_toc_title(title: &str) -> String {
     title.chars().filter(|c| !c.is_whitespace()).collect()
 }
@@ -5484,15 +5005,6 @@ fn bib_to_document_symbol(item: &BibOutlineItem, idx: &LineIndex) -> DocumentSym
     }
 }
 
-/// Build completion items for a [`WorkerJob::Completion`] on the read pool and
-/// reply with a [`CompletionResponse`].
-///
-/// Fast path: reuse the snapshot's cached tree + the `document_signatures` /
-/// `semantic_model` queries when the tracked buffer still matches `text`. On a
-/// racing write (`salsa::Cancelled`), a stale snapshot, or a cache miss, reparse
-/// the captured `text` and recompute the signatures/model directly. Best-effort —
-/// like symbols, a parse error does not suppress completion (the tree is
-/// error-tolerant).
 #[allow(clippy::too_many_arguments)]
 fn run_completion(
     snapshot: &Analysis,
@@ -5504,7 +5016,6 @@ fn run_completion(
     supports_label_details: bool,
     out_tx: &WorkerSender,
 ) {
-    // The salsa-key path is derived from the URI (the same mapping `on_completion` uses).
     let path = uri_to_path(uri);
     // The `[texmf]` config is threaded down; the installed-tree index is resolved
     // *only* when the cursor is in a package/class argument (see
@@ -5525,10 +5036,6 @@ fn run_completion(
     out_tx.respond(Response::new_ok(id, result));
 }
 
-/// Resolve a highlighted [`CompletionItem`] on the read pool, attaching lazy
-/// signature/citation detail (see [`completion_resolve`]) and replying to `id`. A
-/// racing write (snapshot cancellation) replies with the item unchanged — the
-/// client keeps the un-enriched item, never an error.
 fn run_completion_resolve(
     snapshot: &Analysis,
     id: RequestId,
@@ -5564,8 +5071,7 @@ fn compute_completion(
     compute_tex_completion(snapshot, uri, path, text, offset, texmf)
 }
 
-/// Bib completion: a fresh parse + model (sub-ms, and there is no cached bib tree
-/// query) drives the bib classifier and candidate builder.
+/// Parse the captured text directly to classify incomplete BibTeX input.
 fn compute_bib_completion(text: &str, offset: usize) -> Vec<CompletionItem> {
     let root = bib_parse(text).syntax();
     let ctx = classify_bib_context(&root, offset);
@@ -5707,7 +5213,7 @@ fn reparse_tex_completion(
 }
 
 /// Cite-key candidates: every entry in the citing file's bibliography namespace,
-/// deduped by folded key (first definer wins). The list is *not* prefix-filtered —
+/// deduped by folded key (first definer wins). The list is *not* prefix-filtered --
 /// each item carries a `filterText` of key + title + authors, so the client filters
 /// on any of those fields (LaTeX Workshop's `citation.filterText`). Mirrors
 /// [`resolve_citation_locations`] but collects all entries rather than matching a target.
@@ -5808,7 +5314,6 @@ fn glossary_completion_items(
         .collect()
 }
 
-/// Map a neutral [`BibCompletionCandidate`] onto an `lsp_types::CompletionItem`.
 fn bib_candidate_to_item(candidate: BibCompletionCandidate) -> CompletionItem {
     let kind = match candidate.kind {
         BibCandidateKind::EntryType => CompletionItemKind::STRUCT,
@@ -5822,8 +5327,6 @@ fn bib_candidate_to_item(candidate: BibCompletionCandidate) -> CompletionItem {
     }
 }
 
-/// Describe the command/environment, `\cite` key, or `\label`/`\ref` key under the
-/// cursor and reply with a [`Hover`] (or `null` when nothing resolves).
 #[allow(clippy::too_many_arguments)]
 fn run_hover(
     snapshot: &Analysis,
@@ -5840,20 +5343,9 @@ fn run_hover(
     out_tx.respond(Response::new_ok(id, result));
 }
 
-/// Locate the cursor file's compiled PDF, launch the configured viewer at
-/// `line`, and reply with the resulting status.
-///
-/// The document root is the first of: `[build] root`, the label namespace's
-/// `\documentclass`/`\begin{document}` member ([`inferred_document_scope`]), or the file
-/// itself. `%f` stays the *cursor's* file throughout — SyncTeX indexes per input
-/// file — while `%p` is the *root's* PDF, which is the whole reason the root
-/// matters here.
-///
-/// The PDF must exist. Without that check a stale or never-built project would
-/// launch a viewer onto nothing, and the client would have no way to say so;
-/// with it, `Failure` is a signal the editor can turn into "build the document
-/// first". Reading one directory entry is the same class of environment access
-/// the `.aux` freshness check already performs.
+/// Give the viewer the cursor's source file and the root's PDF. SyncTeX
+/// indexes individual input files. Check that the PDF exists so a client
+/// can prompt the user to build it before launching the viewer.
 #[allow(clippy::too_many_arguments)]
 fn run_forward_search(
     snapshot: &Analysis,
@@ -5902,8 +5394,6 @@ fn run_forward_search(
     out_tx.respond(Response::new_ok(id, result));
 }
 
-/// Describe the command/environment whose argument the cursor is typing in and
-/// reply with a `SignatureHelp` (or `null` when nothing resolves).
 #[allow(clippy::too_many_arguments)]
 fn run_signature_help(
     snapshot: &Analysis,
@@ -5920,8 +5410,6 @@ fn run_signature_help(
     out_tx.respond(Response::new_ok(id, result));
 }
 
-/// Resolve the `\ref`/`\cite` under the cursor and reply with the matching
-/// definition [`Location`]s (always an array — empty when nothing resolves).
 #[allow(clippy::too_many_arguments)]
 fn run_goto_definition(
     snapshot: &Analysis,
@@ -5939,8 +5427,6 @@ fn run_goto_definition(
     out_tx.respond(Response::new_ok(id, result));
 }
 
-/// Resolve the label/key under the cursor and reply with every use [`Location`]
-/// across its namespace (always an array — empty when nothing resolves).
 #[allow(clippy::too_many_arguments)]
 fn run_references(
     snapshot: &Analysis,
@@ -5957,12 +5443,6 @@ fn run_references(
     out_tx.respond(Response::new_ok(id, result));
 }
 
-/// Resolve the label/cite key under the cursor and reply with its key-token range +
-/// placeholder, or `null` when the cursor isn't on a renameable key. The narrow
-/// `key_range` (not the whole-command range) is what anchors the client's rename UI.
-/// Resolve the cross-reference key under the cursor and reply with every same-key
-/// occurrence in the buffer as `DocumentHighlight`s (an empty array when nothing
-/// resolves), sent directly to the transport writer.
 fn run_document_highlight(
     snapshot: &Analysis,
     id: RequestId,
@@ -5994,9 +5474,6 @@ fn run_prepare_rename(
     out_tx.respond(Response::new_ok(id, result));
 }
 
-/// Resolve the label/cite key under the cursor and reply with the project-wide
-/// [`WorkspaceEdit`] renaming it (definition and every referencing command), or
-/// `null` when nothing resolves or the new name is rejected.
 #[allow(clippy::too_many_arguments)]
 fn run_rename(
     snapshot: &Analysis,
@@ -6079,12 +5556,8 @@ fn compute_change_environment(
     computed.ok().flatten()
 }
 
-/// What the cursor points at inside a `.tex` buffer: the keys whose command range
-/// covers the offset. Refs and citations are kept distinct so each resolves against
-/// its own namespace (labels vs. bibliography). A multi-key list command
-/// (`\cref{a,b}`, `\cite{a,b}`) shares one range, so every key at that offset is
-/// returned and resolved — per-key sub-ranges are deferred (see
-/// [`crate::semantic::label::LabelRef::range`]).
+/// Keep label and citation keys distinct because they resolve in separate
+/// namespaces. A cursor on a list command can target all its keys.
 #[derive(Debug)]
 enum CursorTarget {
     Labels(Vec<SmolStr>),
@@ -6166,7 +5639,7 @@ fn compute_goto_definition(
         }
         // Fall back to a file-referencing argument
         // (include/package/class/bib/graphics) under the cursor, jumping to the
-        // resolved on-disk target — the same resolution the document-link path uses,
+        // resolved on-disk target -- the same resolution the document-link path uses,
         // so a system package resolves through the TEXMF index too.
         file_target_under_cursor(&root, base_dir, offset, texmf)
     }));
@@ -6176,7 +5649,7 @@ fn compute_goto_definition(
 /// The go-to-definition file target under `offset`: the document link whose argument
 /// span covers the cursor, mapped to a whole-file [`Location`]. Reuses
 /// [`document_link::document_links`] (disk-aware and TEXMF-aware), so every command it
-/// resolves—`\input`, `\usepackage`, `\includegraphics`, …—becomes navigable. Empty
+/// resolves--`\input`, `\usepackage`, `\includegraphics`, ...--becomes navigable. Empty
 /// when the cursor is not on a resolvable file argument.
 fn file_target_under_cursor(
     root: &SyntaxNode,
@@ -6223,7 +5696,7 @@ fn reference_under_cursor(model: &SemanticModel, offset: usize) -> Option<Cursor
 
 /// Compute every use location for a find-references at `position`. The inverse of
 /// [`compute_goto_definition`]: resolves a label/key (from a `\ref`/`\cite` use,
-/// a `\label` definition, or — in a `.bib` buffer — an `@entry` key) to all of its
+/// a `\label` definition, or -- in a `.bib` buffer -- an `@entry` key) to all of its
 /// `\ref`/`\cite` use sites across the namespace, falling back to command/
 /// environment *name* occurrences ([`name_reference_locations`]) when the cursor
 /// is not on a key. The cursor's own buffer is read off the cached tree when
@@ -6244,7 +5717,7 @@ fn compute_references(
     let computed = salsa::Cancelled::catch(AssertUnwindSafe(|| {
         let (resolution, citations) = snapshot.resolve_project();
 
-        // `.bib` origin: the `@entry` key under the cursor → its `\cite` uses. A
+        // `.bib` origin: the `@entry` key under the cursor -> its `\cite` uses. A
         // `.bib` path is not keyed in the citation `component_of`, so resolution
         // goes through `bib_citers`.
         if file_kind_for(path) == FileKind::Bib {
@@ -6310,7 +5783,7 @@ fn compute_references(
                 ),
             };
         }
-        // Not a key: a command or environment *name* under the cursor — a pure
+        // Not a key: a command or environment *name* under the cursor -- a pure
         // occurrence search across the macro namespace, ungated (built-ins included;
         // only *rename* is gated to user-defined names).
         let sites = scan_definition_sites(&root);
@@ -6331,7 +5804,7 @@ fn compute_references(
 }
 
 /// Every occurrence of a command/environment name across `origin`'s macro
-/// namespace — the name-based tier of [`compute_references`]. Command occurrences
+/// namespace -- the name-based tier of [`compute_references`]. Command occurrences
 /// are full `\name` token ranges (definition-site names included: the `\mycmd` in
 /// `\newcommand{\mycmd}` is itself a `CONTROL_WORD`, filtered out by range equality
 /// against its [`DefSite`] unless `include_declaration`). Environment occurrences
@@ -6440,7 +5913,7 @@ fn references_target_under_cursor(model: &SemanticModel, offset: usize) -> Optio
 
 /// The renameable key whose **key-token** range (not the whole-command range)
 /// covers `offset`: a `\ref`/`\cite` use or a `\label` definition. Keyed on
-/// `key_range` so the cursor must sit on the key itself — a position on the command
+/// `key_range` so the cursor must sit on the key itself -- a position on the command
 /// word, the braces, or a sibling key in a `\cref{a,b}` resolves to `None`, which is
 /// what makes `prepareRename` decline outside a key. Precedence mirrors
 /// [`reference_under_cursor`] (refs, then citations, then label defs); the spans are
@@ -6483,7 +5956,7 @@ fn rename_target_under_cursor(model: &SemanticModel, offset: usize) -> Option<Re
 /// The name spans to highlight when the cursor at byte `offset` sits on a
 /// `\begin{env}` or `\end{env}` delimiter: both paired names of the enclosing
 /// `ENVIRONMENT` (or just the begin's when the environment is unclosed). Purely
-/// syntactic — the parser already pairs begin/end structurally. Empty when the
+/// syntactic -- the parser already pairs begin/end structurally. Empty when the
 /// cursor isn't inside a `BEGIN`/`END` node (a cursor in the body walks up to the
 /// `ENVIRONMENT` without passing through `BEGIN`/`END`, so it resolves to nothing).
 /// A stray `\end` (no `ENVIRONMENT` parent) self-highlights.
@@ -6515,16 +5988,10 @@ fn environment_pair_ranges(root: &SyntaxNode, offset: usize) -> Vec<TextRange> {
     }
 }
 
-/// The change-environment target at byte `offset`: the *innermost* `ENVIRONMENT`
-/// node containing the cursor (anywhere in the body or on either delimiter — the
-/// refactor names the environment "around the cursor", unlike
-/// [`environment_pair_ranges`]'s delimiter-only gate), as its current begin name
-/// plus the name spans to rewrite. The parser's structural pairing is
-/// authoritative: an unclosed environment rewrites just its `\begin` name, and a
-/// mismatched-but-paired `\end` is rewritten too (making the pair consistent).
-/// Correctness-only (tenet #1): when any paired delimiter's name is not a plain
-/// token run (so a textual rewrite could corrupt it), decline the whole edit
-/// rather than rewrite half a pair.
+/// Select the innermost environment at the cursor. Use the parser's
+/// pairing so an unclosed environment still has a target and a mismatched
+/// pair can be repaired. Skip the edit if either delimiter's name cannot
+/// be rewritten as plain text.
 fn environment_change_target(root: &SyntaxNode, offset: usize) -> Option<(String, Vec<TextRange>)> {
     use crate::ast::AstNode;
 
@@ -6550,26 +6017,10 @@ fn environment_change_target(root: &SyntaxNode, offset: usize) -> Option<(String
     (!ranges.is_empty()).then_some((old_name, ranges))
 }
 
-/// Compute the `prepareRename` range + placeholder at `position`: the key-token span
-/// under the cursor and its current text. Reads the cached model when current, else a
-/// fresh parse (the same guard as [`compute_references`]); a `.bib` cursor resolves
-/// to its `@entry` key. `None` when the cursor isn't on a renameable key.
-/// Compute the document highlights for `position`. Two cases, tried in order:
-///
-/// - **Cross-reference key** under the cursor (a `\ref`/`\cite` use or a `\label`
-///   definition): every same-key occurrence in the *same* buffer. Single-file, so no
-///   project resolution — the `\label` definition shades as
-///   [`DocumentHighlightKind::WRITE`] and every `\ref`/`\cite` use as
-///   [`DocumentHighlightKind::READ`]. Strict key gating (via
-///   [`rename_target_under_cursor`]): a cursor on the command word, the braces, or a
-///   sibling key in `\cref{a,b}` highlights nothing for that key.
-/// - **Environment delimiter** under the cursor (a `\begin{env}`/`\end{env}`): the
-///   matching pair's name spans, shaded [`DocumentHighlightKind::TEXT`] (via
-///   [`environment_pair_ranges`]).
-///
-/// The two positions are disjoint (a key sits in a command `GROUP`, a name in a
-/// `BEGIN`/`END` `NAME_GROUP`), so key-first ordering is behavior-preserving.
-/// `.bib` buffers yield no highlights (an `@entry` key has no in-file uses).
+/// Highlight the paired delimiter names or the occurrences of one reference
+/// key within the buffer. A multi-key argument uses the key token under the
+/// cursor. A label definition is a write and a use is a read. BibTeX entries
+/// have no in-buffer uses to highlight.
 fn compute_document_highlight(
     snapshot: &Analysis,
     path: &Path,
@@ -6680,7 +6131,7 @@ fn compute_prepare_rename(
             return Some((lsp_range(&idx, target.span), target.placeholder.to_string()));
         }
         // Not a key: a command or environment name, gated to user-defined names
-        // (a project definition site must exist — renaming `\textbf` or
+        // (a project definition site must exist -- renaming `\textbf` or
         // `verbatim` over a partial namespace view is a footgun).
         let sites = scan_definition_sites(&root);
         let target = name_refs::name_target_under_cursor(&root, offset, &sites)?;
@@ -6693,8 +6144,8 @@ fn compute_prepare_rename(
 }
 
 /// The user-defined rename gate: `target` is renameable when a matching
-/// definition site exists in `origin`'s macro namespace, or — for an
-/// untracked/stale cursor buffer the namespace walk cannot see — in the buffer's
+/// definition site exists in `origin`'s macro namespace, or -- for an
+/// untracked/stale cursor buffer the namespace walk cannot see -- in the buffer's
 /// own scanned sites (`own_sites`, the conservative degradation). This is
 /// deliberately the *user tier* only: built-in and CWL names never pass, so
 /// `\alpha` and `verbatim` decline. References stay ungated.
@@ -6718,9 +6169,9 @@ fn name_rename_allowed(
     !name_definition_sites(snapshot, packages, origin, target).is_empty()
 }
 
-/// Compute the [`WorkspaceEdit`] renaming the key — or, in the name-based fallback
-/// tier, the user-defined command/environment name — under the cursor to `new_name`
-/// across its namespace — the write mirror of [`compute_references`]. Rewrites only
+/// Compute the [`WorkspaceEdit`] renaming the key -- or, in the name-based fallback
+/// tier, the user-defined command/environment name -- under the cursor to `new_name`
+/// across its namespace -- the write mirror of [`compute_references`]. Rewrites only
 /// the per-key `key_range` of each occurrence (so a sibling key in `\cref{a,b}` is
 /// untouched), always including the definition. Best-effort: every occurrence in the
 /// *visible* namespace is rewritten (an unresolved/dynamic `\input` may hide a use we
@@ -6796,7 +6247,7 @@ fn compute_rename(
         match target.kind {
             NameKind::Command => {
                 // The placeholder is the bare name, but a typed `\newname` is
-                // accepted too — strip one leading backslash so both agree.
+                // accepted too -- strip one leading backslash so both agree.
                 let bare = new_name.strip_prefix('\\').unwrap_or(new_name);
                 if !is_valid_command_name(bare, &target.name) {
                     return HashMap::new();
@@ -6901,7 +6352,7 @@ fn reference_label_locations(
 
 /// Every `\cite`-family use of `names` across `origin`'s citation namespace, plus
 /// the bibliography `@entry` definitions when `include_declaration`. Use sites
-/// live in `.tex` members — `bib_citers` for a `.bib` origin (whose path is not
+/// live in `.tex` members -- `bib_citers` for a `.bib` origin (whose path is not
 /// keyed in the citation `component_of`), else `namespace_members`. The
 /// declaration is the cursor's own entry (`decl_for_bib`) for a `.bib` origin, or
 /// [`resolve_citation_locations`] for a `.tex` origin.
@@ -6988,7 +6439,7 @@ fn resolve_label_locations(
     dedup_locations(locations)
 }
 
-/// For each `\cite` key, the `@entry{key,…}` sites in the `.bib` files of the
+/// For each `\cite` key, the `@entry{key,...}` sites in the `.bib` files of the
 /// citation namespace: `citations.bib_definers` gives the analyzed bibliographies,
 /// each `bib_semantic_model` the matching `Entry.key_range` (case-insensitive, as
 /// BibTeX folds key case).
@@ -7035,7 +6486,6 @@ fn dedup_locations(locations: Vec<Option<Location>>) -> Vec<Location> {
         .collect()
 }
 
-/// Convert a byte [`TextRange`] to an LSP [`Range`] via `idx`.
 fn lsp_range(idx: &LineIndex, range: TextRange) -> Range {
     byte_range_to_lsp(idx, usize::from(range.start()), usize::from(range.end()))
 }
@@ -7257,11 +6707,11 @@ fn key_rename_edits(
 }
 
 /// Every `\name` occurrence across `origin`'s macro namespace rewritten to the bare
-/// `new_name` — the rename mirror of the command arm of
+/// `new_name` -- the rename mirror of the command arm of
 /// [`name_reference_locations`]. Each edit rewrites the token's name span *behind*
 /// the backslash ([`name_refs::strip_backslash`]), leaving the `\` byte untouched.
 /// Definition-site names (`\newcommand{\name}`, `\def\name`) are themselves
-/// `CONTROL_WORD` tokens, so the occurrence walk rewrites them too — no separate
+/// `CONTROL_WORD` tokens, so the occurrence walk rewrites them too -- no separate
 /// definition pass. Letter-globbing safety is by construction: the old token only
 /// lexed as `\name` because the next byte is a non-letter, and
 /// [`is_valid_command_name`] keeps the new name letters-only, so the new control
@@ -7301,7 +6751,7 @@ fn rename_command_edits(
 
 /// Every `\begin{name}`/`\end{name}` occurrence across `origin`'s macro namespace,
 /// plus every `\newenvironment{name}`-family definition name, rewritten to
-/// `new_name` — the rename mirror of the environment arm of
+/// `new_name` -- the rename mirror of the environment arm of
 /// [`name_reference_locations`]. Name-based, not pair-based: an unbalanced
 /// `\begin` is still renamed. The definition names come from
 /// [`name_definition_sites`], since the `\begin`/`\end` walk cannot see them.
@@ -7342,7 +6792,6 @@ fn rename_environment_edits(
     changes
 }
 
-/// Append a `key_range → new_name` [`TextEdit`] to `uri`'s edit list.
 fn push_edit(
     changes: &mut HashMap<Uri, Vec<TextEdit>>,
     uri: &Uri,
@@ -7373,7 +6822,7 @@ fn finalize_rename(mut changes: HashMap<Uri, Vec<TextEdit>>) -> Option<Workspace
 
 /// Whether `new_name` is a safe replacement key: non-empty after trimming and free of
 /// characters that would break the surface syntax or the comma key-list split (so an
-/// applied rename can never introduce a parse/format error). Conservative — a few
+/// applied rename can never introduce a parse/format error). Conservative -- a few
 /// exotic-but-legal key characters are rejected rather than risk a corrupt edit.
 fn is_valid_key(new_name: &str) -> bool {
     !new_name.trim().is_empty()
@@ -7389,7 +6838,7 @@ fn is_valid_key(new_name: &str) -> bool {
 /// stripped): non-empty ASCII letters, plus `@`/`_`/`:` only when `old_name`
 /// already used that character. The old token lexing as one `CONTROL_WORD` proves
 /// every occurrence site is inside the right letter-mode region (`\makeatletter`
-/// for `@`, expl3 for `_`/`:`), so the new name re-lexes identically there — while
+/// for `@`, expl3 for `_`/`:`), so the new name re-lexes identically there -- while
 /// a plain name never gains `@`, which would mis-lex in ordinary text. Letters-only
 /// also preserves the token boundary at every occurrence (a control word ends at
 /// the first non-letter, exactly where the old one did).
@@ -7489,9 +6938,6 @@ fn candidate_to_item(candidate: CompletionCandidate, file: Option<&Path>) -> Com
                 name: candidate.label.clone(),
                 file: file.to_path_buf(),
             },
-            // A package/class name carries no resolvable signature (yet); a future
-            // description payload would attach here. Colors and TikZ libraries are
-            // likewise static labels with nothing to resolve lazily.
             CandidateKind::Variable
             | CandidateKind::Constant
             | CandidateKind::Label
@@ -7513,7 +6959,7 @@ fn candidate_to_item(candidate: CompletionCandidate, file: Option<&Path>) -> Com
     }
 }
 
-/// File-path candidates for a `\includegraphics`/`\input`/… argument: read the
+/// File-path candidates for a `\includegraphics`/`\input`/... argument: read the
 /// directory the partial path points into (relative to the document's on-disk
 /// directory) and offer matching files (by [`FileArgKind`] extension) and
 /// subdirectories. Empty for an unsaved buffer (no `file://` path) or an
@@ -7571,7 +7017,7 @@ fn file_completion_items(uri: &Uri, prefix: &str, kind: FileArgKind) -> Vec<Comp
 /// ([`package_metadata`](crate::semantic::completion::package_metadata)) as `detail`,
 /// and `sortText` is assigned by final position so the client preserves the tiering
 /// instead of re-sorting alphabetically. An empty `texmf` simply skips the middle
-/// tier (the pre-index behavior).
+/// tier.
 fn package_completion_items(
     uri: &Uri,
     prefix: &str,
@@ -7582,7 +7028,6 @@ fn package_completion_items(
 ) -> Vec<CompletionItem> {
     let mut seen = std::collections::HashSet::new();
     let mut items: Vec<CompletionItem> = Vec::new();
-    // Tier 1: local files (offered as stems).
     for file_item in file_completion_items(uri, prefix, kind) {
         // A directory can't be a package/class *name*; only files, as stems.
         if file_item.kind != Some(CompletionItemKind::FILE) {
@@ -7597,8 +7042,7 @@ fn package_completion_items(
             });
         }
     }
-    // Tier 2: the installed set (what the user actually has), prefix-filtered here
-    // (the baked tier filters inside `candidates`).
+    // Filter the installed set here because it can contain thousands of names.
     let installed = match kind {
         FileArgKind::Class => texmf.cls_stems(),
         _ => texmf.sty_stems(),
@@ -7612,7 +7056,6 @@ fn package_completion_items(
             });
         }
     }
-    // Tier 3: the baked all-of-CTAN name list.
     let ctx = CompletionContext::PackageName {
         prefix: prefix.to_string(),
         kind,
@@ -7658,7 +7101,7 @@ fn has_extension(name: &str, exts: &[&str]) -> bool {
 
 /// Convert a `file://` document URI to a filesystem path, percent-decoding the
 /// path. Returns `None` for a non-`file` scheme (an in-memory/unsaved buffer),
-/// so file-path completion simply yields nothing there. Minimal by design — local
+/// so file-path completion simply yields nothing there. Minimal by design -- local
 /// `file:///abs/path` URIs only; no `file://host/...` authority handling (rare for
 /// editor documents) and no new dependency.
 fn uri_to_fs_path(uri: &Uri) -> Option<PathBuf> {
@@ -7682,7 +7125,7 @@ fn uri_to_fs_path(uri: &Uri) -> Option<PathBuf> {
 ///
 /// A URI always spells separators `/`; a Windows filesystem path spells them
 /// `\`. `Path` compares and hashes by component, so the two forms are already
-/// interchangeable as *keys* — but the spelling leaks wherever a decoded path is
+/// interchangeable as *keys* -- but the spelling leaks wherever a decoded path is
 /// rendered back to text. Forward search is where that bites: `%f` comes off the
 /// document URI while `%p` is built from a root discovered on disk, so a viewer
 /// received one of each. Normalize at the one decode point so they cannot
@@ -7699,7 +7142,7 @@ fn native_separators(path: &str) -> std::borrow::Cow<'_, str> {
     std::borrow::Cow::Borrowed(path)
 }
 
-/// Strip the leading slash of a Windows drive-letter path (`/C:/dir` → `C:/dir`),
+/// Strip the leading slash of a Windows drive-letter path (`/C:/dir` -> `C:/dir`),
 /// leaving any other path (including Unix absolute paths) untouched. Recognizes a
 /// single ASCII-letter drive followed by `:` and a separator or the end.
 fn strip_drive_letter_slash(path: &str) -> &str {
@@ -7714,7 +7157,7 @@ fn strip_drive_letter_slash(path: &str) -> &str {
     }
 }
 
-/// Percent-decode a URI path component (`%20` → space, …), leaving any malformed
+/// Percent-decode a URI path component (`%20` -> space, ...), leaving any malformed
 /// escape verbatim. ASCII-oriented but UTF-8-safe for well-formed input.
 fn percent_decode(s: &str) -> String {
     let bytes = s.as_bytes();
@@ -7738,7 +7181,7 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// Build a `file://` URI from a filesystem path — the inverse of [`uri_to_fs_path`],
+/// Build a `file://` URI from a filesystem path -- the inverse of [`uri_to_fs_path`],
 /// for the `Location`s a go-to-definition reply carries. Normalizes separators to
 /// `/`, ensures a leading `/` (so a Windows `C:\dir` becomes `file:///C:/dir`), and
 /// percent-encodes path bytes that are not URI path characters (spaces, etc.).
@@ -7754,7 +7197,7 @@ fn path_to_uri(path: &Path) -> Option<Uri> {
 
 /// Percent-encode a filesystem path for use in a `file://` URI, leaving the path
 /// structure (`/`), a Windows drive colon (`:`), and the URI-unreserved set
-/// (`A–Z a–z 0–9 - . _ ~`) intact and escaping everything else (e.g. a space →
+/// (`A-Z a-z 0-9 - . _ ~`) intact and escaping everything else (e.g. a space ->
 /// `%20`). The dual of [`percent_decode`].
 fn percent_encode_path(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
@@ -7777,10 +7220,6 @@ fn percent_encode_path(s: &str) -> String {
     }
     out
 }
-
-// ---------------------------------------------------------------------------
-// Small helpers (unchanged from the single-threaded MVP).
-// ---------------------------------------------------------------------------
 
 /// Send a `publishDiagnostics` notification.
 fn send_diagnostics(
@@ -8081,8 +7520,6 @@ mod tests {
         };
         let idx = LineIndex::with_encoding("\\bf x", PositionEncoding::Utf16);
 
-        // LaTeX arm (link_docs = true): the code deep-links the rule's reference
-        // anchor, and the tag still rides along.
         let latex = lint_to_lsp(&idx, d(), true, Path::new("x.tex"));
         assert_eq!(
             latex.code_description.map(|c| c.href.to_string()),
@@ -8090,8 +7527,6 @@ mod tests {
         );
         assert_eq!(latex.tags, Some(vec![DiagnosticTag::DEPRECATED]));
 
-        // Bib arm (link_docs = false): the rule id is still the `code`, but with
-        // no doc link (bib rules aren't catalogued yet).
         let bib = lint_to_lsp(&idx, d(), false, Path::new("x.tex"));
         assert!(bib.code_description.is_none());
         assert_eq!(
@@ -8157,7 +7592,7 @@ mod tests {
             uri_to_fs_path(&uri("file:///C:/Users/me/main.tex")),
             Some(PathBuf::from("C:/Users/me/main.tex"))
         );
-        // Non-file scheme (unsaved buffer) → no path.
+        // Non-file scheme (unsaved buffer) -> no path.
         assert_eq!(uri_to_fs_path(&uri("untitled:Untitled-1")), None);
     }
 
@@ -8218,11 +7653,10 @@ mod tests {
         let b = uri("file:///b.tex");
         let mut pending = HashMap::new();
         pending.insert(b, 9);
-        // A's analyze is in flight; only B is queued → wait, never cancel A.
+        // A's analyze is in flight; only B is queued -> wait, never cancel A.
         assert_eq!(decide(Some((&a, 1)), &pending), DispatchAction::Wait);
     }
 
-    /// A ranged `didChange` content change, spelled the way a client sends it.
     fn ranged(start: (u32, u32), end: (u32, u32), text: &str) -> TextDocumentContentChangeEvent {
         TextDocumentContentChangeEvent {
             range: Some(Range {
@@ -8234,7 +7668,6 @@ mod tests {
         }
     }
 
-    /// A range-less content change: the whole-buffer replacement.
     fn whole(text: &str) -> TextDocumentContentChangeEvent {
         TextDocumentContentChangeEvent {
             range: None,
@@ -8243,12 +7676,8 @@ mod tests {
         }
     }
 
-    /// Apply `changes` to `old` and assert the reported chain is *exactly* the
-    /// transform that happened — the one property `parsed_document`'s replay
-    /// leans on (`reparse_edits` rejects a chain landing anywhere else, so a
-    /// violation costs a full parse per keystroke and is otherwise invisible).
-    ///
-    /// Returns the new text and the chain, for the caller's own assertions.
+    /// Replay the edit chain to catch offsets that would silently send the
+    /// incremental parser down the full parse path.
     fn assert_chain_round_trips(
         old: &str,
         encoding: PositionEncoding,
@@ -8320,7 +7749,7 @@ mod tests {
     }
 
     /// Every change after the first is expressed against the text its
-    /// predecessors produced — the shape `apply_edits` folds, and the reason the
+    /// predecessors produced -- the shape `apply_edits` folds, and the reason the
     /// chain is a `Vec` rather than a single spanning edit.
     #[test]
     fn apply_content_changes_chains_a_multi_change_batch() {
@@ -8367,7 +7796,6 @@ mod tests {
     fn apply_content_changes_reports_an_empty_batch_as_an_empty_chain() {
         let (text, edits) = assert_chain_round_trips("x\n", PositionEncoding::Utf16, vec![]);
         assert_eq!(text, "x\n");
-        // Staging this appends nothing, which is right: nothing happened.
         assert_eq!(edits, Some(Vec::new()));
     }
 
@@ -8390,10 +7818,8 @@ mod tests {
         );
     }
 
-    /// CRLF is the hazard `TODO.md` records panache losing its whole feature to:
-    /// nothing here may assume a one-byte line terminator. The `\r` is a line's
-    /// content as far as byte offsets go, so a column at the line's end lands
-    /// before it.
+    /// A CRLF terminator occupies two bytes, even though its LSP boundary
+    /// is one line break.
     #[test]
     fn apply_content_changes_reports_offsets_across_crlf() {
         let (text, edits) = assert_chain_round_trips(
@@ -8440,24 +7866,12 @@ mod tests {
         }
     }
 
-    /// An edit that lands *on* a `\r\n` is where a patched line table is most
-    /// likely to go wrong, because the two bytes are one terminator and the edit
-    /// reads across the seam: deleting the `\n` leaves a bare `\r` that still
-    /// breaks, and both directions change the line count without either byte
-    /// moving. `TODO.md` records panache losing this whole feature on
-    /// Windows-authored files, so it is worth its own case rather than trusting
-    /// the unit oracle.
-    ///
-    /// Every test in this module is a patch oracle too — tests build in debug, so
-    /// `with_replacement`'s `debug_assert` rescans on each splice — but only this
-    /// one puts a CRLF under it.
+    /// Verify edits that join or split a CRLF terminator. The line count
+    /// can change even when one byte of the pair remains.
     #[test]
     fn apply_content_changes_edits_a_crlf_terminator() {
-        // Deleting a whole `\r\n` joins two lines. The pair can only be addressed
-        // as a whole: column 5 is the end of the visible line and `(1, 0)` is the
-        // start of the next, so there is no position *between* the `\r` and the
-        // `\n` — which is what `offset_at` promises and why the seam always moves
-        // as a unit from the client's side.
+        // LSP positions bound the whole CRLF pair. The end of line 0 and
+        // the start of line 1 cannot address a position between its bytes.
         let (text, edits) = assert_chain_round_trips(
             "alpha\r\nbeta\r\n",
             PositionEncoding::Utf16,
@@ -8513,7 +7927,7 @@ mod tests {
             "a𝕏b\nplain\n",
             PositionEncoding::Utf16,
             vec![
-                // After `a𝕏` — one UTF-16 unit for `a`, two for the astral char.
+                // After `a𝕏` -- one UTF-16 unit for `a`, two for the astral char.
                 ranged((0, 3), (0, 3), "\nnew"),
                 ranged((2, 0), (2, 5), "PLAIN"),
             ],
@@ -8576,7 +7990,7 @@ mod tests {
     /// A `file://` URI for `main.tex` inside `dir`.
     fn file_uri_in(dir: &Path) -> Uri {
         // Go through `path_to_uri` so the URI is well-formed on Windows too,
-        // where `dir.display()` yields `C:\…` (backslashes, no leading slash).
+        // where `dir.display()` yields `C:\...` (backslashes, no leading slash).
         path_to_uri(&dir.join("main.tex")).expect("file uri")
     }
 
@@ -8689,7 +8103,7 @@ mod tests {
     fn resolve_settings_builds_exclude_filter_for_sibling_discovery() {
         // The resolved exclude filter is what `Worker::seed_dir` feeds to
         // `collect_lint_files`, so verify it prunes a configured directory while
-        // keeping a normal sibling — the whole point of plumbing config into the
+        // keeping a normal sibling -- the whole point of plumbing config into the
         // worker.
         let dir = tempfile::tempdir().expect("tempdir");
         std::fs::write(dir.path().join("badness.toml"), "exclude = [\"vendor/\"]\n")
@@ -9124,21 +8538,21 @@ mod tests {
         let text = "\\label{a}\n\\ref{a}\n\\cite{k}\n";
         let model = SemanticModel::build(&SyntaxNode::new_root(parse(text).green));
 
-        // Inside `\ref{a}` → the label key `a`.
+        // Inside `\ref{a}` -> the label key `a`.
         let at_ref = offset_of(text, "\\ref{a}") + 5; // on the `a`
         match reference_under_cursor(&model, at_ref) {
             Some(CursorTarget::Labels(names)) => assert_eq!(names, vec![SmolStr::new("a")]),
             other => panic!("expected a label target, got {other:?}"),
         }
 
-        // Inside `\cite{k}` → the cite key `k`.
+        // Inside `\cite{k}` -> the cite key `k`.
         let at_cite = offset_of(text, "\\cite{k}") + 6; // on the `k`
         match reference_under_cursor(&model, at_cite) {
             Some(CursorTarget::Citations(names)) => assert_eq!(names, vec![SmolStr::new("k")]),
             other => panic!("expected a citation target, got {other:?}"),
         }
 
-        // On the `\label` definition (not a reference) → nothing to jump *from*.
+        // On the `\label` definition (not a reference) -> nothing to jump *from*.
         let at_label = offset_of(text, "\\label{a}") + 1;
         assert!(reference_under_cursor(&model, at_label).is_none());
     }
@@ -9349,9 +8763,9 @@ mod tests {
     fn path_to_uri_round_trips_through_uri_to_fs_path() {
         let p = PathBuf::from("/tmp/my dir/main.tex");
         let u = path_to_uri(&p).expect("a file path forms a URI");
-        // The space is percent-encoded in the URI text…
+        // The space is percent-encoded in the URI text...
         assert!(u.as_str().contains("%20"), "got {}", u.as_str());
-        // …and decodes back to the original filesystem path.
+        // ...and decodes back to the original filesystem path.
         assert_eq!(uri_to_fs_path(&u), Some(p));
     }
 

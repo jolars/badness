@@ -1,10 +1,10 @@
 //! Build the per-file label/reference model from the CST.
 //!
 //! A single whole-tree walk (mirror of `project::collect_include_edges`)
-//! collects `\label{…}` definitions, literal `label` options from curated
+//! collects `\label{...}` definitions, literal `label` options from curated
 //! environments, and the reference-command family, then a flat `resolve` pass
 //! matches refs to defs by name. Labels live in one document-global namespace,
-//! so there is no scope walk—resolution is a flat name match, not a scope-chain
+//! so there is no scope walk -- resolution is a flat name match, not a scope-chain
 //! resolution.
 
 use std::collections::HashSet;
@@ -70,7 +70,7 @@ pub fn build_with_declarations(
         if collect_key_command(&mut model, &command, &name, semantic_name) {
             continue;
         } else if pkgmeta::provides_kind(&name).is_some() {
-            // Package/class self-identification — first `\Provides…` wins (a file
+            // Package/class self-identification -- first `\Provides...` wins (a file
             // identifies itself once).
             if model.provides.is_none()
                 && let Some(decl) = pkgmeta::provides_from_command(&command)
@@ -417,7 +417,7 @@ pub fn ref_command(name: &str) -> Option<RefCommand> {
 
 /// The recognized glossary/acronym *definer* command for a control-word name, or
 /// `None`. The definition-side analog of [`ref_command`]; the key is always the
-/// first `{…}` group.
+/// first `{...}` group.
 pub(crate) fn glossary_definer(name: &str) -> Option<GlossaryDefKind> {
     Some(match name {
         "newglossaryentry"
@@ -432,7 +432,7 @@ pub(crate) fn glossary_definer(name: &str) -> Option<GlossaryDefKind> {
 
 /// The recognized color *definer* command for a control-word name, or `None`.
 /// The definition-side analog of [`glossary_definer`]: the newly defined color
-/// name is always the first `{…}` group (`\definecolor{name}{model}{spec}`,
+/// name is always the first `{...}` group (`\definecolor{name}{model}{spec}`,
 /// `\colorlet{name}{base}`).
 pub(crate) fn color_definer(name: &str) -> Option<ColorDefKind> {
     Some(match name {
@@ -443,8 +443,8 @@ pub(crate) fn color_definer(name: &str) -> Option<ColorDefKind> {
     })
 }
 
-/// Whether `name` is a glossary/acronym *reference* command whose first `{…}`
-/// group is an entry key (`\gls`, `\acrshort`, `\glsxtrfull`, …). Shared with the
+/// Whether `name` is a glossary/acronym *reference* command whose first `{...}`
+/// group is an entry key (`\gls`, `\acrshort`, `\glsxtrfull`, ...). Shared with the
 /// completion classifier (`crate::completion`), like [`ref_command`] and
 /// [`cite_command`], so the name set has a single source of truth. Unlike
 /// citations, every command here takes exactly **one** key per group (no comma
@@ -504,7 +504,7 @@ pub fn is_glossary_ref_command(name: &str) -> bool {
 }
 
 /// Whether `name` is a command whose arguments hold opaque keys, identifiers, or
-/// text rather than typeset math — the `\label`/`\ref`/`\cite`/`\gls`/color
+/// text rather than typeset math -- the `\label`/`\ref`/`\cite`/`\gls`/color
 /// families plus `\tag` (amsmath, text content) and `\hyperref` (key plus link
 /// text). The union of the family predicates above, kept here so the name sets
 /// stay single-sourced; shared with the linter's key-argument gate
@@ -524,7 +524,7 @@ pub fn key_argument_command(name: &str) -> bool {
 /// separated; otherwise the whole inner is one key (`\label`, single-key refs).
 /// Surrounding whitespace is trimmed (TeX ignores it around these keys) and empty
 /// keys are dropped. `inner_range` is the byte span of `inner`, so each key's range
-/// is sliced off it by offset — exact because trimming removes only single-byte
+/// is sliced off it by offset -- exact because trimming removes only single-byte
 /// ASCII whitespace.
 fn key_spans(inner: &str, inner_range: TextRange, split: bool) -> Vec<(&str, TextRange)> {
     let base = inner_range.start();

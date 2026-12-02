@@ -1,15 +1,15 @@
 //! Associate `.dtx` documentation prose with the macro/environment it documents.
 //!
-//! A `.dtx` brackets each documented entity with ltxdoc vocabulary — a `macro` or
-//! `environment` environment, or a `\DescribeMacro`/`\DescribeEnv` command — while
+//! A `.dtx` brackets each documented entity with ltxdoc vocabulary -- a `macro` or
+//! `environment` environment, or a `\DescribeMacro`/`\DescribeEnv` command -- while
 //! the implementation lives in a (usually nested) `macrocode` block. The parser
 //! represents documentation margins as `DOC_MARGIN` trivia rather than
 //! `DOC_COMMENT` nodes, so the association is resolved in the semantic layer.
 //!
-//! It mirrors [`outline`](super::outline): a single CST walk producing LSP-agnostic
+//! Like [`outline`](super::outline()), it uses a single CST walk producing LSP-agnostic
 //! [`DocAssociation`]s (byte ranges, no `lsp_types`), unit-testable without the
-//! language server. The ltxdoc set is static and standard, so — like the sectioning
-//! commands and `\label` in [`outline`](super::outline) — the constructs are
+//! language server. The ltxdoc set is static and standard, so -- like the sectioning
+//! commands and `\label` in [`outline`](super::outline()) -- the constructs are
 //! recognized by name rather than through a per-document signature scan.
 //!
 //! The implementation a documented macro brackets is found *structurally*: the code
@@ -29,9 +29,9 @@ use crate::syntax::{SyntaxKind, SyntaxNode};
 /// Which ltxdoc construct introduced the association.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DocKind {
-    /// A `\begin{macro}{\foo}…\end{macro}` documentation environment.
+    /// A `\begin{macro}{\foo}...\end{macro}` documentation environment.
     Macro,
-    /// A `\begin{environment}{name}…\end{environment}` documentation environment.
+    /// A `\begin{environment}{name}...\end{environment}` documentation environment.
     Environment,
     /// A `\DescribeMacro{\foo}` (or `\DescribeMacro\foo`) command.
     DescribeMacro,
@@ -49,15 +49,15 @@ pub struct DocAssociation {
     pub kind: DocKind,
     /// The full extent of the documenting construct.
     pub range: TextRange,
-    /// The name-argument sub-range to highlight on selection (always `⊆ range`).
+    /// The part of `range` to highlight on selection, covering the name argument.
     pub name_range: TextRange,
-    /// Ranges of the `macrocode`/`macrocode*` blocks nested inside the construct —
+    /// Ranges of the `macrocode`/`macrocode*` blocks nested inside the construct--
     /// the implementation it documents. Empty for `\DescribeMacro`/`\DescribeEnv`
     /// and for a prose-only `macro`/`environment` environment.
     pub code: Vec<TextRange>,
 }
 
-/// Collect every documentation↔code association in `root`, in document order.
+/// Collect every documentation<->code association in `root`, in document order.
 pub fn doc_associations(root: &SyntaxNode) -> Vec<DocAssociation> {
     let mut out = Vec::new();
     collect(root, &mut out);
@@ -125,8 +125,7 @@ fn collect_command(command: &SyntaxNode, out: &mut Vec<DocAssociation>) {
 
     // The braced form `\DescribeMacro{\foo}` carries the name as the first group;
     // the conventional braceless form `\DescribeMacro\foo` carries it as the next
-    // sibling command (control words are not greedily attached as arguments, so the
-    // macro is a sibling — AGENTS.md decision #8).
+    // sibling command because unbraced control words stay separate.
     if let Some(group) = nth_group(command, 0) {
         if let Some(name) = documented_name(&group, kind) {
             out.push(DocAssociation {
@@ -154,7 +153,7 @@ fn collect_command(command: &SyntaxNode, out: &mut Vec<DocAssociation>) {
 
 /// The documented name carried by a braced argument `group`: a macro's control word
 /// (re-prefixed with `\`) for the macro forms, or the trimmed literal for the
-/// environment forms. `None` when the argument is empty or holds nested macros —
+/// environment forms. `None` when the argument is empty or holds nested macros--
 /// matching [`outline`](super::outline)'s conservative `\label` handling.
 fn documented_name(group: &SyntaxNode, kind: DocKind) -> Option<String> {
     match kind {
@@ -173,7 +172,7 @@ fn documented_name(group: &SyntaxNode, kind: DocKind) -> Option<String> {
 }
 
 /// The flat literal text inside `group`, braces dropped. `None` if it holds a nested
-/// node (a `\macro`) or a parameter token (`#1`) — not a flat literal. Mirrors
+/// node (a `\macro`) or a parameter token (`#1`) -- not a flat literal. Mirrors
 /// [`crate::ast::nth_group_text`], which operates on a parent + index rather than a
 /// group node.
 fn group_inner_text(group: &SyntaxNode) -> Option<String> {

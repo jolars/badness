@@ -59,7 +59,7 @@ fn roundtrip_units() {
         // lex as single control words. Losslessness holds regardless of token kind.
         r"\ExplSyntaxOn\seq_new:N \g_@@_x_tl\ExplSyntaxOff\seq_new:N",
         // A `.ins` docstrip driver: plain `Document`-config code (no docstrip mode),
-        // so a `%<…>`-looking line and a commented-out `\generate` are ordinary
+        // so a `%<...>`-looking line and a commented-out `\generate` are ordinary
         // comments and must reconstruct byte-for-byte.
         "\\input docstrip.tex\n\\keepsilent\n%<*nonsense>\n\\generate{\\file{foo.sty}{\\from{foo.dtx}{package}}}\n% \\generate{\\file{x}{\\from{y}{z}}}\n\\endbatchfile\n",
     ];
@@ -145,7 +145,7 @@ fn roundtrip_dtx_units() {
 #[test]
 fn roundtrip_dtx_corpus() {
     // Optional: any `.dtx` files dropped into the corpus (e.g. from CTAN) must
-    // round-trip under the docstrip config. Absence is not a failure — unlike the
+    // round-trip under the docstrip config. Absence is not a failure -- unlike the
     // `.tex` corpus, this set may be empty until sources are vendored.
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/corpus");
     for entry in fs::read_dir(&dir).expect("read corpus dir") {
@@ -168,7 +168,7 @@ fn roundtrip_dtx_corpus() {
 /// declaration widens what is *recognized*, so it changes the tree's shape, and
 /// a shape change that dropped a byte would be invisible to every test that
 /// parses declaration-blind. `declared_alias.tex` is the corpus file whose two
-/// readings differ — commands blind, an `eqnarray` under the block below.
+/// readings differ -- commands blind, an `eqnarray` under the block below.
 #[test]
 fn roundtrip_declared_corpus_file() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/corpus/declared_alias.tex");
@@ -188,7 +188,7 @@ fn roundtrip_declared_corpus_file() {
         parsed.errors
     );
     // The two readings really are different trees, so the assertion above is not
-    // the blind one restated: the declaration pairs the two `\\bea … \\eea`
+    // the blind one restated: the declaration pairs the two `\\bea ... \\eea`
     // blocks, while blind only the literal `\\begin{bea}` is an environment.
     let environments = |root: &badness_parser::syntax::SyntaxNode| {
         root.descendants()

@@ -1,19 +1,10 @@
-//! A minimal fixed-size worker thread pool, modeled on rust-analyzer's
-//! `TaskPool`.
-//!
-//! The LSP keeps latency-sensitive reads (formatting, the parse-diagnostics
-//! read-phase) on a dedicated [`TaskPool`] sized to the machine's parallelism,
-//! off the single-writer worker thread.
-//!
-//! Jobs are fire-and-forget closures that post their own results through
-//! whatever channels they capture (the LSP `out_tx`/`done_tx`), so the pool
-//! needs no result channel of its own — just [`Spawner::spawn`].
+//! Run latency-sensitive LSP reads on a fixed pool so they do not block the
+//! worker that owns database writes. Jobs publish their own results.
 
 use std::thread::JoinHandle;
 
 use crossbeam_channel::Sender;
 
-/// A boxed unit of work to run on a worker thread.
 type Job = Box<dyn FnOnce() + Send + 'static>;
 
 /// A fixed pool of worker threads consuming boxed closures.
@@ -37,13 +28,8 @@ impl TaskPool {
                 std::thread::Builder::new()
                     .name(name.to_owned())
                     .spawn(move || {
-                        // Exits cleanly when all `job_tx` clones drop.
                         for job in job_rx {
-                            // Catch genuine panics so one buggy job can't
-                            // permanently take a worker out of rotation — rayon
-                            // isolated panics per task, and raw threads don't.
-                            // Salsa `Cancelled` never reaches here: the read
-                            // helpers and the analyze site catch it upstream.
+                            // Catch panics so a failed job cannot take its worker out of service.
                             if let Err(panic) =
                                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(job))
                             {
@@ -65,7 +51,6 @@ impl TaskPool {
         }
     }
 
-    /// A cheap, cloneable handle for submitting work to this pool.
     pub(crate) fn spawner(&self) -> Spawner {
         Spawner(self.job_tx.clone())
     }
@@ -84,7 +69,6 @@ impl Spawner {
     }
 }
 
-/// Worker count for the read pool: the machine's available parallelism.
 pub(crate) fn read_pool_size() -> usize {
     std::thread::available_parallelism()
         .map(|n| n.get())

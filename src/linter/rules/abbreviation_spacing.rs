@@ -1,46 +1,14 @@
-//! `abbreviation-spacing`: TeX's sentence-vs-interword spacing goes wrong around
-//! abbreviations and acronyms (ChkTeX 12/13, lacheck, textidote sh:010/011).
+//! Check TeX's spacing around abbreviations and acronyms (ChkTeX 12 and 13).
 //!
-//! Outside `\frenchspacing`, TeX widens the space after `.`/`?`/`!` into
-//! *inter-sentence* space, but suppresses that widening when the punctuation
-//! directly follows an uppercase letter (assuming an abbreviation). Two shapes
-//! defeat that heuristic:
+//! TeX widens spaces after sentence punctuation unless it follows an uppercase
+//! letter. A lowercase word after `e.g.` suggests a continuing sentence, so
+//! `\ ` restores interword spacing. An uppercase word after an all-capitals
+//! acronym suggests a sentence boundary, so `\@` restores the wider spacing.
+//! Single initials and dotted acronyms are too ambiguous for the second check.
 //!
-//! - **Interword after a lowercase abbreviation (ChkTeX 12).** `e.g.`, `i.e.`,
-//!   `etc.`, `et al.`, ... end in a lowercase letter, so TeX reads the trailing
-//!   period as a sentence end and sets a *wide* space. Mid-sentence that is wrong;
-//!   the fix forces an interword space with `\ ` (`e.g.\ foo`). To stay
-//!   conservative the rule fires only when a **lowercase** word follows, the
-//!   strong signal that the sentence continues (so an `etc.` that genuinely ends a
-//!   sentence, followed by a capital, is left alone).
-//! - **Intersentence after an uppercase acronym (ChkTeX 13).** `USA.`, `UFO.`,
-//!   `FBI.` end in an uppercase letter, so TeX assumes an abbreviation and sets a
-//!   *narrow* space. At a sentence end that is wrong; the fix restores
-//!   inter-sentence space with `\@` before the period (`USA\@.`). To stay
-//!   conservative the rule fires only for a run of **two or more** uppercase
-//!   letters before the punctuation (so single-letter initials like `J.` and dotted
-//!   forms like `U.S.A.` are left alone) and only when an **uppercase** word
-//!   follows, the signal of a new sentence.
-//!
-//! Both fixes are `Unsafe` (like the sibling spacing rules
-//! `missing-nonbreaking-space` and `swallowed-space`): they change the typeset
-//! spacing, which is exactly what `Applicability::Unsafe` is for, so `--fix`
-//! leaves them alone while `--unsafe-fixes` and the editor code action apply them.
-//! Each is still correct by construction (tenet 1): `\ ` is valid wherever the
-//! space stood and `\@` is valid before the period, so the result re-parses and
-//! stays lossless.
-//!
-//! `\frenchspacing` removes the sentence/interword distinction entirely, so the
-//! rule tracks the toggle in document order and stays silent once
-//! `\frenchspacing` is seen (until a later `\nonfrenchspacing`). This makes the
-//! rule whole-file rather than node-shape: the finding depends on preceding
-//! toggles, not just the local word. Group scoping of the toggle is *not* modeled
-//! -- a `\frenchspacing` inside a group suppresses to end of file, a false
-//! negative, which the conservative direction prefers.
-//!
-//! The rule reads only `WORD` tokens, so comments, `\verb`, and verbatim (which
-//! never lex as `WORD`) are untouched, and math is skipped (a `.` there is not
-//! sentence punctuation).
+//! Track `\frenchspacing` in document order because it disables the distinction.
+//! Group scoping is omitted, which can suppress a finding after a locally
+//! scoped toggle. Both fixes are unsafe because they change typeset spacing.
 
 use std::path::PathBuf;
 
@@ -96,9 +64,8 @@ impl Rule for AbbreviationSpacing {
         EXAMPLES
     }
 
-    // Streaming rather than node-shape: the finding depends on the running
-    // `\frenchspacing` toggle, not just the local word, so we track it across the
-    // driver's one shared walk in document order.
+    // Track spacing mode in the shared walk because a toggle affects
+    // later punctuation.
     fn stream(&self) -> Option<Box<dyn StreamVisitor>> {
         Some(Box::new(AbbreviationSpacingVisitor { french: false }))
     }
@@ -143,7 +110,7 @@ fn check_word(word: &SyntaxToken, sink: &mut Vec<Diagnostic>) {
     let text = word.text();
     let base = usize::from(word.text_range().start());
 
-    // --- Interword after a lowercase abbreviation (ChkTeX 12). ---
+    // Interword spacing after abbreviations (ChkTeX 12).
     if let Some(abbrev) = matched_interword_abbrev(word)
         && let Some(ws) = word.next_token()
         && ws.kind() == SyntaxKind::WHITESPACE
@@ -153,10 +120,7 @@ fn check_word(word: &SyntaxToken, sink: &mut Vec<Diagnostic>) {
     {
         let start = usize::from(ws.text_range().start());
         let end = usize::from(ws.text_range().end());
-        // Replace the (possibly multi-space) gap with a single `\ ` interword
-        // space. Correct by construction (tenet 1): `\ ` is a valid space here,
-        // the splice is contiguous, so the result parses and stays lossless.
-        // Unsafe because it changes the typeset spacing.
+        // `\ ` forces ordinary interword spacing after the abbreviation.
         let fix = Fix::unsafe_(
             start,
             end,
@@ -178,7 +142,7 @@ fn check_word(word: &SyntaxToken, sink: &mut Vec<Diagnostic>) {
         return;
     }
 
-    // --- Intersentence after an uppercase acronym (ChkTeX 13). ---
+    // Sentence spacing after acronyms (ChkTeX 13).
     if ends_with_acronym_punct(text)
         && let Some(ws) = word.next_token()
         && ws.kind() == SyntaxKind::WHITESPACE
@@ -191,9 +155,7 @@ fn check_word(word: &SyntaxToken, sink: &mut Vec<Diagnostic>) {
         let punct = base + text.len() - 1;
         let start = punct;
         let end = base + text.len();
-        // Zero-width insertion of `\@` before the period. Correct by
-        // construction (tenet 1): `\@` is valid before the punctuation, so the
-        // result parses and stays lossless. Unsafe because it changes spacing.
+        // `\@` before the punctuation restores sentence spacing after capitals.
         let fix = Fix::unsafe_(
             punct,
             punct,

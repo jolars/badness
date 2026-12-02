@@ -1,48 +1,12 @@
-//! The seeded edit generator and the invariant checker, shared by both reparse
-//! harnesses.
+//! Shared edits and checks for the incremental reparse tests and corpus sweep.
 //!
-//! Two callers, for two different reasons:
+//! Every successful splice must reconstruct the edited text and match the tree
+//! and errors of a full parse. The sweep repeats the check in release builds,
+//! where the parser's debug oracle is disabled.
 //!
-//! - `incremental_reparse.rs` — depth. Hand-written hazard snippets plus the
-//!   in-crate corpus, run as part of `cargo test`.
-//! - `reparse_corpus_sweep.rs` — breadth. The pinned gate corpora, `#[ignore]`d
-//!   and driven by `scripts/check_reparse_baselines.sh`.
-//!
-//! They share this module rather than each carrying a copy, because a divergence
-//! found by one has to be reproducible in the other: the same alphabet, the same
-//! generator, the same seeds, the same check. A second copy of [`HAZARD_ALPHABET`]
-//! that drifted by one entry would make a sweep failure unreachable from the fast
-//! suite, which is where a reduction actually gets written.
-//!
-//! # What is asserted
-//!
-//! The governing invariant, on every edit either harness generates: whenever
-//! `reparse` returns `Some`, its green tree and its error vector must be
-//! byte-identical to a full parse of the edited text — and the tree must still be
-//! lossless, the house oracle every other parser test leans on. A `None` is
-//! trivially correct, since the caller full-parses.
-//!
-//! The in-crate assert (`parser::reparse::assert_matches_full_parse`) already fires
-//! on every successful reparse in a debug build, so this is a *generator* rather
-//! than a second checker: its job is to reach shapes a hand-written test would not.
-//! It re-checks anyway, because the in-crate assert is compiled out in release and
-//! a `--release` run must still be worth something — and the corpus sweep runs in
-//! release by necessity.
-//!
-//! # Why the alphabet is what it is
-//!
-//! Random ASCII would spend its whole budget on prose. Every entry in
-//! [`HAZARD_ALPHABET`] is a character or word that changes how *later* text lexes
-//! or parses — the boundary of one of the sanctioned lexer modes. Typing a `%` mid
-//! line turns the rest of it into a comment; a `\begin{` opens an environment whose
-//! `\end` is now missing; an `\ExplSyntaxOn` re-lexes `_` and `:` as letters for
-//! the rest of the file. Those are the edits a tier has to refuse, and an alphabet
-//! that cannot spell them proves nothing.
-//!
-//! CRLF entries are deliberate rather than incidental. Panache lost its entire
-//! reparse feature on Windows-authored files to a seam predicate written as a
-//! literal `"\n\n"` test — safe, since it simply never spliced, and a total loss.
-//! Measuring the gap beats discovering it.
+//! The alphabet favors edit hazards such as a `%` that turns the remaining
+//! line into a comment or an expl3 toggle that changes later tokenization.
+//! CRLF cases cover guards that would miss a line boundary on Windows files.
 
 #![allow(dead_code)] // each test binary uses only part of this module.
 
@@ -171,7 +135,7 @@ pub fn config() -> LexConfig {
 ///
 /// The tier breakdown is not decoration. Declining is always sound, so a change
 /// that quietly demotes a workload from one tier to another leaves every assertion
-/// green and only the *shape* of the tally moves — which is the thing the corpus
+/// green and only the *shape* of the tally moves -- which is the thing the corpus
 /// sweep's recorded baseline exists to notice.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Tally {
@@ -228,8 +192,8 @@ impl Tally {
 
 /// A parsed base to splice edits against.
 ///
-/// Owning the parse lets a driver whose base text does not move — random single
-/// edits against one file — pay for it once instead of once per edit, which is
+/// Owning the parse lets a driver whose base text does not move -- random single
+/// edits against one file -- pay for it once instead of once per edit, which is
 /// half the cost of the corpus sweep. A typing driver rebuilds it per keystroke,
 /// which is what an editor does anyway.
 pub struct Base {
@@ -249,7 +213,7 @@ impl Base {
     ///
     /// The corpus sweep needs this: a `.sty` is loaded under an implicit
     /// `\makeatletter` and a `.dtx` under the docstrip mode, and a tier's answer
-    /// differs between the regimes — the leaf tiers refuse `.dtx` outright. Sweeping
+    /// differs between the regimes -- the leaf tiers refuse `.dtx` outright. Sweeping
     /// package source as if it were a plain document would measure a workload no
     /// caller ever asks for.
     pub fn with_config(text: impl Into<String>, config: LexConfig) -> Self {
@@ -410,13 +374,8 @@ pub fn next_char_boundary(text: &str, at: usize) -> usize {
     end
 }
 
-/// Assert a driver still splices often enough to be testing anything.
-///
-/// Phrased as a percentage of attempts so an iteration-count knob does not change
-/// the verdict, and reported with both numbers so a failure says how far it fell
-/// rather than merely that it did. This is the tripwire panache did not have: a
-/// window cutoff cost its fuzzer two thirds of its coverage while every assertion
-/// it carried still passed.
+/// Check the splice rate as a percentage so the iteration count does not
+/// affect the threshold.
 pub fn assert_splice_floor(driver: &str, tally: &Tally, floor_percent: usize) {
     assert!(tally.attempted > 0, "{driver}: nothing was attempted");
     let percent = tally.percent();

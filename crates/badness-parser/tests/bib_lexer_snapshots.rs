@@ -28,7 +28,7 @@ fn lex_word_vs_number() {
 
 #[test]
 fn lex_percent_is_a_bare_special() {
-    // The lexer never decides comment-ness — `%` is one token wherever it appears
+    // The lexer never decides comment-ness -- `%` is one token wherever it appears
     // and the grammar wraps only the legal ones in a `COMMENT` node.
     insta::assert_snapshot!(dump("{50% off} % note"));
 }

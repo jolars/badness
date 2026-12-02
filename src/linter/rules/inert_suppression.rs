@@ -1,11 +1,6 @@
-//! `inert-suppression`: a suppression directive that cannot take effect, or an
-//! `off` region that reaches EOF without its intended closer.
-//!
-//! Placement and region matching come from the shared parser-side resolver. The
-//! rule never re-parses comments or repeats the CST attachment walk. It is
-//! report-only: repairing a dangling `skip`, unmatched `on`, unclosed `off`, or
-//! directive-shaped `.dtx` prose requires knowing which construct or boundary
-//! the author intended.
+//! Report directives that the shared resolver could not place or pair.
+//! Repairing them requires knowing which construct or region the author
+//! intended to suppress.
 
 use std::path::PathBuf;
 

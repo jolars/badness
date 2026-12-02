@@ -1,5 +1,5 @@
 //! Build a document-symbol outline from the CST: the sectioning hierarchy
-//! (`\part` … `\subparagraph`), with titled Beamer frames, float/theorem
+//! (`\part` ... `\subparagraph`), with titled Beamer frames, float/theorem
 //! environments, `\label`s, and a `.dtx`'s documented macros/environments (via
 //! [`doc_associations`]) as leaves.
 //! LSP-agnostic by design (byte ranges, no `lsp_types`) so it is
@@ -9,16 +9,16 @@
 //! Classification reads the built-in [`signature`] DB: a command's
 //! [`sectioning`](signature::CommandSig::sectioning) level and an environment's
 //! [`outline`](signature::EnvironmentSig::outline) category. User-defined
-//! sectioning commands are out of scope here — sectioning is a static, standard
-//! set — so we consult [`signature::builtin`] directly rather than the scanned
+//! sectioning commands are out of scope here -- sectioning is a static, standard
+//! set -- so we consult [`signature::builtin`] directly rather than the scanned
 //! two-tier [`signature::Signatures`].
 //!
-//! Two passes. [`collect`] walks the CST in document order into a flat list of
+//! Two passes. `collect` walks the CST in document order into a flat list of
 //! `(level, item)` pairs: sectioning commands carry their level, while frames,
 //! floats, theorems, and labels carry `None`. Non-outline environments
-//! (`document`, `itemize`, …), along with untitled frames, are *transparent* —
+//! (`document`, `itemize`, ...), along with untitled frames, are *transparent*--
 //! their contents splice into the parent stream so a `\label` inside `itemize`
-//! still surfaces. [`nest_sections`] then folds the flat list into the hierarchy
+//! still surfaces. `nest_sections` then folds the flat list into the hierarchy
 //! with a level stack (sectioning commands are CST siblings; nesting is implied by
 //! level, not tree shape), attaching each non-section item to the deepest open
 //! section and stretching each section's range to where it closes.
@@ -36,15 +36,15 @@ use crate::syntax::{SyntaxKind, SyntaxNode};
 /// The kind of an outline entry, driving the LSP `SymbolKind` mapping.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OutlineSymbol {
-    /// A sectioning command (`\section`, `\subsection`, …).
+    /// A sectioning command (`\section`, `\subsection`, ...).
     Section,
     /// A float environment (`figure`, `table`).
     Float,
-    /// A theorem-like environment (`theorem`, `lemma`, `proof`, …).
+    /// A theorem-like environment (`theorem`, `lemma`, `proof`, ...).
     Theorem,
     /// A titled Beamer frame.
     Frame,
-    /// A `\label{…}` definition.
+    /// A `\label{...}` definition.
     Label,
     /// A documented `.dtx` macro: a `macro` environment or `\DescribeMacro`.
     Macro,
@@ -61,19 +61,19 @@ pub struct OutlineItem {
     pub kind: OutlineSymbol,
     /// The full extent of the symbol (a section spans to where it closes).
     pub range: TextRange,
-    /// The identifier sub-range to highlight on selection (always `⊆ range`).
+    /// The part of `range` to highlight on selection, covering the identifier.
     pub selection_range: TextRange,
     pub children: Vec<OutlineItem>,
 }
 
 /// Build the outline tree for `root`.
 ///
-/// The sectioning/float/label stream from [`collect`] is merged with the `.dtx`
+/// The sectioning/float/label stream from `collect` is merged with the `.dtx`
 /// documentation constructs from [`doc_associations`], re-sorted into document
-/// order, then folded into the hierarchy by [`nest_sections`] — so a documented
+/// order, then folded into the hierarchy by `nest_sections` -- so a documented
 /// macro nests under its enclosing section like any other leaf. (A doc construct
 /// nested *inside* a float surfaces as a top-level sibling rather than under that
-/// float, since [`collect_environment`] pre-nests float children from its own walk;
+/// float, since `collect_environment` pre-nests float children from its own walk;
 /// real `.dtx` files don't put doc constructs inside floats.)
 pub fn outline(root: &SyntaxNode) -> Vec<OutlineItem> {
     let mut raws = collect(root);
@@ -85,7 +85,7 @@ pub fn outline(root: &SyntaxNode) -> Vec<OutlineItem> {
 }
 
 /// Convert a `.dtx` [`DocAssociation`] into a leaf `Raw` (never a section, so
-/// `level: None`); [`nest_sections`] then attaches it to the deepest open section.
+/// `level: None`); `nest_sections` then attaches it to the deepest open section.
 fn doc_raw(assoc: DocAssociation) -> Raw {
     Raw {
         level: None,
@@ -118,7 +118,7 @@ fn collect(node: &SyntaxNode) -> Vec<Raw> {
         match child.kind() {
             SyntaxKind::COMMAND => collect_command(&child, &mut out),
             SyntaxKind::ENVIRONMENT => collect_environment(&child, &mut out),
-            // Any other container (PARAGRAPH, GROUP, BEGIN, END, …): recurse so a
+            // Any other container (PARAGRAPH, GROUP, BEGIN, END, ...): recurse so a
             // command or environment nested inside still reaches the stream.
             _ => out.extend(collect(&child)),
         }
@@ -133,8 +133,8 @@ fn collect_command(command: &SyntaxNode, out: &mut Vec<Raw>) {
         return;
     };
 
-    // `\frame{\frametitle{…} …}` is Beamer's command form. Requiring the nested
-    // title keeps LaTeX's unrelated box-drawing `\frame{…}` command out.
+    // `\frame{\frametitle{...} ...}` is Beamer's command form. Requiring the nested
+    // title keeps LaTeX's unrelated box-drawing `\frame{...}` command out.
     if name == "frame"
         && let Some((title, selection_range)) = frametitle_command(command)
     {
@@ -151,7 +151,7 @@ fn collect_command(command: &SyntaxNode, out: &mut Vec<Raw>) {
         return;
     }
 
-    // Curated [`signature::builtin`] only — never the bulk CWL tier: the symbol
+    // Curated [`signature::builtin`] only -- never the bulk CWL tier: the symbol
     // outline is a curated judgment, and CWL's sectioning classifications are not
     // trustworthy enough to drive it (the CWL tier carries no `sectioning` anyway).
     if let Some(level) = signature::builtin()
@@ -265,7 +265,7 @@ fn frametitle_command(node: &SyntaxNode) -> Option<(String, TextRange)> {
 /// used to stretch sections still open at the end.
 fn nest_sections(raws: Vec<Raw>, end_bound: TextSize) -> Vec<OutlineItem> {
     let mut roots: Vec<OutlineItem> = Vec::new();
-    // (level, the section being accumulated) — innermost on top.
+    // (level, the section being accumulated) -- innermost on top.
     let mut stack: Vec<(u8, OutlineItem)> = Vec::new();
 
     for raw in raws {
@@ -302,7 +302,7 @@ fn attach(roots: &mut Vec<OutlineItem>, stack: &mut [(u8, OutlineItem)], item: O
     }
 }
 
-/// The display title of a sectioning command: the first `{…}` argument (the
+/// The display title of a sectioning command: the first `{...}` argument (the
 /// `[opt]` short title is skipped by [`nth_group`]). Falls back to the raw inner
 /// source when the title holds nested macros, and to `None` when there is no title
 /// group at all (the caller substitutes the command name).
@@ -328,21 +328,21 @@ fn title_argument(node: &SyntaxNode, n: usize) -> Option<(String, TextRange)> {
 pub enum LabelContext {
     /// Directly under a sectioning command; `title` is its heading text.
     Section { title: String },
-    /// Inside a float environment (`figure`, `table`, …); `caption` is the
+    /// Inside a float environment (`figure`, `table`, ...); `caption` is the
     /// text of a `\caption` in that float, when present.
     Float {
         env: String,
         caption: Option<String>,
     },
     /// Inside a theorem-like environment; `description` is the optional
-    /// `\begin{thm}[…]` argument, when present.
+    /// `\begin{thm}[...]` argument, when present.
     Theorem {
         env: String,
         description: Option<String>,
     },
-    /// Inside math (`$…$`, `\[…\]`, or a math environment).
+    /// Inside math (`$...$`, `\[...\]`, or a math environment).
     Equation,
-    /// Inside a list environment (`enumerate`, `itemize`, …).
+    /// Inside a list environment (`enumerate`, `itemize`, ...).
     Item,
 }
 
@@ -396,7 +396,7 @@ pub fn label_context(root: &SyntaxNode, offset: TextSize) -> Option<LabelContext
         node = current.parent();
     }
 
-    // Plain prose: the label belongs to the current sectioning unit — the last
+    // Plain prose: the label belongs to the current sectioning unit -- the last
     // sectioning command starting before the label.
     let mut best: Option<SyntaxNode> = None;
     for command in root
@@ -444,7 +444,7 @@ fn caption_text(env: &SyntaxNode) -> Option<String> {
         .and_then(|caption| section_title(&caption))
 }
 
-/// The inner text of a `\begin{…}[…]` optional argument (its `OPTIONAL` child,
+/// The inner text of a `\begin{...}[...]` optional argument (its `OPTIONAL` child,
 /// brackets stripped), trimmed; `None` when absent or empty.
 fn optional_text(begin: &Begin) -> Option<String> {
     let optional = child::<Optional>(begin.syntax())?;

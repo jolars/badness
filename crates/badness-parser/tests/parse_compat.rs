@@ -15,7 +15,7 @@
 //! cargo test --test parse_compat -- --ignored --nocapture
 //! ```
 //!
-//! Methodology — for each corpus file we project badness's and texlab's trees onto the
+//! Methodology -- for each corpus file we project badness's and texlab's trees onto the
 //! shared skeleton, render each to indented S-expression lines, and score the Dice
 //! coefficient over those lines. Files badness cannot parse cleanly are skipped (we
 //! never measure against our own parse errors). The result is written to

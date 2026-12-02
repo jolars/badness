@@ -1,35 +1,10 @@
-//! Static extraction of file-inclusion edges from a file's CST.
+//! Extract literal source-inclusion paths from the CST. Dynamic targets
+//! keep the graph open so incomplete projects do not produce speculative
+//! undefined-reference diagnostics.
 //!
-//! LaTeX wires documents together with a small set of inclusion commands —
-//! `\input`, `\include`, `\import`/`\subimport`, `\subfile`/`\subfileinclude` —
-//! whose target is a literal path argument. We model only what is statically
-//! knowable: literal brace-group targets. A command whose target is missing or
-//! not a flat literal (e.g. built from another macro) becomes
-//! [`IncludeTarget::Dynamic`] so the cross-file graph stays conservative.
-//!
-//! Resolution here computes candidate paths and never touches the disk. The
-//! resolved-vs-unresolved decision against the analyzed file set happens in
-//! [`crate::project::graph::IncludeGraph::build`].
-//!
-//! **Out of scope** (not source includes): `\includegraphics`, `\graphicspath`,
-//! `\bibliography`/`\addbibresource`, `\usepackage`/`\RequirePackage` — these
-//! pull in non-`.tex` assets or packages.
-//!
-//! **The one shape-gated exception is `\documentclass`.** A `subfiles` subfile
-//! names its parent in the *class option* (`\documentclass[../main.tex]{subfiles}`),
-//! and that declaration is the only thing tying the two files together when the
-//! parent's `\subfile{…}` call is absent or out of the analyzed set — without it
-//! a subfile is its own closed, rooted label namespace and every cross-file
-//! `\ref`/`\cite` in it reads as undefined (issue #112). The gate is a static
-//! lexical fact, never meaning: the edge fires only when the mandatory group
-//! reads exactly `subfiles`, so an ordinary `\documentclass[a4paper]{article}`
-//! carries no include edge. See [`subfiles_parent_arg`].
-//!
-//! **Known limitations** (safe, conservative — both degrade to `Dynamic` or
-//! omission): bare plain-TeX `\input foo` (no braces) leaves `foo` as sibling
-//! text the greedy argument grammar never attaches, so it is not seen as an
-//! edge; `\include`'s main-document-relative base directory and `\includeonly`
-//! filtering are deferred (we resolve `\include` like `\input`).
+//! A `subfiles` class option also contributes a parent edge so a chapter
+//! can see its main document even without a visible `\subfile` call
+//! (#112). Resolution computes candidate paths without reading the disk.
 
 use std::path::{Path, PathBuf};
 
@@ -55,8 +30,8 @@ pub enum IncludeKind {
     SubFileInclude,
     /// `\documentclass[parent]{subfiles}`: the *reverse* edge a subfile declares
     /// to the main document whose preamble it borrows. Unlike every other kind
-    /// this is not a document-body inclusion — it exists so a subfile and its
-    /// parent share one label/citation namespace — so
+    /// this is not a document-body inclusion - it exists so a subfile and its
+    /// parent share one label/citation namespace - so
     /// [`crate::project::graph::IncludeGraph::build`] keeps it out of the
     /// reachability and cycle adjacency.
     SubFilesParent,
@@ -106,7 +81,7 @@ pub(crate) fn tex_path_with_suffix(path: &Path) -> PathBuf {
     PathBuf::from(suffixed)
 }
 
-/// An inclusion edge stripped of its byte range — the part the cross-file graph
+/// An inclusion edge stripped of its byte range - the part the cross-file graph
 /// depends on. Carries no positional data, so a body edit that merely shifts a
 /// command's offset leaves it unchanged and the project-graph memo holds (the
 /// firewall this feeds). It also satisfies `salsa::SalsaValue`, which [`IncludeEdge`]
@@ -140,7 +115,7 @@ impl IncludeEdge {
 /// file being scanned; relative literal targets are resolved against it.
 ///
 /// This walks the whole tree rather than only the top level:
-/// `\input` is valid anywhere (inside a group, an environment, …), so any
+/// `\input` is valid anywhere (inside a group, an environment, ...), so any
 /// recognized command in the CST is a candidate edge.
 pub fn collect_include_edges(root: &SyntaxNode, base_dir: Option<&Path>) -> Vec<IncludeEdge> {
     collect_include_edges_with(root, base_dir, lexically_normalize)
@@ -159,7 +134,7 @@ pub fn collect_include_edges_with(
 }
 
 /// Like [`collect_include_edges`] but projected onto range-free
-/// [`IncludeEdgeKey`]s — the form the cross-file graph query consumes.
+/// [`IncludeEdgeKey`]s - the form the cross-file graph query consumes.
 pub fn collect_include_edge_keys(
     root: &SyntaxNode,
     base_dir: Option<&Path>,
@@ -207,21 +182,9 @@ fn include_kind(name: &str) -> Option<IncludeKind> {
     })
 }
 
-/// The parent-document argument of a `subfiles` class declaration
-/// (`\documentclass[../main.tex]{subfiles}`), or `None` when `command` is any
-/// other `\documentclass`.
-///
-/// The gate is the mandatory group reading exactly `subfiles` — a static lexical
-/// fact, so an ordinary `\documentclass[a4paper,12pt]{article}` is never mistaken
-/// for a subfile and its options are never mistaken for a path. Reuses
-/// [`load_option_args`], which already strips the brackets, keeps exact byte
-/// ranges, and returns `None` for non-literal bracket content (a macro or group).
-/// Exactly one segment is required: the argument is a single path, so a
-/// comma-split bracket is not one and degrades to "no literal parent".
-///
-/// Returns the [`OptionArg`] rather than a bare path so
-/// [`crate::lsp::document_link`] can underline the same span this gate accepts,
-/// keeping the edge extractor and the clickable link from ever disagreeing.
+/// Read the single literal path in `\documentclass[parent]{subfiles}`.
+/// Match the class name before treating its option as a path. Return its
+/// source span so document links and graph extraction use the same gate.
 pub fn subfiles_parent_arg(command: &SyntaxNode) -> Option<OptionArg> {
     if !is_subfiles_class(command) {
         return None;
@@ -232,7 +195,7 @@ pub fn subfiles_parent_arg(command: &SyntaxNode) -> Option<OptionArg> {
     }
 }
 
-/// Whether `command`'s mandatory group names the `subfiles` class — the whole
+/// Whether `command`'s mandatory group names the `subfiles` class - the whole
 /// gate, and a purely lexical one.
 fn is_subfiles_class(command: &SyntaxNode) -> bool {
     nth_group_text(command, 0).is_some_and(|name| name.trim() == "subfiles")
@@ -241,8 +204,8 @@ fn is_subfiles_class(command: &SyntaxNode) -> bool {
 /// The [`IncludeKind::SubFilesParent`] edge of a `\documentclass`, or `None` when
 /// it is not a `subfiles` declaration at all.
 ///
-/// A `subfiles` declaration whose parent we cannot read — no bracket
-/// (`\documentclass{subfiles}`), or a non-literal one — still yields an edge, a
+/// A `subfiles` declaration whose parent we cannot read - no bracket
+/// (`\documentclass{subfiles}`), or a non-literal one - still yields an edge, a
 /// [`IncludeTarget::Dynamic`] one: we know the file is a fragment of *some*
 /// document we cannot see, and an open namespace is exactly the conservative
 /// answer that keeps `undefined-ref` quiet.
@@ -345,14 +308,14 @@ fn join_base(path: PathBuf, base_dir: Option<&Path>) -> PathBuf {
     }
 }
 
-/// Collapse `.` and `..` segments textually — no symlink resolution, no
+/// Collapse `.` and `..` segments textually - no symlink resolution, no
 /// existence check, so it stays pure and never blocks on I/O (the disk-aware
 /// mirror of this lives in the language server, not here).
 ///
 /// A `..` is dropped together with the named segment it undoes; a *leading* `..`
 /// has nothing to undo and is preserved, so a member set discovered under a
 /// `../proj` root still matches. The salsa file registry normalizes the same way
-/// ([`crate::incremental::normalize_path`]), but absolutizes first — which this
+/// ([`crate::incremental::normalize_path`]), but absolutizes first - which this
 /// must not do, since graph paths are compared to whatever spelling discovery
 /// handed us.
 fn lexically_normalize(path: PathBuf) -> PathBuf {
@@ -391,12 +354,9 @@ pub enum BibTarget {
     Dynamic,
 }
 
-/// Collect the bibliography-resource targets declared in `root`: `\bibliography{a,b}`
-/// (a comma-separated list, each defaulting `.bib`) and `\addbibresource{a.bib}`
-/// (a single resource). Relative targets resolve against `base_dir`. The
-/// bibliography analog of [`collect_include_edge_keys`] — the cross-file citation
-/// resolver consumes these. Out of scope (per the include-module docs): these are
-/// *not* source includes.
+/// Collect literal bibliography paths for cross-file citation resolution.
+/// Split `\bibliography{a,b}` into separate files and treat each
+/// `\addbibresource{a.bib}` as a single resource.
 pub fn collect_bib_resource_targets(root: &SyntaxNode, base_dir: Option<&Path>) -> Vec<BibTarget> {
     let mut targets = Vec::new();
     for command in root
@@ -529,7 +489,7 @@ mod tests {
     #[test]
     fn subfiles_class_option_is_a_parent_edge() {
         // Issue #112: the class option is the only thing tying a subfile to its
-        // main document when the parent's `\subfile{…}` call is out of view.
+        // main document when the parent's `\subfile{...}` call is out of view.
         let base = PathBuf::from("/proj/chapters");
         let e = edges("\\documentclass[../main.tex]{subfiles}\n", Some(&base));
         assert_eq!(e.len(), 1);
@@ -558,7 +518,7 @@ mod tests {
     fn subfiles_without_a_readable_parent_is_dynamic() {
         // No bracket at all, a macro-built parent, and a comma-split bracket
         // (not a single path) all mean "a fragment of some document we cannot
-        // see" — an open namespace, not a resolved edge.
+        // see" - an open namespace, not a resolved edge.
         for src in [
             "\\documentclass{subfiles}\n",
             "\\documentclass[\\parentfile]{subfiles}\n",
@@ -606,7 +566,7 @@ mod tests {
     #[test]
     fn a_leading_parent_segment_is_preserved() {
         // Nothing to undo, and the member set may well be spelled this way (a
-        // `badness lint ../proj` run) — collapsing it would break the match.
+        // `badness lint ../proj` run) - collapsing it would break the match.
         let e = edges("\\input{../main}\n", None);
         assert_eq!(
             e[0].target,
@@ -642,8 +602,8 @@ mod tests {
 
     #[test]
     fn bare_input_without_braces_is_not_an_edge() {
-        // The greedy argument grammar only attaches `{…}`/`[…]`; a space-delimited
-        // plain-TeX filename stays sibling text, so no group → Dynamic, but the
+        // The greedy argument grammar only attaches `{...}`/`[...]`; a space-delimited
+        // plain-TeX filename stays sibling text, so no group -> Dynamic, but the
         // command is still recognized as an `\input`.
         let e = edges("\\input foo.tex\n", None);
         assert_eq!(e.len(), 1);

@@ -1,19 +1,8 @@
-//! Bib code completion: entry types after `@`, field names per entry type, and
-//! `@string` macro names in value position, classified from the cursor's position
-//! in the BibTeX CST.
-//!
-//! The bib analog of [`crate::completion`], and the same shape: a pure
-//! [`classify_bib_context`] over the parse tree + a byte offset, then
-//! [`bib_candidates`] turns the context into a neutral candidate list. The LSP layer
-//! (`crate::lsp`) only maps candidates onto `lsp_types::CompletionItem`s. Keeping the
-//! logic here, free of LSP types, makes it unit-testable straight off [`crate::bib::parse`].
-//!
-//! Entry types and field names are drawn from the bib field/entry DB
-//! ([`builtin`](crate::bib::semantic::builtin)); `@string` macro names from the
-//! per-file [`Model`] (its `@string` definitions) plus the predefined month macros.
-//! Cite *keys* are a `.tex`-side concern (see [`crate::completion`]); they are not
-//! completed in `.bib` (a key is user-authored), so a key position yields
-//! [`BibCompletionContext::None`].
+//! Classify BibTeX completions from a syntax tree and byte offset. Keeping
+//! this layer free of LSP types lets callers test completions on a parsed
+//! buffer. The field database supplies entry and field names, and the
+//! semantic model supplies in-file string macros alongside the built-in
+//! month macros.
 
 use rowan::{TextSize, TokenAtOffset};
 
@@ -37,14 +26,13 @@ pub enum BibCompletionContext {
         prefix: String,
         present: Vec<String>,
     },
-    /// A bare-word value after `=` — a possible `@string` macro reference.
+    /// A bare word after `=` can reference an `@string` macro.
     ValueMacro { prefix: String },
-    /// Nothing to complete here (a cite key, a braced/quoted value, prose, …).
+    /// No completions in cite keys, delimited values, or prose.
     None,
 }
 
-/// The kind of a bib candidate, mapped to an LSP `CompletionItemKind` by the server
-/// layer (kept LSP-type-free here).
+/// Category used by the language server to assign the completion item kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BibCandidateKind {
     EntryType,
@@ -68,13 +56,11 @@ pub fn classify_bib_context(root: &SyntaxNode, offset: usize) -> BibCompletionCo
         TokenAtOffset::Between(l, r) => (Some(l), Some(r)),
     };
 
-    // A word being typed extends the token to the left of (or under) the cursor.
     for tok in [left.as_ref(), right.as_ref()].into_iter().flatten() {
         if let Some(ctx) = word_context(tok, offset) {
             return ctx;
         }
     }
-    // Empty positions: a fresh field name, a fresh value, or just after `@`.
     for tok in [left.as_ref(), right.as_ref()].into_iter().flatten() {
         if let Some(ctx) = empty_context(tok, offset) {
             return ctx;
@@ -83,8 +69,8 @@ pub fn classify_bib_context(root: &SyntaxNode, offset: usize) -> BibCompletionCo
     BibCompletionContext::None
 }
 
-/// A context when `token` is a `WORD` the cursor sits within or just after — the
-/// word's parent decides whether it is an entry type, a field name, or a value macro.
+/// Use the word's parent to distinguish entry types, field names, and macro
+/// references. A cursor at the word's end still edits that word.
 fn word_context(token: &SyntaxToken, offset: TextSize) -> Option<BibCompletionContext> {
     if token.kind() != SyntaxKind::WORD {
         return None;
@@ -100,8 +86,7 @@ fn word_context(token: &SyntaxToken, offset: TextSize) -> Option<BibCompletionCo
         SyntaxKind::ENTRY_TYPE => Some(BibCompletionContext::EntryType { prefix }),
         SyntaxKind::FIELD_NAME => {
             let entry = enclosing_entry(token)?;
-            // Only a regular entry has completable fields; `@string`/`@preamble`/
-            // `@comment` names are user-defined or absent.
+            // Reserved entry forms have no field names from the data model.
             if entry.kind() != SyntaxKind::ENTRY {
                 return None;
             }
@@ -112,8 +97,7 @@ fn word_context(token: &SyntaxToken, offset: TextSize) -> Option<BibCompletionCo
                 present: present_field_names(&entry, field.as_ref()),
             })
         }
-        // A `LITERAL` value piece is the only macro-reference position; a value inside
-        // `{…}`/`"…"` lexes under `BRACE_GROUP`/`QUOTED`, not `LITERAL`.
+        // Only bare values can be macro references. Delimited values are literal text.
         SyntaxKind::LITERAL if parent.parent().map(|p| p.kind()) == Some(SyntaxKind::VALUE) => {
             Some(BibCompletionContext::ValueMacro { prefix })
         }
@@ -124,7 +108,6 @@ fn word_context(token: &SyntaxToken, offset: TextSize) -> Option<BibCompletionCo
 /// A context at an *empty* position (no word typed yet): just after `@`, at a fresh
 /// value (just after `=`), or at a fresh field name (just after a `,`).
 fn empty_context(token: &SyntaxToken, offset: TextSize) -> Option<BibCompletionContext> {
-    // Just after `@`, with no entry-type word yet.
     if token.kind() == SyntaxKind::AT
         && offset == token.text_range().end()
         && token.parent().is_some_and(|p| is_entry_node(p.kind()))
@@ -135,8 +118,7 @@ fn empty_context(token: &SyntaxToken, offset: TextSize) -> Option<BibCompletionC
     }
 
     let entry = enclosing_entry(token)?;
-    // The nearest significant token before the cursor pins the position: `=` opens a
-    // value, `,` opens a field. (A `{` opens the cite-key slot — not completed.)
+    // Look past whitespace to the punctuation that introduces a value or field.
     match last_significant_kind_before(&entry, offset)? {
         SyntaxKind::EQ => Some(BibCompletionContext::ValueMacro {
             prefix: String::new(),
@@ -152,7 +134,6 @@ fn empty_context(token: &SyntaxToken, offset: TextSize) -> Option<BibCompletionC
     }
 }
 
-/// Whether `kind` is one of the four entry node kinds.
 fn is_entry_node(kind: SyntaxKind) -> bool {
     matches!(
         kind,
@@ -163,7 +144,6 @@ fn is_entry_node(kind: SyntaxKind) -> bool {
     )
 }
 
-/// The nearest ancestor entry node of `token`, or `None` (cursor outside any entry).
 fn enclosing_entry(token: &SyntaxToken) -> Option<SyntaxNode> {
     token
         .parent()?
@@ -171,7 +151,6 @@ fn enclosing_entry(token: &SyntaxToken) -> Option<SyntaxNode> {
         .find(|n| is_entry_node(n.kind()))
 }
 
-/// The kind of the last non-trivia token of `entry` ending at or before `offset`.
 fn last_significant_kind_before(entry: &SyntaxNode, offset: TextSize) -> Option<SyntaxKind> {
     entry
         .descendants_with_tokens()
@@ -218,8 +197,8 @@ pub fn bib_candidates(
     }
 }
 
-/// Known entry types plus the three reserved forms (`@string`/`@comment`/`@preamble`,
-/// absent from the data-model DB), prefix-filtered, sorted, deduped.
+/// Add `@string`, `@comment`, and `@preamble` because the field database
+/// describes only regular entry types.
 fn entry_type_candidates(prefix: &str) -> Vec<BibCompletionCandidate> {
     const RESERVED: [&str; 3] = ["string", "comment", "preamble"];
     let prefix = prefix.to_lowercase();
@@ -234,8 +213,8 @@ fn entry_type_candidates(prefix: &str) -> Vec<BibCompletionCandidate> {
     candidates(names, BibCandidateKind::EntryType)
 }
 
-/// The fields for `entry_type` (its required ∪ optional set), or — when the type is
-/// unknown — the global known-field set, minus the `present` fields, prefix-filtered.
+/// Fall back to global field names for unknown entry types so custom
+/// types still get suggestions. Exclude fields already present.
 fn field_name_candidates(
     entry_type: Option<&str>,
     prefix: &str,
@@ -257,7 +236,6 @@ fn field_name_candidates(
     candidates(names, BibCandidateKind::FieldName)
 }
 
-/// In-file `@string` definitions plus the predefined month macros, prefix-filtered.
 fn value_macro_candidates(model: &Model, prefix: &str) -> Vec<BibCompletionCandidate> {
     let prefix = prefix.to_lowercase();
     let mut names: Vec<String> = model
@@ -284,7 +262,6 @@ fn required_field_names(required: &[RequiredField]) -> impl Iterator<Item = &str
         .map(smol_str::SmolStr::as_str)
 }
 
-/// Wrap labels in candidates of a single `kind`.
 fn candidates(names: Vec<String>, kind: BibCandidateKind) -> Vec<BibCompletionCandidate> {
     names
         .into_iter()
@@ -301,7 +278,6 @@ mod tests {
         parse(src).syntax()
     }
 
-    /// Byte offset just past `needle` in `src`.
     fn at(src: &str, needle: &str) -> usize {
         src.find(needle).expect("needle present") + needle.len()
     }
@@ -310,7 +286,6 @@ mod tests {
         classify_bib_context(&root(src), offset)
     }
 
-    /// Candidate labels for a source + cursor, using the file's own `@string` model.
     fn cands(src: &str, offset: usize) -> Vec<String> {
         let tree = root(src);
         let ctx = classify_bib_context(&tree, offset);

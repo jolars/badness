@@ -1,8 +1,6 @@
-//! `inert-suppression`: a BibTeX suppression directive that cannot
-//! take effect, or an `off` region that reaches EOF without its closer.
-//!
-//! The BibTeX suppression map retains the placement outcome while resolving
-//! ranges. This whole-file rule reports that fact without re-parsing comments.
+//! Report directives with no effect and regions that lack a closer.
+//! Read placement outcomes from the suppression map so the diagnostic
+//! agrees with the range actually applied.
 
 use std::path::PathBuf;
 

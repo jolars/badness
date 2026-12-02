@@ -1,48 +1,11 @@
-//! `straight-quotes`: a literal ASCII double quote (`"`) used for quotation.
-//! Mirrors ChkTeX rules 18/32-34 and `lacheck`.
+//! Flag ASCII double quotes in prose (ChkTeX 18 and 32-34). TeX prints them
+//! as closing quotes. Replacing them with opening backticks or closing
+//! apostrophes is unsafe because direction is inferred from context.
 //!
-//! In LaTeX a straight `"` always sets a *closing* double quote (`''`) regardless
-//! of where it appears, so an opening `"` comes out backwards. The correct forms
-//! are the ligatures `` `` `` (two backticks) to open and `''` (two apostrophes)
-//! to close. This rule flags every ASCII `"` in text and offers a fix.
-//!
-//! **Direction is inferred from context**, so the fix is `Unsafe`: an opening
-//! quote is one preceded by whitespace, a line break, an opening delimiter
-//! (`(`, `[`, `{`), a backtick, or the start of the document; anything else reads
-//! as a closing quote. The guess can be wrong (and flips the typeset glyph), so
-//! `--fix` leaves it alone; `--unsafe-fixes` and the editor code action apply it.
-//! The rewrite is still correct by construction (tenet 1): `` `` `` and `''` both
-//! parse and the edit stays lossless.
-//!
-//! **A quotation is one finding, not two.** An inferred opening quote is held
-//! until its closer arrives, and the pair is reported once, spanning the whole
-//! quotation, with a *single* fix carrying both edits. Fix edits are atomic
-//! (`linter/fix.rs`), so `` `` `` and `''` can never half-apply, and the editor
-//! offers one code action that repairs the pair from either end -- the two-finding
-//! shape made a reader fix each quote separately. Pairing rides the driver's
-//! shared walk as a [`StreamVisitor`], since a closer's partner is a fact about
-//! the element *sequence* that a stateless per-token check cannot carry.
-//!
-//! An **unpaired** quote still reports on its own, with the single-edit fix its
-//! inferred direction gives: an opening quote whose closer never arrives (or that
-//! a second opening quote supersedes) flushes as a solo finding, as does a closing
-//! quote with nothing pending. A **blank line ends the quotation** -- a `"` left
-//! open at a paragraph break is unterminated, not a partner for the next
-//! paragraph's quote -- which bounds how far a wrong pairing can reach.
-//!
-//! Only ASCII `"` is flagged -- the Unicode curly quotes and the `` `` ``/`''`
-//! ligatures are already correct. Single straight quotes (`'`) are left alone:
-//! they are legitimately apostrophes and closing quotes, so flagging them would
-//! be a false-positive minefield. The rule reads only `WORD` tokens, so comments,
-//! `\verb`, and verbatim environments (which never lex as `WORD`) are untouched,
-//! and math is skipped (a `"` there is not a quotation mark).
-//!
-//! Two more contexts where a `"` is not quotation are skipped. A **TeX hex
-//! constant** (`\mathchardef\mdash="2D`, `\DeclareMathSymbol{...}{"AC}`): a `"`
-//! before uppercase hex digits introduces a hexadecimal number, and rewriting it
-//! breaks the constant ([`is_hex_constant`]). And a **font-map line**
-//! (`\pdfmapline{... " .167 SlantFont"}`): the `"` there delimits a PostScript
-//! transform, not a quotation ([`super::in_pdfmap_argument`]).
+//! The shared traversal pairs quotes within a paragraph so one fix can
+//! replace both delimiters atomically. A paragraph break or another opener
+//! flushes the pending quote as an unpaired finding. Exclude hex constants,
+//! font-map transforms, and Lua arguments, where a quote is syntax.
 
 use std::path::PathBuf;
 
@@ -144,12 +107,12 @@ impl StreamVisitor for StraightQuotesVisitor {
         if !ctx.in_text(usize::from(tok.text_range().start())) {
             return;
         }
-        // Inside `\directlua{…}` and kin the body is Lua source, so a `"` is a
+        // Inside `\directlua{...}` and kin the body is Lua source, so a `"` is a
         // string delimiter, not quotation (issue: cvd's embedded Lua). Skip it.
         if super::in_code_argument(tok) {
             return;
         }
-        // Inside `\pdfmapline{…}` the `"` delimits a PostScript transform in a
+        // Inside `\pdfmapline{...}` the `"` delimits a PostScript transform in a
         // font-map entry, not quotation; skip the whole argument.
         if super::in_pdfmap_argument(tok) {
             return;
@@ -270,20 +233,10 @@ fn opens_here(tok: &SyntaxToken, text: &str, offset: usize) -> bool {
     }
 }
 
-/// Whether the text immediately after a `"` reads as a TeX **hex constant**
-/// (`"2D`, `"AC`) rather than the start of a quotation. TeX's `"` scans a
-/// hexadecimal number whose digits are `0-9` and *uppercase* `A-F` only (lowercase
-/// `a-f` are not hex digits), so a real constant is one-or-more such digits
-/// terminated by a non-letter boundary — end of the token, or a non-alphabetic
-/// character (`}`, `=`, space, `\`). A prose quote, by contrast, is followed by a
-/// letter (`"Alpha"`) or a non-hex character, so it is not skipped. Command-
-/// agnostic on purpose: this catches `\mathchardef`, `\mathchar`, `\chardef`,
-/// `\char`, `\mathcode`, `\DeclareMathSymbol`, … uniformly, and the *bare*
-/// assignment form (`\mathchardef\mdash="2D`, no brace group) as well. Since word
-/// characters glue, `="2D` lexes as one `WORD`, so the hex run and its boundary are
-/// always in-token. A false negative (a quoted all-hex acronym like `"CAFE"` loses
-/// its opening-quote finding) is the safe direction (AGENTS.md linter posture): no
-/// fix means no corruption.
+/// Protect TeX hex constants, including bare assignments such as
+/// `\mathchardef\mdash="2D`. The lexer keeps the digits and their
+/// boundary in the same word token. TeX accepts only uppercase hex
+/// digits, and a following letter suggests prose instead.
 fn is_hex_constant(after: &str) -> bool {
     let run = after
         .bytes()
@@ -455,7 +408,7 @@ mod tests {
 
     #[test]
     fn lua_string_literals_are_skipped() {
-        // The `"` inside `\directlua{…}` are Lua string delimiters, not quotation.
+        // The `"` inside `\directlua{...}` are Lua string delimiters, not quotation.
         assert!(findings("\\directlua{lfs = require(\"lfs\")}\n").is_empty());
         assert!(findings("\\luadirect{token.set_macro(\"x\", \"y\")}\n").is_empty());
         // A `"` in ordinary text right next to such a command still flags, and the
@@ -467,7 +420,7 @@ mod tests {
 
     #[test]
     fn hex_constant_bare_assignment_is_skipped() {
-        // `\mathchardef\mdash="2D` — the `"2D` is a hex number, not quotation.
+        // `\mathchardef\mdash="2D` - the `"2D` is a hex number, not quotation.
         assert!(findings("\\mathchardef\\mdash=\"2D\n").is_empty());
         // Other `"`-hex primitives are covered command-agnostically.
         assert!(findings("\\mathcode`\\-=\"2D\n").is_empty());
@@ -489,7 +442,7 @@ mod tests {
 
     #[test]
     fn prose_quote_before_hex_letter_word_still_flags() {
-        // `"Alpha"` — the opening `"` is before `A`, but `A` is followed by the
+        // `"Alpha"` - the opening `"` is before `A`, but `A` is followed by the
         // letter `l`, so it is prose, not a hex constant: the pair still flags.
         let out = findings("He said \"Alpha\" today.\n");
         assert_eq!(out.len(), 1);

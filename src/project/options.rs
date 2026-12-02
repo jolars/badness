@@ -1,19 +1,9 @@
-//! Cross-file package **option** model: which options a locally-analyzed `.sty`
-//! statically declares, and whether its declared set can be trusted at all.
+//! Resolve options declared by local packages for the `unknown-option`
+//! lint. The CLI and language server consume the same static facts.
 //!
-//! Layered like [`crate::project::labels`]: [`package_option_facts`] is the pure
-//! per-file extractor (no salsa, no disk) shared by the CLI's one-shot lint
-//! driver and the incremental layer's per-file firewall query;
-//! [`ResolvedPackageOptions::build`] folds the per-file facts into the map the
-//! `unknown-option` lint consumes through `RuleContext`.
-//!
-//! Everything here reads static facts only (AGENTS.md decision #1): literal
-//! `\DeclareOption{name}` declarations from the semantic model, command *names*
-//! (never meanings) for the keyval-family processors, and load/include edges.
-//! The bias is conservative by construction — any signal that the declared set
-//! might be incomplete flips [`PackageOptionFacts::handles_unknown`] and the
-//! lint stays silent for that package, because a false "unknown option" finding
-//! is worse than a miss.
+//! Mark a package as handling unknown options when its literal
+//! declarations may be incomplete. This keeps the lint from reporting
+//! options accepted by a dynamic handler.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -27,7 +17,7 @@ use crate::project::package::{PackageTarget, collect_package_edges};
 use crate::semantic::SemanticModel;
 use crate::syntax::{SyntaxKind, SyntaxNode};
 
-/// Commands that declare or process options *dynamically* — their presence means
+/// Commands that declare or process options *dynamically* - their presence means
 /// the literal `\DeclareOption` set is not the whole story, so the lint must not
 /// judge options against it. Curated: classic option forwarding, xkeyval,
 /// kvoptions, the LaTeX 2022 keys interface, l3keys2e, and pgfopts.
@@ -79,7 +69,7 @@ pub struct PackageOptionFacts {
     pub path: PathBuf,
     /// Literal `\DeclareOption{name}` names, sorted and deduped.
     pub declared: Vec<SmolStr>,
-    /// The file swallows or dynamically processes unknown options — a
+    /// The file swallows or dynamically processes unknown options - a
     /// `\DeclareOption*` default handler (or a dynamic-named `\DeclareOption`,
     /// which the extractor deliberately records the same way), a keyval-family
     /// processor, an option-forwarding load, or an `\input` that could pull in
@@ -115,7 +105,7 @@ pub fn package_option_facts(
     for decl in model.options() {
         match &decl.name {
             Some(name) => declared.push(name.clone()),
-            // `\DeclareOption*` or a dynamic-named `\DeclareOption{\x}` — either
+            // `\DeclareOption*` or a dynamic-named `\DeclareOption{\x}` - either
             // way the declared set is not trustworthy.
             None => handles_unknown = true,
         }
@@ -147,9 +137,9 @@ pub fn package_option_facts(
     })
 }
 
-/// Resolved-target-path → per-file option facts, threaded into `RuleContext`
+/// Resolved-target-path -> per-file option facts, threaded into `RuleContext`
 /// parallel to [`super::ResolvedLabels`]/[`super::ResolvedCitations`]. A target
-/// absent from the map is a system package or non-member — the lint skips it.
+/// absent from the map is a system package or non-member - the lint skips it.
 ///
 /// Holds `HashMap`s/`PathBuf`s, so (like [`super::ResolvedLabels`]) it is
 /// neither `Eq` nor `salsa::SalsaValue`; the incremental wrapper query is `no_eq`.

@@ -1,19 +1,9 @@
-//! Code completion: command/environment names, `\ref`-family keys, and file
-//! paths, classified from the cursor's position in the CST.
+//! Classify the cursor position and generate candidates from syntax and
+//! signatures. This layer has no LSP types or filesystem access, so it
+//! can be tested directly with a parse tree.
 //!
-//! The logic is a pure [`classify_context`] over the parse tree + a byte offset,
-//! then [`candidates`] turns the context into a neutral candidate list, so the
-//! LSP layer (`crate::lsp`) only maps
-//! candidates onto `lsp_types::CompletionItem`s and does the one impure bit
-//! (reading a directory for [`CompletionContext::FilePath`]). Keeping the logic
-//! here, free of LSP types, makes it unit-testable straight off `parse`.
-//!
-//! Names are drawn from the signature DB (built-in [`builtin`] unioned with the
-//! per-document scanned definitions) and labels from the [`SemanticModel`].
-//! `\cite` keys classify to [`CompletionContext::CitationKey`], but — like
-//! [`CompletionContext::FilePath`] — their candidates come from the project
-//! bibliography (a cross-file snapshot query), so the LSP layer resolves them; the
-//! pure [`candidates`] here yields nothing for them.
+//! The language server supplies candidates that depend on the workspace,
+//! such as files, citation keys, and glossary entries.
 
 use rowan::{TextRange, TextSize, TokenAtOffset};
 
@@ -46,52 +36,52 @@ pub enum CompletionContext {
         /// Whether the name was lexed with expl3's extended letter set.
         expl3: bool,
     },
-    /// Inside a `\begin{…}` / `\end{…}` name group. `closing` is true for `\end`.
+    /// Inside a `\begin{...}` / `\end{...}` name group. `closing` is true for `\end`.
     EnvironmentName { prefix: String, closing: bool },
-    /// Inside the key group of a `\ref`-family command (`\ref`, `\cref`, …).
+    /// Inside the key group of a `\ref`-family command (`\ref`, `\cref`, ...).
     LabelRef {
         prefix: String,
         /// The typed key after the last comma, excluding surrounding whitespace.
         replace: TextRange,
     },
     /// Inside the key group of a `\cite`-family command. Keys come from the project
-    /// bibliography (a cross-file snapshot query), so — like [`FilePath`] — this is
+    /// bibliography (a cross-file snapshot query), so - like [`FilePath`] - this is
     /// resolved in the LSP layer, not by [`candidates`].
     ///
     /// [`FilePath`]: CompletionContext::FilePath
     CitationKey { prefix: String },
     /// Inside the key group of a `\gls`/`\acrshort`-family command. Keys come
     /// from the document namespace's `\newglossaryentry`/`\newacronym` definers
-    /// (a cross-file snapshot query), so — like [`CitationKey`] — this is resolved
+    /// (a cross-file snapshot query), so - like [`CitationKey`] - this is resolved
     /// in the LSP layer, not by [`candidates`].
     ///
     /// [`CitationKey`]: CompletionContext::CitationKey
     GlossaryKey { prefix: String },
     /// Inside the path argument of a file-taking command (`\includegraphics`,
-    /// `\input`, …). `prefix` is the partial path typed so far (may contain `/`).
+    /// `\input`, ...). `prefix` is the partial path typed so far (may contain `/`).
     FilePath { prefix: String, kind: FileArgKind },
-    /// Inside a `\usepackage{…}` / `\documentclass{…}` name group. Candidates are
+    /// Inside a `\usepackage{...}` / `\documentclass{...}` name group. Candidates are
     /// the baked `.sty`/`.cls` name list (`kind` selecting which); the LSP layer
     /// additionally merges any local `.sty`/`.cls` files. `kind` is always
     /// [`FileArgKind::Package`] or [`FileArgKind::Class`].
     PackageName { prefix: String, kind: FileArgKind },
-    /// Inside a group taking an existing color name (`\color{…}`,
-    /// `\textcolor{…}`, `\colorbox{…}`, the base of `\colorlet{new}{…}`, …).
+    /// Inside a group taking an existing color name (`\color{...}`,
+    /// `\textcolor{...}`, `\colorbox{...}`, the base of `\colorlet{new}{...}`, ...).
     /// Candidates are the built-in color list unioned with the document's
     /// `\definecolor`/`\colorlet` names.
     ColorName { prefix: String },
-    /// Inside the model group of `\definecolor{name}{model}{…}` /
-    /// `\providecolor` — a color model (`rgb`, `HTML`, `cmyk`, …).
+    /// Inside the model group of `\definecolor{name}{model}{...}` /
+    /// `\providecolor` - a color model (`rgb`, `HTML`, `cmyk`, ...).
     ColorModel { prefix: String },
-    /// Inside a `\usetikzlibrary{…}` (`pgf` false) / `\usepgflibrary{…}` (`pgf`
+    /// Inside a `\usetikzlibrary{...}` (`pgf` false) / `\usepgflibrary{...}` (`pgf`
     /// true) name group. A comma-separated list, completed after the last comma.
     TikzLibrary { prefix: String, pgf: bool },
     /// Inside a brace argument whose value is drawn from a fixed enumerated set
-    /// (`\pagestyle{…}`, `\pagenumbering{…}`, `\bibliographystyle{…}`, …). The
+    /// (`\pagestyle{...}`, `\pagenumbering{...}`, `\bibliographystyle{...}`, ...). The
     /// `values` are the built-in suggestions for that slot (`data/arg_enums.json`),
     /// resolved at classify time; `prefix` is the partial value typed so far.
     ArgumentEnum { prefix: String, values: Vec<String> },
-    /// Nothing to complete here (prose, a comment, a `\cite{…}` key, …).
+    /// Nothing to complete here (prose, a comment, a `\cite{...}` key, ...).
     None,
 }
 
@@ -99,15 +89,15 @@ pub enum CompletionContext {
 /// completion offers. The LSP layer reads the document's directory and filters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FileArgKind {
-    /// `\includegraphics` — raster/vector image assets.
+    /// `\includegraphics` - raster/vector image assets.
     Graphics,
-    /// `\input` / `\include` / `\subfile` / `\subfileinclude` — `.tex` source files.
+    /// `\input` / `\include` / `\subfile` / `\subfileinclude` - `.tex` source files.
     TexSource,
-    /// `\bibliography` / `\addbibresource` — `.bib` databases.
+    /// `\bibliography` / `\addbibresource` - `.bib` databases.
     Bib,
-    /// `\usepackage` / `\RequirePackage` — `.sty` package files (`.dtx` sources).
+    /// `\usepackage` / `\RequirePackage` - `.sty` package files (`.dtx` sources).
     Package,
-    /// `\documentclass` / `\LoadClass` — `.cls` class files (`.dtx` sources).
+    /// `\documentclass` / `\LoadClass` - `.cls` class files (`.dtx` sources).
     Class,
 }
 
@@ -144,13 +134,13 @@ pub enum CandidateKind {
     Label,
     /// A `.sty`/`.cls` package or class name (`\usepackage`/`\documentclass`).
     Package,
-    /// A color name (`\color`/`\textcolor`/…).
+    /// A color name (`\color`/`\textcolor`/...).
     Color,
     /// A color model (`\definecolor` second argument).
     ColorModel,
     /// A TikZ/PGF library name (`\usetikzlibrary`/`\usepgflibrary`).
     TikzLibrary,
-    /// An enumerated argument value (`\pagestyle`/`\pagenumbering`/…).
+    /// An enumerated argument value (`\pagestyle`/`\pagenumbering`/...).
     ArgumentEnum,
 }
 
@@ -383,7 +373,7 @@ fn color_name_arg(name: &str, index: usize) -> bool {
 
 /// Whether the `index`-th brace group of `name` takes a color *model*
 /// (`\definecolor{name}{model}{spec}`). The optional-argument model form
-/// (`\color[rgb]{…}`) is not classified — only brace groups are inspected.
+/// (`\color[rgb]{...}`) is not classified - only brace groups are inspected.
 fn color_model_arg(name: &str, index: usize) -> bool {
     matches!(name, "definecolor" | "providecolor") && index == 1
 }
@@ -399,7 +389,7 @@ fn tikz_library_command(name: &str) -> Option<bool> {
 }
 
 /// The [`FileArgKind`] for a `\usepackage`/`\documentclass`-family command whose
-/// first `{…}` completes package/class *names* (baked list + local files), or
+/// first `{...}` completes package/class *names* (baked list + local files), or
 /// `None`. Returns [`FileArgKind::Package`]/[`FileArgKind::Class`] only.
 fn package_arg(name: &str) -> Option<FileArgKind> {
     Some(match name {
@@ -411,9 +401,9 @@ fn package_arg(name: &str) -> Option<FileArgKind> {
 
 /// The file-argument category and the `GROUP`-index of the path argument for a
 /// recognized file-taking command, or `None`. Indexing counts brace groups only
-/// (the optional `[…]` of `\includegraphics` is an `OPTIONAL`, not a `GROUP`).
+/// (the optional `[...]` of `\includegraphics` is an `OPTIONAL`, not a `GROUP`).
 /// `\import{dir}{file}` completes its second group; the typed prefix still
-/// resolves against the document directory (the `{dir}` base is not consulted —
+/// resolves against the document directory (the `{dir}` base is not consulted -
 /// a known limitation, as in `project::include`).
 fn file_arg(name: &str) -> Option<(FileArgKind, usize)> {
     Some(match name {
@@ -482,7 +472,7 @@ fn comma_separated_key(group: &SyntaxNode, offset: TextSize) -> (String, TextRan
     )
 }
 
-/// The inner text of `group` (braces dropped) from its start up to `offset` — the
+/// The inner text of `group` (braces dropped) from its start up to `offset` - the
 /// prefix the user has typed inside the braces.
 fn group_prefix(group: &SyntaxNode, offset: TextSize) -> String {
     let mut text = String::new();
@@ -615,7 +605,7 @@ fn static_candidates(
 
 /// Color-name candidates: the built-in list (color/xcolor base + dvipsnames)
 /// unioned with the document's `\definecolor`/`\colorlet` names, prefix-filtered,
-/// sorted, and deduped — mirroring [`label_candidates`]'s merge of scanned names.
+/// sorted, and deduped - mirroring [`label_candidates`]'s merge of scanned names.
 fn color_name_candidates(model: &SemanticModel, prefix: &str) -> Vec<CompletionCandidate> {
     let mut names = union_names(
         color_names()
@@ -637,9 +627,9 @@ fn color_name_candidates(model: &SemanticModel, prefix: &str) -> Vec<CompletionC
         .collect()
 }
 
-/// All command names (built-in ∪ scanned ∪ bulk CWL), prefix-filtered, deduped,
-/// sorted. The CWL tier widens coverage to the long tail of package commands; the
-/// trailing `dedup` collapses any name shared with the built-in/scanned sets.
+/// Merge and deduplicate command names from built-ins, source definitions,
+/// and the CWL catalog. The catalog covers commands from packages the
+/// document may load.
 fn command_candidates(
     user_sigs: &SignatureDb,
     declared: &ResolvedDeclarations,
@@ -708,9 +698,7 @@ fn command_candidates(
         .collect()
 }
 
-/// All environment names (built-in ∪ scanned), prefix-filtered. For `\begin` each
-/// item inserts a snippet that adds the matching `\end{…}`; for `\end` the name
-/// inserts plain.
+/// Insert a matching end command when completing a begin command.
 fn environment_candidates(
     user_sigs: &SignatureDb,
     prefix: &str,
@@ -1269,7 +1257,7 @@ mod tests {
 
     #[test]
     fn color_second_arg_is_not_a_color_name() {
-        // `\textcolor{color}{text}` — the second group is prose, not a color.
+        // `\textcolor{color}{text}` - the second group is prose, not a color.
         let src = "\\textcolor{red}{te}\n";
         assert_eq!(
             classify(src, at(src, "\\textcolor{red}{te")),

@@ -12,7 +12,7 @@
 //! incorrect relationship can affect line breaking, but never the syntax tree.
 //!
 //! The glue map gives each authored
-//! gap between a statement's top-level elements, one verdict — unit-internal
+//! gap between a statement's top-level elements, one verdict -- unit-internal
 //! (render as a single space, never break) or neutral (an ordinary break
 //! opportunity). Everything unrecognized is neutral. All
 //! reads are non-trivia token text, so the verdicts are Tier 1 by
@@ -93,7 +93,7 @@ fn is_path_operator(text: &str) -> bool {
 ///
 /// Curated, and deliberately small: these are pgf's core path vocabulary, the
 /// words whose split from their neighbors reads as broken TikZ. A library verb
-/// not listed here degrades to a neutral gap — today's layout — which is the
+/// not listed here degrades to a neutral gap -- today's layout -- which is the
 /// admission bargain of keeping the model semantic-side.
 fn is_operation_keyword(text: &str) -> bool {
     matches!(
@@ -119,9 +119,9 @@ fn is_operation_keyword(text: &str) -> bool {
 
 /// A coordinate-shaped word: `(0,0)`, `(a.north)`, `(3);` (the terminator rides
 /// the word), the relative forms `+(1,0)` / `++(1,0)`, or a coordinate's
-/// closing tail — a word ending in `)`, which is how a multi-token coordinate
+/// closing tail -- a word ending in `)`, which is how a multi-token coordinate
 /// (`(\point)`, where `\point` lexes as its own `CONTROL_WORD`) presents its
-/// last element. A cheap shape test, not a coordinate parser — it exists only
+/// last element. A cheap shape test, not a coordinate parser -- it exists only
 /// to decide whether a following operation keyword belongs to this word, so
 /// only the *preceding* side of a gap ever consults it.
 fn is_coordinate_shaped(text: &str) -> bool {
@@ -135,16 +135,16 @@ fn is_coordinate_shaped(text: &str) -> bool {
 /// What the glue rules need to know about one non-trivia element.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum UnitPart {
-    /// `--`, `|-`, `-|`, `..` — binds forward.
+    /// `--`, `|-`, `-|`, `..` -- binds forward.
     Operator,
-    /// `at` — binds both sides (`\node (D) at (0,0)` never splits around it).
+    /// `at` -- binds both sides (`\node (D) at (0,0)` never splits around it).
     At,
-    /// A curated operation/connective keyword — binds forward, and a
+    /// A curated operation/connective keyword -- binds forward, and a
     /// coordinate before it binds to it.
     Operation,
     /// A coordinate-shaped `WORD`.
     Coordinate,
-    /// A `%` comment: never glued on either side — a comment must end its
+    /// A `%` comment: never glued on either side -- a comment must end its
     /// line, so a glue verdict across one would be a promise the layout
     /// cannot keep.
     Comment,
@@ -239,7 +239,7 @@ fn coordinate_interiors(elements: &[SyntaxElement]) -> Vec<bool> {
 /// `glue_before[i]` is `true` when the authored gap immediately before
 /// `elements[i]` is unit-internal: the formatter renders it as a single space
 /// and never breaks there. Entries for trivia elements, and for elements with
-/// no gap before them (glued in the source — adjacency already forms one
+/// no gap before them (glued in the source -- adjacency already forms one
 /// atom), are `false` and meaningless.
 ///
 /// The rules, each backed by the corpus survey:
@@ -251,12 +251,12 @@ fn coordinate_interiors(elements: &[SyntaxElement]) -> Vec<bool> {
 /// - an **operation keyword binds forward** to its argument
 ///   (`circle (1)`, `node {A}`, `controls (a)`);
 /// - a **coordinate binds to a following operation keyword**
-///   (`(6,6) circle (3)` — the split the model exists to forbid);
+///   (`(6,6) circle (3)` -- the split the model exists to forbid);
 /// - inside a **balanced coordinate**, gaps stay unbroken (`(n center)`);
-/// - inside a **loose bracket run** (a statement-level `[`…`]`, an options
+/// - inside a **loose bracket run** (a statement-level `[`...`]`, an options
 ///   list) a gap glues unless it follows a comma: `edge [loop above]` never
 ///   splits an option mid-phrase, while a long keyval run still breaks at its
-///   entry boundaries — the comma convention every keyval layout here uses.
+///   entry boundaries -- the comma convention every keyval layout here uses.
 ///
 /// A comment on either side of a gap suppresses every rule, including a
 /// documentation comment bound to the next element.

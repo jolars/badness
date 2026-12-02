@@ -1,17 +1,7 @@
-//! Pure code-action logic: turn fix-carrying linter findings into LSP quick-fixes
-//! and build conservative syntax-aware refactorings.
+//! Build quick fixes and syntax-aware refactorings from a document snapshot.
 //!
-//! The threading side ([`super::run_code_action`]) re-lints the buffer off a fresh
-//! snapshot (like the pull-diagnostics path) and hands the raw findings here. This
-//! module is rule-agnostic: any finding whose [`crate::linter::Diagnostic::fix`] is
-//! populated and whose caret overlaps the requested range becomes a `QUICKFIX`.
-//! Independently, a cursor inside a statically understood table can receive an
-//! atomic `REFACTOR_REWRITE` that appends a column to its preamble and rows.
-//!
-//! Fully-built actions are returned (no
-//! `codeAction/resolve` step), and a fix's byte span maps straight to a `TextEdit`
-//! via the shared [`super::byte_range_to_lsp`] — the fix owns *what* to rewrite,
-//! never *how* to lay it out (tenet 1).
+//! Each action carries a complete workspace edit. Quick fixes use the linter's
+//! replacement verbatim so formatting stays a separate operation.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -54,7 +44,6 @@ pub(crate) fn code_actions_for_range(
         .iter()
         .filter_map(|d| {
             let fix = d.fix.as_ref()?;
-            // Offer the action only when the finding's caret touches the request.
             if !byte_ranges_overlap(d.start, d.end, req_start, req_end) {
                 return None;
             }
@@ -76,14 +65,11 @@ pub(crate) fn code_actions_for_range(
         .collect()
 }
 
-/// Offer a structural refactoring that appends one centered column to the table
-/// enclosing the request's start position.
+/// Append a centered column to the table at the start of the request.
 ///
-/// The edit is deliberately conservative: the environment must be a non-redefined
-/// built-in table, its preamble and every data row must have a statically known,
-/// matching width, and comments inside the body cause the action to be withheld.
-/// These gates make the workspace edit atomic—either the preamble and every row
-/// acquire the same trailing column, or no action is offered.
+/// The preamble and each row must have a known, matching width so one edit
+/// can update them consistently. Comments and custom table definitions make
+/// that check inconclusive.
 pub(crate) fn table_column_actions(
     root: &SyntaxNode,
     text: &TextBuffer,
@@ -377,7 +363,7 @@ fn is_rule_command(element: &SyntaxElement, definitions: &crate::semantic::Signa
 ///
 /// `None` edits map through `self_idx` onto `self_uri` (the finding's own file);
 /// `Some(p)` edits are converted through a `LineIndex` built from `p`'s resolved
-/// text. Returns `None` — dropping the whole action — if any foreign file fails to
+/// text. Returns `None` -- dropping the whole action -- if any foreign file fails to
 /// resolve, so a cross-file fix is never offered half-applied.
 fn workspace_changes(
     fix: &crate::linter::Fix,
@@ -386,9 +372,7 @@ fn workspace_changes(
     enc: PositionEncoding,
     resolve: &dyn Fn(&Path) -> Option<(Uri, String)>,
 ) -> Option<HashMap<Uri, Vec<TextEdit>>> {
-    // Per-request cache of resolved foreign files: path -> (uri, text, table).
-    // The text is kept beside its table because an index borrows what it
-    // indexes, and here that is the entry's own field.
+    // Keep each resolved text beside its line table so the index can borrow it.
     let mut foreign: HashMap<PathBuf, (Uri, String, LineTable)> = HashMap::new();
     let mut changes: HashMap<Uri, Vec<TextEdit>> = HashMap::new();
     for e in &fix.edits {
@@ -447,7 +431,6 @@ mod tests {
         }
     }
 
-    /// Lint `src` as a `.tex` document and return the raw findings.
     fn findings(src: &str) -> Vec<crate::linter::Diagnostic> {
         check_document(
             std::path::Path::new("x.tex"),
@@ -457,12 +440,10 @@ mod tests {
         )
     }
 
-    /// The document buffer the entry point takes, over a test source.
     fn buf(src: &str) -> TextBuffer {
         TextBuffer::new(src, PositionEncoding::Utf16)
     }
 
-    /// A resolver that knows no foreign files — the single-file default.
     fn no_resolve(_: &Path) -> Option<(Uri, String)> {
         None
     }
@@ -499,16 +480,14 @@ mod tests {
             .expect("a single-file edit");
         assert_eq!(edits.len(), 1);
         assert_eq!(edits[0].new_text, "\\bfseries");
-        // The edit replaces just `\bf` (line 0, chars 1..4).
         assert_eq!(edits[0].range.start, Position::new(0, 1));
         assert_eq!(edits[0].range.end, Position::new(0, 4));
     }
 
     #[test]
     fn one_quickfix_repairs_a_whole_quotation() {
-        // A straight-quote pair is one finding carrying both edits, so the editor
-        // offers a single action -- with the caret on either quote -- that rewrites
-        // the quotation in one step, instead of one action per quote.
+        // The action applies both edits together, regardless of which quote the
+        // cursor touches.
         let src = "He said \"hi\" now\n";
         for caret in [9, 11] {
             let cursor = Range {
@@ -653,7 +632,7 @@ mod tests {
     }
 
     /// If a cross-file fix's foreign target can't be resolved, the whole action is
-    /// dropped — never a half-applied edit.
+    /// dropped -- never a half-applied edit.
     #[test]
     fn cross_file_fix_dropped_when_target_unresolved() {
         use crate::linter::{Diagnostic, Edit, Fix, Severity};

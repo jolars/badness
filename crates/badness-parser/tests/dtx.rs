@@ -1,9 +1,9 @@
 //! `.dtx` (docstrip literate) parsing: the two-layer surface model.
 //!
-//! M1a establishes the documentation-margin model — a line-leading `%` becomes a
-//! `DOC_MARGIN` trivia token so the doc layer parses as ordinary LaTeX — and lets
+//! M1a establishes the documentation-margin model -- a line-leading `%` becomes a
+//! `DOC_MARGIN` trivia token so the doc layer parses as ordinary LaTeX -- and lets
 //! `macrocode` pair through the existing environment grammar with its body lexed
-//! as real code. M2 adds docstrip guards: a line-leading `%<…>` becomes a `GUARD`
+//! as real code. M2 adds docstrip guards: a line-leading `%<...>` becomes a `GUARD`
 //! trivia leaf (flat, never a block node) in any layer. Every case also re-checks
 //! losslessness.
 
@@ -80,7 +80,7 @@ fn block_guards_are_guard_tokens_wrapping_ordinary_code() {
     assert_eq!(count_token(&root, SyntaxKind::GUARD), 2);
     assert!(toks.contains(&(SyntaxKind::GUARD, "%<*driver>".to_string())));
     assert!(toks.contains(&(SyntaxKind::GUARD, "%</driver>".to_string())));
-    // No `%<…>` line was mistaken for a comment.
+    // No `%<...>` line was mistaken for a comment.
     assert!(!toks.iter().any(|(k, _)| *k == SyntaxKind::COMMENT));
     assert!(count(&root, SyntaxKind::COMMAND) >= 1);
 }
@@ -153,7 +153,7 @@ fn macrocode_is_an_environment_whose_body_is_real_code() {
 
 #[test]
 fn macrocode_body_lexes_under_the_package_regime() {
-    // Inside `macrocode`, `@` is a letter (`\bar@baz` is one control word) — the
+    // Inside `macrocode`, `@` is a letter (`\bar@baz` is one control word) -- the
     // package internals regime. In the documentation layer it is not.
     let inside = parse_dtx("%    \\begin{macrocode}\n\\bar@baz\n%    \\end{macrocode}\n");
     assert!(tokens(&inside).contains(&(SyntaxKind::CONTROL_WORD, "\\bar@baz".to_string())));
@@ -201,10 +201,10 @@ fn unterminated_macrocode_recovers_losslessly() {
 
 #[test]
 fn doc_margins_never_form_a_doc_comment() {
-    // The leading-comment bind (decision #9) keys on real `COMMENT` tokens. A
+    // The leading-comment bind keys on real `COMMENT` tokens. A
     // `.dtx` documentation margin is a `DOC_MARGIN` trivia leaf, not a comment, so
     // even prose directly above a documentable construct never binds into a
-    // `DOC_COMMENT` node — margins float like whitespace.
+    // `DOC_COMMENT` node -- margins float like whitespace.
     let root = parse_dtx(
         "% Some prose about \\foo.\n%    \\begin{macrocode}\n\\foo\n%    \\end{macrocode}\n",
     );
@@ -278,10 +278,6 @@ fn macro_env_and_describe_parse_in_the_doc_layer() {
 
 #[test]
 fn doc_associations_pair_prose_with_nested_code() {
-    // The semantic prose↔code association (TODO M3 follow-up): a realistic `.dtx`
-    // slice with a documented macro (code nested in `macrocode`) followed by a
-    // `\DescribeMacro`. The parser leaves margins floating; the semantic query ties
-    // each documented name to the code it brackets.
     let src = "% \\begin{macro}{\\foo}\n%   The \\foo macro.\n%    \\begin{macrocode}\n\\def\\foo{x}\n%    \\end{macrocode}\n% \\end{macro}\n% \\DescribeMacro\\bar is described.\n";
     let root = parse_dtx(src);
     let assocs = doc_associations(&root);
@@ -300,7 +296,7 @@ fn doc_associations_pair_prose_with_nested_code() {
 #[test]
 fn meta_comment_header_parses_as_documentation() {
     // The conventional self-extracting header: every line is a margin doc line
-    // carrying `\iffalse … \fi` (left un-evaluated — ordinary commands to us).
+    // carrying `\iffalse ... \fi` (left un-evaluated -- ordinary commands to us).
     let root = parse_dtx("% \\iffalse meta-comment\n% \\fi\n");
     let toks = tokens(&root);
     assert!(toks.contains(&(SyntaxKind::CONTROL_WORD, "\\iffalse".to_string())));
@@ -327,10 +323,10 @@ fn character_table_argument_is_opaque() {
 
 #[test]
 fn full_self_extracting_dtx_needs_no_driver_machinery() {
-    // The whole self-extracting shape in one file: a `% \iffalse … % \fi` meta
-    // comment wrapping a `%<*driver> … %</driver>` block of real driver code, then
+    // The whole self-extracting shape in one file: a `% \iffalse ... % \fi` meta
+    // comment wrapping a `%<*driver> ... %</driver>` block of real driver code, then
     // a documented `%<*package>` body with a `macrocode` block. None of it gets
-    // special handling — `\iffalse`/`\fi` are ordinary commands on margin lines,
+    // special handling -- `\iffalse`/`\fi` are ordinary commands on margin lines,
     // the guards are flat trivia, and every layer stays lossless (asserted in
     // `parse_dtx`). This pins "the driver block needs no driver-specific model."
     let root = parse_dtx(
@@ -417,7 +413,7 @@ fn chunk_plain_braces_do_not_part_math_optionals() {
 fn definition_split_across_macrocode_chunks_parses_cleanly() {
     // A `macrocode` chunk is macro code (issue #57): a `\def` regularly opens a
     // brace in one chunk and closes it several chunks later. The chunk-unmatched
-    // braces are plain tokens — no `GROUP`, no diagnostics — and every frame
+    // braces are plain tokens -- no `GROUP`, no diagnostics -- and every frame
     // still pairs.
     let input = "\
 % \\begin{macro}{\\foo}\n\
@@ -443,7 +439,7 @@ fn doc_layer_environments_pair_across_a_stranded_brace() {
     // longtable.dtx: a doc line leaves a brace open on purpose (here the
     // `` \char`} `` constant hides the closer). The doc layer is exempt from
     // the group gate (issue #71), so `\begin{macro}` still pairs with its
-    // `\end{macro}` instead of being demoted to a plain command — which would
+    // `\end{macro}` instead of being demoted to a plain command -- which would
     // unnest every doc environment behind it.
     let input = "\
 % \\def\\v{\\char`}\n\
@@ -455,14 +451,14 @@ fn doc_layer_environments_pair_across_a_stranded_brace() {
 % \\end{macro}\n";
     let (root, _) = parse_dtx_with_errors(input);
     // The stranded brace itself still diagnoses; what matters here is that the
-    // doc structure behind it survives — `macro` and `macrocode` both pair.
+    // doc structure behind it survives -- `macro` and `macrocode` both pair.
     assert_eq!(count(&root, SyntaxKind::ENVIRONMENT), 2);
 }
 
 #[test]
 fn end_frame_with_trailing_comment_still_terminates_macrocode() {
     // doc.sty's terminator is a delimited match on `%    \end{macrocode}`, so a
-    // trailing `%` on the frame line (a guard against a stray trailing space —
+    // trailing `%` on the frame line (a guard against a stray trailing space--
     // matze/mtheme, issue #62) still ends the chunk. Without this, the body
     // swallows the doc layer's `% \end{macro}` and the `macro` environment
     // diagnoses as unclosed.
@@ -511,7 +507,7 @@ fn bare_end_primitive_in_macrocode_is_a_plain_command() {
 #[test]
 fn macrocode_frame_begin_attaches_no_arguments() {
     // The frame line holds nothing but the name, so the next code line's `{`
-    // is body macro code — never an argument of `\begin{macrocode}`.
+    // is body macro code -- never an argument of `\begin{macrocode}`.
     let input = "\
 %    \\begin{macrocode}\n\
     {\\parindent \\z@ \\raggedright\n\
@@ -535,8 +531,8 @@ fn macrocode_frame_begin_attaches_no_arguments() {
 
 #[test]
 fn short_verb_captures_in_the_doc_layer_but_not_in_macrocode() {
-    // `.dtx` documentation is typeset under ltxdoc, where `|…|` is a short verb
-    // (`\MakeShortVerb{\|}`), so `|$|` is an opaque VERB — while inside a
+    // `.dtx` documentation is typeset under ltxdoc, where `|...|` is a short verb
+    // (`\MakeShortVerb{\|}`), so `|$|` is an opaque VERB -- while inside a
     // `macrocode` body `|` is an ordinary catcode-12 character.
     let (root, errors) = parse_dtx_with_errors(
         "% Note that |$| just produces a dollar sign.\n\
@@ -553,7 +549,7 @@ fn short_verb_captures_in_the_doc_layer_but_not_in_macrocode() {
 
 #[test]
 fn control_symbol_swallowing_its_newline_keeps_the_next_margin() {
-    // `… \LaTeX\` at end of line lexes the backslash-newline as one control
+    // `... \LaTeX\` at end of line lexes the backslash-newline as one control
     // symbol; the next line still begins in column 0, so its `%` is a margin
     // (not a comment that would swallow the closing braces).
     let (root, errors) = parse_dtx_with_errors(
@@ -589,7 +585,7 @@ fn caret_caret_a_is_a_comment_on_doc_lines() {
 
 #[test]
 fn caret_caret_a_in_macrocode_is_live_code() {
-    // Inside a `macrocode` body `^^A` is live code — `\char_set_catcode:nn
+    // Inside a `macrocode` body `^^A` is live code -- `\char_set_catcode:nn
     // { `\^^A } { 14 }` must not have its line (including the real closing
     // braces) swallowed as a comment.
     let (root, errors) = parse_dtx_with_errors(
@@ -648,7 +644,7 @@ fn delimited_macro_name_argument_captures_as_verb() {
 fn braced_macro_name_argument_captures_content_as_verb() {
     // The braced form of the `v`-type argument keeps its ordinary `GROUP`
     // shape (the dtx outline reads it off the `BEGIN`), but the content
-    // between the real brace tokens is one opaque `VERB` — a v-arg is raw
+    // between the real brace tokens is one opaque `VERB` -- a v-arg is raw
     // data in either form (issue #60).
     let (root, errors) = parse_dtx_with_errors(
         "% \\begin{macro}{\\foo}\n\
@@ -682,7 +678,7 @@ fn braced_v_arg_name_holding_a_closer_is_no_orphan() {
 #[test]
 fn orphan_closer_in_macrocode_is_plain_data() {
     // `\char_set_catcode_letter:N \)` in a macrocode chunk (l3bigint.dtx,
-    // issue #60): in macro code an orphan `\)`/`\]` is data — an ordinary
+    // issue #60): in macro code an orphan `\)`/`\]` is data -- an ordinary
     // token, no diagnostic.
     let (_root, errors) = parse_dtx_with_errors(
         "%    \\begin{macrocode}\n\
@@ -696,7 +692,7 @@ fn orphan_closer_in_macrocode_is_plain_data() {
 fn doc_margin_envs_still_pair_inside_a_spanning_expl_region() {
     // An expl3 region regularly spans macrocode chunks (`\ExplSyntaxOn` in
     // one chunk, the `Off` chunks later). The doc-layer markup between them
-    // — `\begin{macro}` prose and the frames themselves — sits on doc-margin
+    // -- `\begin{macro}` prose and the frames themselves -- sits on doc-margin
     // lines and must keep pairing; only in-region *code* is macro code.
     let (root, errors) = parse_dtx_with_errors(
         "%    \\begin{macrocode}\n\
@@ -717,9 +713,9 @@ fn doc_margin_envs_still_pair_inside_a_spanning_expl_region() {
 #[test]
 fn guard_only_line_does_not_part_an_optional_argument() {
     // A `%<*dtx>`/`%</dtx>` block-guard line is content, and one docstrip
-    // *deletes* when it strips the file — so it is not the blank line its bare
+    // *deletes* when it strips the file -- so it is not the blank line its bare
     // `NEWLINE GUARD NEWLINE` shape resembles. rotating.dtx splits
-    // `\ProvidesPackage{rotating}`'s `[…date…]` optional across such guards;
+    // `\ProvidesPackage{rotating}`'s `[...date...]` optional across such guards;
     // reading them as a paragraph break bailed out of the `[` mid-argument
     // (issue #71).
     let (_root, errors) = parse_dtx_with_errors(
@@ -756,7 +752,7 @@ fn an_indented_macrocode_begin_frame_opens_a_chunk() {
     // `\DocInput` runs the documentation part under `\MakePercentIgnore`
     // (`\catcode`\%=9`, doc.dtx), so a `%` there is an *ignored* character at any
     // column: an indented `␣␣%␣␣␣␣\begin{macrocode}` opens a chunk exactly like
-    // the column-0 spelling (multicol.dtx, latex-lab-block.dtx — issue #71).
+    // the column-0 spelling (multicol.dtx, latex-lab-block.dtx -- issue #71).
     // Lexed as a comment instead, the frame vanished and its `\end{macrocode}`
     // unwound the whole doc layer behind it.
     let (root, errors) = parse_dtx_with_errors(
@@ -789,7 +785,7 @@ fn a_doc_line_group_gates_a_split_environment_definition() {
     // theorem.dtx (issue #71): the documentation layer writes the same split
     // environment definition the code layer does. The `\begin{list}` sits inside
     // a brace group the doc line itself opened, so the group-boundary gate
-    // applies — the `.dtx` doc-margin exemption covers braces the *code* layer
+    // applies -- the `.dtx` doc-margin exemption covers braces the *code* layer
     // stranded, not ones the documentation opened in plain sight.
     let (root, errors) = parse_dtx_with_errors(
         "% \\def\\deflist#1{\\begin{list}{}{\\let\\makelabel\\deflabel}}\n\
@@ -827,7 +823,7 @@ fn a_doc_environment_still_pairs_across_macrocode_chunks() {
 fn oldcomments_is_an_opaque_ltxdoc_environment() {
     // `oldcomments` (ltxdoc) wraps historical LaTeX 2.09 sources and typesets
     // them verbatim-ish. It is defined inside a catcode-swapped region, so no
-    // static scan can learn it — the curated signature database is the only place
+    // static scan can learn it -- the curated signature database is the only place
     // the fact can live. Its body's unbalanced braces and prose `\end{document}`
     // are data (ltmiscen.dtx / lttab.dtx / ltfloat.dtx, issue #71).
     let (root, errors) = parse_dtx_with_errors(
@@ -845,7 +841,7 @@ fn implicit_expl_module_guard_macrocode_body_is_expl3() {
     // A toggle-less `.dtx` (`ltx-talk-structure.dtx`-style): expl3 is declared in
     // the parent build, and only a `%<@@=mod>` module guard signals it. The
     // macrocode body is therefore expl3 code, so `\seq_new:N` parses as one
-    // control word rather than splitting at `_`/`:` (TODO.md).
+    // control word.
     let (root, errors) = parse_dtx_with_errors(
         "%<@@=talk>\n\
          %    \\begin{macrocode}\n\
@@ -861,7 +857,7 @@ fn implicit_expl_body_begin_as_data_pairs_nothing() {
     // The issue #60 shape, but *implicit*: an expl3 body passes `\begin{longtable}`
     // as data in an n-type argument with no `\end` in the body. Macrocode bodies
     // are already blanket-exempt from environment pairing (`in_def_body`), so this
-    // is clean with no grammar change — the implicit-expl lexing only affects
+    // is clean with no grammar change -- the implicit-expl lexing only affects
     // `_`/`:` catcodes, never `\begin`/`\end` structure.
     let (root, errors) = parse_dtx_with_errors(
         "%<@@=mod>\n\
@@ -878,8 +874,8 @@ fn implicit_expl_body_begin_as_data_pairs_nothing() {
 #[test]
 fn implicit_expl_provides_expl_flags_body_before_declaration() {
     // `\ProvidesExplPackage` is a whole-file signal, so a `\cs_new:Npn` body split
-    // across macrocode chunks — with an unmatched brace, exercising `plain_braces`
-    // — lexes as expl3 even when the declaration sits after it.
+    // across macrocode chunks -- with an unmatched brace, exercising `plain_braces`
+    // -- lexes as expl3 even when the declaration sits after it.
     let (root, errors) = parse_dtx_with_errors(
         "%    \\begin{macrocode}\n\
          \\cs_new:Npn \\mod_foo:n #1 {\n\

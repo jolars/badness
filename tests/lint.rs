@@ -595,9 +595,8 @@ fn dash_length_fires_end_to_end_and_its_fix_is_correct() {
 
 #[test]
 fn redundant_script_braces_fires_end_to_end_and_its_fix_is_correct() {
-    // Single-token script braces are flagged (as Hints) and safely stripped; the
-    // operator-adjacent `x^{2}-3` is left alone — a raw strip would re-glue
-    // `2-3` into one token, so the rule withholds it.
+    // The rule strips braces from supported script arguments and preserves
+    // the existing conservative guard around adjacent word characters.
     let src = "$x^{2}$ and $y_{\\alpha}$ but $x^{2}-3$ stays.\n";
     assert_eq!(
         lint(src),

@@ -218,6 +218,40 @@ fn expl3_rules_are_selectable_report_only_and_default_enabled() {
     assert_eq!(String::from_utf8(ignored.stdout).unwrap(), "[]\n");
 }
 
+#[test]
+fn redundant_script_braces_leaves_unproven_scripts_alone() {
+    let dir = repo_dir();
+    let path = dir.path().join("scripts.tex");
+    let source = r"\documentclass{article}
+\usepackage{amsmath}
+\DeclareMathOperator{\ad}{ad}
+\newcommand{\cyl}{\Omega\times T}
+\begin{document}
+$x_{\dots} + 1$, $x_{\ad} + 1$, $x_{\neq} + 1$, $x_{\cyl} + 1$
+$x^{2}$, $x^{*}$, $x_{\alpha}$, $x_{\infty}$
+\end{document}
+";
+    let expected = source.replace(
+        r"$x^{2}$, $x^{*}$, $x_{\alpha}$, $x_{\infty}$",
+        r"$x^2$, $x^*$, $x_\alpha$, $x_\infty$",
+    );
+    std::fs::write(&path, source).unwrap();
+    let output = lint(
+        dir.path(),
+        &[
+            "--output=json",
+            "--select",
+            "redundant-script-braces",
+            "--fix",
+            "scripts.tex",
+        ],
+        None,
+    );
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, b"[]\n");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), expected);
+}
+
 fn repo_dir() -> TempDir {
     let dir = TempDir::new().unwrap();
     std::fs::create_dir(dir.path().join(".git")).unwrap();

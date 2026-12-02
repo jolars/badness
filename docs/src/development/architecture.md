@@ -1080,10 +1080,9 @@ point.
 
 A fix must stand on its own as a raw edit: formatting will not run inside its
 application to repair spacing or attachment. A rule can report a problem while
-withholding a fix when the source does not justify a safe rewrite. For example,
-`redundant-script-braces` retains braces where removal could change binding, and
-around operators such as `\max`, whose `\mathop` expansion cannot serve as an
-unbraced script field.
+withholding a fix when the source does not justify a safe rewrite.
+`redundant-script-braces` reports a finding only when it can establish that the
+script means the same thing with the braces removed.
 
 `Safe` fixes preserve meaning and are eligible for `lint --fix`. Fixes that may
 change typeset output are `Unsafe` and require `--unsafe-fixes` or an explicit

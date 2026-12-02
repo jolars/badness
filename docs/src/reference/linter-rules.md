@@ -1188,9 +1188,9 @@ warning: unknown-option
 
 ## `redundant-script-braces`
 
-Flag braces around a single-token subscript or superscript argument, which `_` and `^` can bind without braces (`x^{2}` is `x^2`). The autofix deletes the two braces and leaves the inner token untouched.
+Flag braces that can be safely removed from a subscript or superscript, as in `x^{2}` or `y_{\alpha}`. The rule checks single ASCII letters, digits, `*`, and a small set of commands with known LaTeX definitions. The autofix deletes the two braces.
 
-The fix is withheld when removing the braces would let a following character merge with the argument and change meaning. For example, `x^{2}-3` stays braced because `x^2-3` would re-lex `2-3` as one token, and `y_{\alpha}b` stays braced because `\alphab` is one control word. Standard named math operators also remain braced because commands such as `\max` are not valid unbraced script fields.
+The rule leaves braces in place when removing them would join adjacent tokens, as in `y_{\alpha}b`, or when TeX may need the braces to keep the expansion inside the script, as in `y_{\neq}`.
 
 This rule is **enabled by default**.
 

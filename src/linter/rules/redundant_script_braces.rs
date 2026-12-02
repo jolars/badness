@@ -1,37 +1,14 @@
-//! `redundant-script-braces`: braces around a single-token sub/superscript
-//! argument that can be dropped without changing meaning (`x^{2}` -> `x^2`,
-//! `y_{\alpha}` -> `y_\alpha`).
+//! `redundant-script-braces` flags scripts such as `x^{2}` and `y_{\alpha}`.
 //!
-//! In math mode `^`/`_` bind a single following token, so a one-token braced
-//! argument (`{2}`, `{\alpha}`) is redundant. The autofix ([`strip_braces_fix`])
-//! is a `Safe` deletion of the two brace tokens, leaving the inner token
-//! untouched — correct by construction (parses + lossless, tenet 1).
-//!
-//! **The fix owes correctness as a raw edit, not layout** (tenet 1): it runs
-//! without the formatter, so it may only strip when the braces are redundant in
-//! the *unspaced* text. badness's catcode-faithful lexer globs a run of word
-//! characters into one `WORD` (`is_word_char`), and a bare `^`/`_` binds that
-//! whole `WORD`, so removing the braces is meaning-preserving only when the
-//! following character cannot glue onto the inner token:
-//!
-//! - `x^{2}$` -> `x^2$` (a `$` cannot extend the `WORD`) — safe.
-//! - `x^{2}-3` stays braced: unspaced `x^2-3` re-lexes `2-3` as one `WORD`, so `^`
-//!   would bind `2-3` — a meaning change. (The formatter *used* to strip this
-//!   because it also inserts operator spacing, `x^2 - 3`; a raw fix has no such
-//!   guarantee, so it withholds.)
-//! - `y_{\alpha}b` stays braced: `\alphab` is one control word.
-//!
-//! So the rule strips only when the inner token is a single-character `WORD` or a
-//! lone control word *and* the next character is absent or not a word character
-//! (for a control word, not an ASCII letter). Standard named math operators are
-//! excluded: commands such as `\max` expand to `\mathop`, which TeX cannot consume
-//! as an unbraced script field. This is the guard that formerly lived in the
-//! formatter (`strippable_script_arg`), minus the spacing-dependent widening.
+//! TeX expands commands while scanning an unbraced script. A lone control word
+//! may require a braced field or produce more math material than the field will
+//! consume. Even a literal can expand, such as LaTeX's math-active apostrophe.
+//! Only admit characters and commands with known behavior under standard LaTeX
+//! definitions, and check the token boundary before deleting the braces.
 
 use std::path::PathBuf;
 
 use crate::parser::lexer::is_word_char;
-use crate::semantic::math::NAMED_MATH_OPERATORS;
 use crate::syntax::{SyntaxElement, SyntaxKind, SyntaxNode};
 
 use crate::linter::diagnostic::{Diagnostic, Edit, Fix, Severity};
@@ -61,14 +38,12 @@ impl Rule for RedundantScriptBraces {
     }
 
     fn description(&self) -> &'static str {
-        "Flag braces around a single-token subscript or superscript argument, which `_` \
-         and `^` can bind without braces (`x^{2}` is `x^2`). The autofix deletes the \
-         two braces and leaves the inner token untouched.\n\nThe fix is withheld when \
-         removing the braces would let a following character merge with the argument \
-         and change meaning. For example, `x^{2}-3` stays braced because `x^2-3` would \
-         re-lex `2-3` as one token, and `y_{\\alpha}b` stays braced because `\\alphab` \
-         is one control word. Standard named math operators also remain braced because \
-         commands such as `\\max` are not valid unbraced script fields."
+        "Flag braces that can be safely removed from a subscript or superscript, as in \
+         `x^{2}` or `y_{\\alpha}`. The rule checks single ASCII letters, digits, `*`, \
+         and a small set of commands with known LaTeX definitions. The autofix deletes \
+         the two braces.\n\nThe rule leaves braces in place when removing them would \
+         join adjacent tokens, as in `y_{\\alpha}b`, or when TeX may need the braces \
+         to keep the expansion inside the script, as in `y_{\\neq}`."
     }
 
     fn examples(&self) -> &'static [Example] {
@@ -89,7 +64,7 @@ impl Rule for RedundantScriptBraces {
         let Some(group) = script
             .children()
             .find(|n| n.kind() == SyntaxKind::GROUP)
-            .filter(strippable_script_arg)
+            .filter(|group| strippable_script_arg(group, ctx))
         else {
             return;
         };
@@ -110,11 +85,8 @@ impl Rule for RedundantScriptBraces {
     }
 }
 
-/// Build the `{X}` -> `X` autofix: one atomic [`Fix`] deleting the opening and
-/// closing brace tokens, leaving the inner token bytes untouched. `Safe` — a
-/// single-token script argument is identical with or without braces, and
-/// [`strippable_script_arg`] has already ruled out a gluing neighbor. Returns
-/// `None` if the group is missing a brace (a malformed group — nothing to strip).
+/// Delete the opening and closing braces atomically. Returns `None` if either
+/// brace is missing.
 fn strip_braces_fix(group: &SyntaxNode) -> Option<Fix> {
     let mut lbrace = None;
     let mut rbrace = None;
@@ -137,12 +109,7 @@ fn strip_braces_fix(group: &SyntaxNode) -> Option<Fix> {
     ))
 }
 
-/// Whether a script-argument brace group `{X}` may safely drop its braces as a
-/// *raw* edit: `X` is a single TeX token (a one-character `WORD` or a lone
-/// control word) and the token following the group cannot glue onto `X` once the
-/// braces are gone. See the module doc for why the spacing-dependent widening the
-/// formatter used is deliberately omitted.
-fn strippable_script_arg(group: &SyntaxNode) -> bool {
+fn strippable_script_arg(group: &SyntaxNode, ctx: &RuleContext<'_>) -> bool {
     let mut inner = group.children_with_tokens().filter(|el| {
         !matches!(
             el.kind(),
@@ -160,22 +127,23 @@ fn strippable_script_arg(group: &SyntaxNode) -> bool {
     }
     match only {
         SyntaxElement::Token(t)
-            if t.kind() == SyntaxKind::WORD && t.text().chars().count() == 1 =>
+            if t.kind() == SyntaxKind::WORD
+                && matches!(
+                    t.text().as_bytes(),
+                    [b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'*']
+                ) =>
         {
             next_char_safe_after(group, false)
         }
-        SyntaxElement::Node(n) if is_strippable_control_word(&n) => {
+        SyntaxElement::Node(n) if is_strippable_control_word(&n, ctx) => {
             next_char_safe_after(group, true)
         }
         _ => false,
     }
 }
 
-/// A lone control word that TeX may consume as an unbraced script field.
-///
-/// Named operators are syntactically lone commands in the CST, but LaTeX
-/// implements them through `\mathop`; that expansion requires a braced field.
-fn is_strippable_control_word(node: &SyntaxNode) -> bool {
+/// The stock definitions are ordinary math characters in both LaTeX and unicode-math.
+fn is_strippable_control_word(node: &SyntaxNode, ctx: &RuleContext<'_>) -> bool {
     if node.kind() != SyntaxKind::COMMAND {
         return false;
     }
@@ -187,22 +155,26 @@ fn is_strippable_control_word(node: &SyntaxNode) -> bool {
     if !first_is_control_word || children.next().is_some() {
         return false;
     }
-    crate::ast::command_name(node)
-        .is_some_and(|name| !NAMED_MATH_OPERATORS.contains(&name.as_str()))
+    crate::ast::command_name(node).is_some_and(|name| {
+        matches!(name.as_str(), "alpha" | "infty")
+            && ctx.user_definitions().command(&name).is_none()
+    })
 }
 
-/// True if the character following `group` cannot glue onto a stripped
-/// single-token argument. `letter_only` (for a control-word argument) forbids
-/// only a following ASCII letter (`\alphab` is one control word); a `WORD`
-/// argument forbids any following word character (`2-3`/`2y` re-lex as one
-/// `WORD`).
-fn next_char_safe_after(group: &SyntaxNode, letter_only: bool) -> bool {
+/// Check the token boundary in the raw edit, before any formatting.
+fn next_char_safe_after(group: &SyntaxNode, control_word: bool) -> bool {
     let Some(next) = group.last_token().and_then(|t| t.next_token()) else {
         return true;
     };
     match next.text().chars().next() {
         None => true,
-        Some(c) if letter_only => !c.is_ascii_alphabetic(),
+        // Unicode engines can tokenize non-ASCII letters as part of the name.
+        // Also allow for letter catcodes under \makeatletter and \ExplSyntaxOn.
+        Some(c) if control_word => {
+            !c.is_alphabetic()
+                && !matches!(c, '@' | ':')
+                && (c != '_' || next.kind() == SyntaxKind::UNDERSCORE)
+        }
         Some(c) => !is_word_char(c),
     }
 }
@@ -264,8 +236,6 @@ mod tests {
 
     #[test]
     fn keeps_when_a_following_word_char_would_glue() {
-        // Unspaced `x^2y` / `x^2-3` re-lex the argument as one `WORD`, so `^`
-        // would bind more than the single token — the strip is withheld.
         assert!(findings("$x^{2}y$\n").is_empty());
         assert!(findings("$x^{2}-3$\n").is_empty());
         assert!(findings("$y_{i}<z$\n").is_empty());
@@ -275,6 +245,9 @@ mod tests {
     fn keeps_control_word_before_letter() {
         // `\alphab` is one control word.
         assert!(findings("$y_{\\alpha}b$\n").is_empty());
+        assert!(findings("\\makeatletter\n$y_{\\alpha}@$\n").is_empty());
+        assert!(findings("$y_{\\alpha}β$\n").is_empty());
+        assert!(findings("\\ExplSyntaxOn\n$x^{\\alpha}_name$\n").is_empty());
     }
 
     #[test]
@@ -282,6 +255,16 @@ mod tests {
         // LaTeX's named operators expand to `\mathop`, which TeX cannot consume
         // as an unbraced script field.
         assert!(findings("$t_{\\max}(x)$ and $x^{\\lim}$\n").is_empty());
+    }
+
+    #[test]
+    fn keeps_unsafe_literals_and_symbols() {
+        assert!(findings(r"$x_{'}$ $x_{\sum}$").is_empty());
+    }
+
+    #[test]
+    fn keeps_redefined_stock_command() {
+        assert!(findings(r"\renewcommand{\alpha}{\Omega\times T} $x_{\alpha}$").is_empty());
     }
 
     #[test]

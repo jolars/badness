@@ -1,5 +1,6 @@
 {
   config,
+  inputs,
   lib,
   pkgs,
   ...
@@ -74,6 +75,11 @@
 
       rustfmt = {
         enable = true;
+      };
+
+      panache-format = {
+        enable = true;
+        package = inputs.panache.packages.${pkgs.stdenv.hostPlatform.system}.default;
       };
     };
   };

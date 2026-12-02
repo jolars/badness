@@ -31,6 +31,11 @@ The task runner is [go-task](https://taskfile.dev/). Run `task --list` to see
 every available task. The most common ones are below, but every task maps to a
 plain `cargo` invocation if you'd rather not install it.
 
+The devenv shell installs a pre-commit hook that formats staged Markdown with
+Panache. CI checks the whole repository with the latest release. Without Nix,
+install [Panache](https://github.com/jolars/panache/releases/latest) and run
+`panache format --check .` from the repository root.
+
 ## Building and testing
 
   | Task                     | Equivalent                                                 | What it does                                             |

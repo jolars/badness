@@ -6,6 +6,8 @@ inputs:
         follows: nixpkgs
   nixpkgs:
     url: github:cachix/devenv-nixpkgs/rolling
+  panache:
+    url: github:jolars/panache
   rust-overlay:
     url: github:oxalica/rust-overlay
     inputs:

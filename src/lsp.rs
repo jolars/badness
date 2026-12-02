@@ -119,7 +119,6 @@ use rowan::{TextRange, TextSize};
 use serde::Deserialize;
 use smol_str::SmolStr;
 
-use crate::ast::{AstNode, Environment};
 use crate::bib::completion::{
     BibCandidateKind, BibCompletionCandidate, bib_candidates, classify_bib_context,
 };
@@ -137,7 +136,7 @@ use crate::file_discovery::{
 };
 use crate::formatter::sentence::{SentenceLanguage, resolve_owned};
 use crate::formatter::{
-    FormatStyle, SentenceOptions, WrapMode, declared_scope,
+    FormatStyle, SentenceOptions, WrapMode, declared_scope, expand_to_document_blocks,
     format_node_range_with_signatures_sentence, format_node_with_signatures_sentence,
     format_with_declarations_sentence,
 };
@@ -7828,77 +7827,6 @@ fn byte_range_to_lsp(idx: &LineIndex, start: usize, end: usize) -> Range {
         start: Position::new(sl, sc),
         end: Position::new(el, ec),
     }
-}
-
-/// Expand a selection to whole document-level-block boundaries: the cover of every
-/// `ROOT` child *node* overlapping `sel`, except that a canonical `document`
-/// environment exposes its direct body nodes as document-level blocks. Its body is
-/// formatter-defined to sit flush at the root indentation, so those nodes have the
-/// same independent layout context as root children. Other environments remain
-/// indivisible: their specialized list, alignment, math, and indentation layouts
-/// need the complete environment.
-///
-/// A partial selection always pulls in the whole structural units it touches.
-/// Child-node iteration naturally skips inter-block trivia.
-/// Returns `None` when the selection touches no block (e.g. a cursor in blank space
-/// between blocks), meaning there is nothing to format.
-fn expand_to_document_blocks(root: &SyntaxNode, sel: TextRange) -> Option<TextRange> {
-    let mut acc: Option<TextRange> = None;
-    for child in root.children() {
-        let r = child.text_range();
-        // A cursor (empty selection) hits the block whose range contains it
-        // (touch-inclusive, so a cursor at a block edge still selects it); a
-        // non-empty selection hits any block it genuinely overlaps.
-        let hit = if sel.is_empty() {
-            r.contains_inclusive(sel.start())
-        } else {
-            sel.start() < r.end() && r.start() < sel.end()
-        };
-        if !hit {
-            continue;
-        }
-        if document_body_contains(&child, sel)
-            && let Some(body) = cover_overlapping_children(&child, sel)
-        {
-            acc = Some(acc.map_or(body, |a| a.cover(body)));
-        } else {
-            acc = Some(acc.map_or(r, |a| a.cover(r)));
-        }
-    }
-    acc
-}
-
-/// Whether `range` lies wholly between a canonical `document` environment's
-/// delimiters. Only this built-in no-indent environment is transparent here;
-/// custom and specialized environments keep their full structural context.
-fn document_body_contains(node: &SyntaxNode, range: TextRange) -> bool {
-    let Some(environment) = Environment::cast(node.clone()) else {
-        return false;
-    };
-    if environment.name().as_deref() != Some("document") {
-        return false;
-    }
-    let (Some(begin), Some(end)) = (environment.begin(), environment.end()) else {
-        return false;
-    };
-    range.start() >= begin.syntax().text_range().end()
-        && range.end() <= end.syntax().text_range().start()
-}
-
-fn cover_overlapping_children(container: &SyntaxNode, sel: TextRange) -> Option<TextRange> {
-    container
-        .children()
-        .filter(|child| !matches!(child.kind(), SyntaxKind::BEGIN | SyntaxKind::END))
-        .filter_map(|child| {
-            let range = child.text_range();
-            let hit = if sel.is_empty() {
-                range.contains_inclusive(sel.start())
-            } else {
-                sel.start() < range.end() && range.start() < sel.end()
-            };
-            hit.then_some(range)
-        })
-        .reduce(TextRange::cover)
 }
 
 /// Diff the formatted `fragment` against the original `text[block_range]` slice and

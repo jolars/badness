@@ -678,6 +678,87 @@ fn lsp_range_formatting_inside_document_leaves_sibling_environment_unchanged() {
 }
 
 #[test]
+fn lsp_range_formatting_inside_document_without_preamble_blank_line() {
+    let (client, server_thread) = start_server(None);
+    let uri: Uri = "file:///range_document_preamble.tex".parse().unwrap();
+    let doc = concat!(
+        "\\documentclass{article}\n",
+        "\\usepackage{amsmath}\n",
+        "\\begin{document}\n",
+        "Some   text.\n\n",
+        "\\begin{align}\n",
+        "a &=   b\n",
+        "\\end{align}\n\n",
+        "More   text.\n",
+        "\\end{document}\n",
+    );
+    did_open(&client, &uri, 1, doc);
+    let diags = recv_diagnostics(&client);
+    assert!(diags.diagnostics.is_empty(), "clean doc → no diagnostics");
+
+    let format_range = |id, range| {
+        let params = serde_json::to_value(DocumentRangeFormattingParams {
+            text_document: TextDocumentIdentifier { uri: uri.clone() },
+            range,
+            options: FormattingOptions {
+                tab_size: 2,
+                insert_spaces: true,
+                ..Default::default()
+            },
+            work_done_progress_params: Default::default(),
+        })
+        .unwrap();
+        send_request(&client, id, "textDocument/rangeFormatting", params);
+        let resp = recv_response(&client);
+        assert_eq!(resp.id, RequestId::from(id));
+        resp.result().unwrap()
+    };
+
+    let align = format_range(
+        2,
+        Range {
+            start: Position::new(5, 0),
+            end: Position::new(7, 11),
+        },
+    );
+    let edits: Vec<TextEdit> = serde_json::from_value(align).unwrap();
+    assert_eq!(
+        edits,
+        [TextEdit {
+            range: Range {
+                start: Position::new(6, 0),
+                end: Position::new(7, 0),
+            },
+            new_text: "  a & = b\n".to_owned(),
+        }]
+    );
+
+    let paragraph = format_range(
+        3,
+        Range {
+            start: Position::new(3, 0),
+            end: Position::new(3, 12),
+        },
+    );
+    let edits: Vec<TextEdit> = serde_json::from_value(paragraph).unwrap();
+    assert_eq!(
+        apply_edits(doc, &edits),
+        doc.replace("Some   text.", "Some text."),
+    );
+
+    let blank = format_range(
+        4,
+        Range {
+            start: Position::new(4, 0),
+            end: Position::new(4, 0),
+        },
+    );
+    assert!(blank.is_null());
+
+    shutdown(&client, server_thread);
+}
+
+#[test]
 fn lsp_range_formatting_reindents_multiline_environment() {
     let (client, server_thread) = start_server(None);
     let uri: Uri = "file:///range_env.tex".parse().unwrap();

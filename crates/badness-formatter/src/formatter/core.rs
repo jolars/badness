@@ -242,15 +242,13 @@ pub fn format_node_with_signatures_sentence(
 
 /// Range formatting: lay out only the document-level blocks overlapping `range`,
 /// returning the formatted text for the `[first block start, last block end]`
-/// span. The caller (the `badness` crate's LSP) expands the editor selection to whole
-/// document-level-block boundaries before calling, so `range` is already
-/// block-aligned. Direct children of the canonical no-indent `document` environment
-/// count as document-level blocks alongside children of `ROOT`.
+/// span. Use [`expand_to_document_blocks`] to align an editor selection to these
+/// boundaries before calling.
 ///
 /// The whole document is still scanned for `\newcommand` signatures and expl3
 /// regions ([`format_root`]), so a selected block depending on an earlier
 /// definition or sitting inside an ancestor `\ExplSyntaxOn` is laid out exactly as
-/// in a full format; only *emission* is filtered (see [`LowerCtx::range`]). Unlike
+/// in a full format; only *emission* is filtered (see [`format_range`]). Unlike
 /// [`format_node_with_signatures`], the document-level trailing-edge normalization
 /// is **not** applied — this is a mid-document fragment, so no final newline is
 /// forced. Trailing whitespace is trimmed (the slice it replaces ends at a block
@@ -289,6 +287,40 @@ pub fn format_node_range_with_signatures_sentence(
     // hold no line break of its own would otherwise answer `Lf`.
     apply_line_ending(&mut formatted, resolve_line_ending(root, style));
     Ok(formatted)
+}
+
+/// Expand a selection to the document-level blocks it touches. These are root
+/// children, or direct body children of the canonical `document` environment
+/// when the selection lies wholly inside its body. The parser can place that
+/// environment inside a root paragraph when it directly follows the preamble.
+/// Other environments keep their full layout context.
+///
+/// A cursor at a block boundary touches the block. Returns `None` if the selection
+/// touches no block.
+pub fn expand_to_document_blocks(root: &SyntaxNode, selection: TextRange) -> Option<TextRange> {
+    let touches_selection = |range: TextRange| {
+        if selection.is_empty() {
+            range.contains_inclusive(selection.start())
+        } else {
+            ranges_overlap(range, selection)
+        }
+    };
+
+    root.children()
+        .filter(|child| touches_selection(child.text_range()))
+        .filter_map(|child| {
+            if let Some(document) = document_body_in_block(&child, selection) {
+                document
+                    .children()
+                    .filter(|child| !matches!(child.kind(), SyntaxKind::BEGIN | SyntaxKind::END))
+                    .map(|child| child.text_range())
+                    .filter(|&range| touches_selection(range))
+                    .reduce(TextRange::cover)
+            } else {
+                Some(child.text_range())
+            }
+        })
+        .reduce(TextRange::cover)
 }
 
 /// The concrete ending `style` calls for on this document ([`LineEnding::Auto`]
@@ -372,7 +404,6 @@ fn format_root(
         expl3_regions: &regions,
         suppressed: suppressed.format_ranges(),
         profile,
-        range,
         dtx_reflow_cache: &dtx_reflow_cache,
         algorithm2e_cache: &algorithm2e_cache,
         algorithmic_overrides: &algorithmic_overrides,
@@ -385,8 +416,54 @@ fn format_root(
         omitted_leading_comment: None,
         is_dtx,
     };
-    let ir = lower_node(root, cx);
-    Ok(Printer::new(ctx.style()).print(&ir))
+    let printer = Printer::new(ctx.style());
+    if let Some(range) = range
+        && root.kind() == SyntaxKind::ROOT
+    {
+        return Ok(format_range(root, range, cx, &printer));
+    }
+    Ok(printer.print(&lower_node(root, cx)))
+}
+
+fn format_range(
+    root: &SyntaxNode,
+    range: TextRange,
+    cx: LowerCtx<'_>,
+    printer: &Printer,
+) -> String {
+    let document = root
+        .children()
+        .find_map(|block| document_body_in_block(&block, range));
+    let container = document.as_ref().unwrap_or(root);
+    let mut elements = container
+        .children_with_tokens()
+        .filter(|element| ranges_overlap(range, element.text_range()))
+        .peekable();
+
+    // The parser can attach the gap after \begin{document} to the opening
+    // paragraph. Reflow may discard it because whole-document formatting
+    // supplies its own frame break. Keep that gap when formatting the body alone.
+    let mut leading = String::new();
+    if document.is_some()
+        && let Some(SyntaxElement::Node(first)) = elements.peek()
+        && first.kind() == SyntaxKind::PARAGRAPH
+        && first.text_range().start() == range.start()
+    {
+        for token in first
+            .children_with_tokens()
+            .take_while(is_collapsible_trivia_element)
+            .filter_map(SyntaxElement::into_token)
+        {
+            leading.push_str(token.text());
+        }
+    }
+
+    let formatted = printer.print(&Ir::concat(lower_element_stream(elements, cx)));
+    if leading.is_empty() {
+        return formatted;
+    }
+    leading.push_str(formatted.trim_start_matches([' ', '\t', '\r', '\n']));
+    leading
 }
 
 /// Whether two byte ranges overlap (share at least one byte). Half-open, so ranges
@@ -398,21 +475,29 @@ fn ranges_overlap(a: TextRange, b: TextRange) -> bool {
     a.start() < b.end() && b.start() < a.end()
 }
 
-/// Whether `range` lies wholly inside the body of the canonical `document`
-/// environment. Its body is the formatter's canonical no-indent case, so exposing
-/// direct body blocks does not discard any ancestor indentation context.
-fn document_body_contains(node: &SyntaxNode, range: TextRange) -> bool {
-    let Some(environment) = Environment::cast(node.clone()) else {
-        return false;
-    };
-    if environment.name().as_deref() != Some("document") {
-        return false;
+/// Find the canonical `document` environment containing `range` in its body,
+/// either as a root block itself or directly inside a root paragraph. Its body
+/// sits at root indentation, so its blocks can be laid out independently.
+fn document_body_in_block(block: &SyntaxNode, range: TextRange) -> Option<SyntaxNode> {
+    if !block.text_range().contains_range(range) {
+        return None;
     }
-    let (Some(begin), Some(end)) = (environment.begin(), environment.end()) else {
-        return false;
+    let node = if block.kind() == SyntaxKind::PARAGRAPH {
+        block.children().find(|child| {
+            child.kind() == SyntaxKind::ENVIRONMENT && child.text_range().contains_range(range)
+        })?
+    } else {
+        block.clone()
     };
-    range.start() >= begin.syntax().text_range().end()
-        && range.end() <= end.syntax().text_range().start()
+    let environment = Environment::cast(node.clone())?;
+    if environment.name().as_deref() != Some("document") {
+        return None;
+    }
+    let begin = environment.begin()?;
+    let end = environment.end()?;
+    (range.start() >= begin.syntax().text_range().end()
+        && range.end() <= end.syntax().text_range().start())
+    .then_some(node)
 }
 
 /// The nearest preceding sibling *element* of `node`, skipping `WHITESPACE`/`NEWLINE`
@@ -775,14 +860,6 @@ struct LowerCtx<'a> {
     /// under [`WrapMode::Reflow`]/[`WrapMode::Stable`]/[`WrapMode::Preserve`], so an
     /// English default (see [`SentenceOptions::default`]) is harmless there.
     profile: ResolvedProfile<'a>,
-    /// Range-formatting emission filter. When `Some`, only document-level blocks
-    /// overlapping this byte range are lowered; the rest are skipped and never
-    /// produce IR (see [`lower_node`]). These are children of [`SyntaxKind::ROOT`]
-    /// or direct body children of the canonical no-indent `document` environment.
-    /// `None` (the default) lowers the whole document. Every selected block still
-    /// lowers in full, at its real indent-0 context, so the formatter stays the sole
-    /// authority on layout.
-    range: Option<TextRange>,
     /// Memo for [`dtx_doc_paragraph_reflows_safely`]. The answer is needed twice
     /// per `.dtx` doc paragraph — once by the paragraph's own lowering, once by
     /// [`margin_floats_into_paragraph`] deciding whether the floated leading `%`
@@ -1126,35 +1203,6 @@ fn lower_node(node: &SyntaxNode, cx: LowerCtx<'_>) -> Ir {
             // guard onto the frame line.
             return Ir::verbatim(text.trim_start_matches(['\r', '\n']));
         }
-    }
-    // Range-formatting emission filter: at the document root, lower only the
-    // children (top-level blocks plus the trivia between them) overlapping the
-    // requested range; skip the rest entirely. A canonical `document` environment
-    // is transparent when the range lies wholly in its body: that body's layout is
-    // deliberately flush with the root, so its direct children are equally safe
-    // independent blocks. Other environments still lower in full. A `None` range
-    // (the whole-document default) never reaches here.
-    if let Some(range) = cx.range
-        && node.kind() == SyntaxKind::ROOT
-    {
-        let mut filtered = Vec::new();
-        for element in node
-            .children_with_tokens()
-            .filter(|el| ranges_overlap(range, el.text_range()))
-        {
-            if let SyntaxElement::Node(child) = &element
-                && document_body_contains(child, range)
-            {
-                filtered.extend(
-                    child
-                        .children_with_tokens()
-                        .filter(|el| ranges_overlap(range, el.text_range())),
-                );
-            } else {
-                filtered.push(element);
-            }
-        }
-        return Ir::concat(lower_element_stream(filtered.into_iter(), cx));
     }
     // expl3 code layout (catcode-9 whitespace / catcode-10 `~`) applies regardless
     // of `WrapMode`, so it is checked before the wrap-gated arms below. A paragraph

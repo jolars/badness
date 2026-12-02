@@ -208,6 +208,13 @@ impl Declarations {
                 }));
             }
             if is_builtin_command(name) {
+                // Preserve the workaround for these formerly unrecognized
+                // cleveref commands. Both already take the same key list as cref.
+                if matches!(name.as_str(), "Cpageref" | "labelcpageref")
+                    && entry.like.as_deref() == Some("cref")
+                {
+                    continue;
+                }
                 return Err(error(DeclarationErrorKind::BuiltinCommandName {
                     name: SmolStr::new(name),
                 }));
@@ -811,6 +818,19 @@ mod tests {
     }
 
     #[test]
+    fn cleveref_page_reference_workarounds_are_redundant() {
+        let declared = from_json(
+            r#"{"commands": {
+                 "Cpageref": {"like": "cref"},
+                 "labelcpageref": {"like": "cref"}
+               }}"#,
+        )
+        .resolve()
+        .expect("resolves");
+        assert!(declared.is_empty());
+    }
+
+    #[test]
     fn the_two_tiers_partition_the_block() {
         let declared = from_json(
             r#"{
@@ -858,6 +878,14 @@ mod tests {
             (
                 r#"{"commands": {"section": {"like": "ref"}}}"#,
                 "commands.section",
+            ),
+            (
+                r#"{"commands": {"Cpageref": {"like": "ref"}}}"#,
+                "commands.Cpageref",
+            ),
+            (
+                r#"{"commands": {"labelcref": {"like": "cref"}}}"#,
+                "commands.labelcref",
             ),
         ] {
             let err = resolve_err(json);

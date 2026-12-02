@@ -396,6 +396,10 @@ bibliography keys. `nocite` also accepts `*`.
 like = "cref"
 ```
 
+Badness recognizes cleveref's `\labelcref`, `\Cpageref`, and `\labelcpageref`
+automatically. You can remove existing `like = "cref"` entries for
+`Cpageref` and `labelcpageref`.
+
 ## `[environments]`
 
 Describe custom environments and the commands that open or close them. Name each

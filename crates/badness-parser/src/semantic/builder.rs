@@ -408,6 +408,9 @@ pub fn ref_command(name: &str) -> Option<RefCommand> {
         "vref" => RefCommand::Vref,
         "Vref" => RefCommand::VrefUpper,
         "cpageref" => RefCommand::CpageRef,
+        "Cpageref" => RefCommand::CpageRefUpper,
+        "labelcref" => RefCommand::LabelCref,
+        "labelcpageref" => RefCommand::LabelCpageRef,
         _ => return None,
     })
 }
@@ -668,19 +671,17 @@ mod tests {
     }
 
     #[test]
-    fn cref_list_keys_get_isolated_ranges() {
-        let src = "\\cref{a,b,c}\n";
-        let model = model(src);
-        let keys: Vec<_> = model
-            .refs()
-            .iter()
-            .map(|r| (r.name.as_str(), &src[r.key_range]))
-            .collect();
-        assert_eq!(
-            keys,
-            vec![("a", "a"), ("b", "b"), ("c", "c")],
-            "each key in a list command isolates its own span"
-        );
+    fn cleveref_list_keys_get_isolated_ranges() {
+        for name in ["cref", "Cpageref", "labelcref", "labelcpageref"] {
+            let src = format!("\\{name}{{a, b,c}}\n");
+            let model = model(&src);
+            let keys: Vec<_> = model
+                .refs()
+                .iter()
+                .map(|r| (r.name.as_str(), &src[r.key_range]))
+                .collect();
+            assert_eq!(keys, [("a", "a"), ("b", "b"), ("c", "c")], "\\{name}");
+        }
     }
 
     #[test]

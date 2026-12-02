@@ -64,6 +64,9 @@ pub enum RefCommand {
     Vref,
     VrefUpper,
     CpageRef,
+    CpageRefUpper,
+    LabelCref,
+    LabelCpageRef,
 }
 
 impl RefCommand {
@@ -77,6 +80,9 @@ impl RefCommand {
                 | RefCommand::Vref
                 | RefCommand::VrefUpper
                 | RefCommand::CpageRef
+                | RefCommand::CpageRefUpper
+                | RefCommand::LabelCref
+                | RefCommand::LabelCpageRef
         )
     }
 }

@@ -628,6 +628,35 @@ fn fix_honors_declared_environments() {
 }
 
 #[test]
+fn lint_recognizes_cleveref_label_and_page_references() {
+    let dir = repo_dir();
+    for name in ["labelcref", "Cpageref", "labelcpageref"] {
+        let doc = format!(
+            "\\documentclass{{article}}\n\\usepackage{{cleveref}}\n\\begin{{document}}\n\\section{{A}}\\label{{sec:a}}\nSee~\\{name}{{sec:a}} and~\\{name}{{sec:typo}}.\n\\end{{document}}\n"
+        );
+        std::fs::write(dir.path().join("rep.tex"), doc).unwrap();
+        let output = lint(
+            dir.path(),
+            &["--no-config", "--output=json", "rep.tex"],
+            None,
+        );
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let findings: Vec<serde_json::Value> = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(findings.len(), 1, "\\{name}: {findings:?}");
+        assert_eq!(findings[0]["rule"], "undefined-ref");
+        assert_eq!(
+            findings[0]["message"],
+            "reference to undefined label `sec:typo`"
+        );
+    }
+}
+
+#[test]
 fn lint_honors_declared_reference_commands() {
     let dir = repo_dir();
     let doc = "\\documentclass{article}\n\\begin{document}\n\\label{a}\\label{b}\\eqrefs{a,b}\n\\end{document}\n";

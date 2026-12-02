@@ -3662,6 +3662,44 @@ fn semantic_wrap_respects_line_width() {
 }
 
 #[test]
+fn inline_prose_preserves_spaces_inside_delimiters() {
+    for wrap in [
+        WrapMode::Preserve,
+        WrapMode::Reflow,
+        WrapMode::Stable,
+        WrapMode::Sentence,
+        WrapMode::Semantic,
+    ] {
+        let style = FormatStyle {
+            wrap,
+            ..FormatStyle::default()
+        };
+        for input in [
+            "\\textbf{Note: }This is text, \\emph{see }below.\n",
+            "before\\emph{ inside} after\n",
+            "before\\emph{ }after\n",
+            "{\\textbf{\\emph{Note: }}}This is text.\n",
+            "\\emph{see% comment\n}below\n",
+        ] {
+            assert_eq!(format_with_style(input, style).unwrap(), input, "{wrap:?}");
+            check_format_invariants(input, style, LexConfig::default()).unwrap();
+        }
+    }
+
+    let style = FormatStyle {
+        wrap: WrapMode::Reflow,
+        line_width: 12,
+        ..FormatStyle::default()
+    };
+    let input = "\\textbf{Note: }This follows.\n";
+    assert_eq!(
+        format_with_style(input, style).unwrap(),
+        "\\textbf{Note:\n}This\nfollows.\n"
+    );
+    check_format_invariants(input, style, LexConfig::default()).unwrap();
+}
+
+#[test]
 fn inline_prose_in_opaque_groups_keeps_delimiters_glued() {
     for wrap in [WrapMode::Sentence, WrapMode::Semantic] {
         for line_width in [20, 80, 100] {

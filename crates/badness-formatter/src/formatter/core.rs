@@ -9817,9 +9817,9 @@ fn expand_inline_prose(
 
 /// Splice a prose group's delimiters and body into `out` (see
 /// [`flatten_inline_prose`]). The group's own `open`/`close` tokens are emitted
-/// around the body; the body's leading and trailing whitespace is dropped so the
-/// delimiters glue tight to the first and last words, and nested inline prose
-/// commands inside the body are expanded recursively.
+/// around the body. Edge gaps stay inside the delimiters because TeX can
+/// typeset them, as in `\\textbf{Note: }This`. Nested inline prose commands
+/// inside the body are expanded recursively.
 ///
 /// The delimiter kinds are the node's *own* pair — `{`/`}` for a `GROUP`, `[`/`]`
 /// for an `OPTIONAL` — never "any closer". A bracket is ordinary prose content
@@ -9853,12 +9853,6 @@ fn splice_prose_group(
             _ => body.push(element),
         }
     }
-    while body.first().is_some_and(is_collapsible_trivia_element) {
-        body.remove(0);
-    }
-    while body.last().is_some_and(is_collapsible_trivia_element) {
-        body.pop();
-    }
     if let Some(open) = open {
         out.push(open);
     }
@@ -9868,9 +9862,7 @@ fn splice_prose_group(
     }
 }
 
-/// True when `element` is a collapsible-trivia token (whitespace/newline), the
-/// boundary whitespace [`splice_prose_group`] trims so a prose delimiter glues to
-/// its body.
+/// True when `element` is a collapsible-trivia token (whitespace/newline).
 fn is_collapsible_trivia_element(element: &SyntaxElement) -> bool {
     matches!(element, SyntaxElement::Token(t) if is_collapsible_trivia(t.kind()))
 }
@@ -10086,9 +10078,9 @@ fn lower_command_with_math_spacing(
 
 /// Inline prose can reach command lowering inside an opaque group, outside the
 /// paragraph path that normally flattens it. Include its delimiters in the prose
-/// stream so they stay glued to the first and last words even when following
-/// content overflows. Block-style delimiter breaks would introduce space tokens
-/// inside the argument (issue #188).
+/// stream so an originally glued delimiter stays glued even when following
+/// content overflows. Block-style delimiter breaks at glued edges would
+/// introduce space tokens inside the argument (issue #188).
 fn lower_inline_prose_group(
     node: &SyntaxNode,
     open: SyntaxKind,

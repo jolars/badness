@@ -723,6 +723,7 @@ const FIXTURES: &[(&str, WrapMode, usize)] = &[
     // the newline the formatter inserts after `{` becomes real whitespace inside
     // the group, turning `\textt{%\n}` (empty group) into `\textt{ }`.
     ("group_comment_rides_open_brace", WrapMode::Preserve, 80),
+    ("parbox_nested_and_commented_body", WrapMode::Preserve, 80),
     // Paragraph reflow.
     ("reflow_join_short", WrapMode::Reflow, 80),
     ("reflow_wrap_to_width", WrapMode::Reflow, 40),

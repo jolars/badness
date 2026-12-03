@@ -8187,6 +8187,45 @@ fn lsp_rename_shared_bibliography_entry_reaches_both_documents() {
 }
 
 #[test]
+fn lsp_citation_rename_checks_conflicts_in_every_affected_scope() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = dir.path().join("a.tex");
+    let other_bib = dir.path().join("other.bib");
+    let a_source = "\\documentclass{article}\n\\bibliography{shared}\n\\cite{key}\n";
+    let entry =
+        |key| format!("@book{{{key}, title={{Book}}, author={{Jane Smith}}, year={{2025}}}}\n");
+    let other_source = entry("Kelvin");
+    for (path, text) in [
+        (a.clone(), a_source.to_owned()),
+        (
+            dir.path().join("b.tex"),
+            a_source.replace("{shared}", "{shared,other}"),
+        ),
+        (dir.path().join("shared.bib"), entry("KEY")),
+        (other_bib.clone(), other_source.clone()),
+    ] {
+        std::fs::write(path, text).unwrap();
+    }
+
+    let (client, thread) = start_server(None);
+    let uri = path_to_file_uri(&a);
+    did_open(&client, &uri, 1, a_source);
+    let _ = recv_diagnostics(&client);
+    let cursor = Position::new(2, 7);
+    assert_eq!(rename(&client, 2, &uri, cursor, "new").len(), 3);
+    assert_eq!(rename(&client, 3, &uri, cursor, "kEy").len(), 3);
+    // The folded index can report a possible conflict for a distinct key.
+    assert_eq!(rename(&client, 4, &uri, cursor, "kelvin").len(), 3);
+    assert!(rename(&client, 5, &uri, cursor, "KELVIN").is_empty());
+
+    let updated = other_source + &entry("NEW");
+    did_open(&client, &path_to_file_uri(&other_bib), 1, &updated);
+    let _ = recv_diagnostics(&client);
+    assert!(rename(&client, 6, &uri, cursor, "new").is_empty());
+    shutdown(&client, thread);
+}
+
+#[test]
 fn lsp_rename_keeps_uses_in_wrappers_without_root_markers() {
     let dir = tempfile::tempdir().unwrap();
     let shared = dir.path().join("shared.tex");

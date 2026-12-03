@@ -1327,10 +1327,10 @@ fn main_loop(
                                 on_document_highlight(&connection, &state, &job_tx, req)
                             }
                             PrepareRenameRequest::METHOD => {
-                                on_prepare_rename(&connection, &mut state, &job_tx, req)
+                                on_prepare_rename(&connection, &state, &job_tx, req)
                             }
-                            Rename::METHOD => on_rename(&connection, &mut state, &job_tx, req),
-                            "workspace/willRenameFiles" => file_rename::will_rename(&connection, &mut state, &job_tx, req),
+                            Rename::METHOD => on_rename(&connection, &state, &job_tx, req),
+                            "workspace/willRenameFiles" => file_rename::will_rename(&connection, &state, &job_tx, req),
                             FoldingRangeRequest::METHOD => {
                                 on_folding_range(&connection, &state, &job_tx, req)
                             }
@@ -2423,7 +2423,7 @@ fn on_document_highlight(
 
 fn on_prepare_rename(
     connection: &Connection,
-    state: &mut GlobalState,
+    state: &GlobalState,
     job_tx: &Sender<WorkerJob>,
     req: Request,
 ) {
@@ -2453,7 +2453,7 @@ fn on_prepare_rename(
     };
     if state.file_rename_capabilities.resource_rename {
         let text = doc.text.clone();
-        let context = file_rename::Context::capture(state, &path);
+        let context = file_rename::Context::from_request(state, &path);
         let _ = job_tx.send(WorkerJob::FileRename(Box::new(file_rename::Job {
             id,
             context,
@@ -2475,7 +2475,7 @@ fn on_prepare_rename(
 
 fn on_rename(
     connection: &Connection,
-    state: &mut GlobalState,
+    state: &GlobalState,
     job_tx: &Sender<WorkerJob>,
     req: Request,
 ) {
@@ -2506,7 +2506,7 @@ fn on_rename(
     };
     if state.file_rename_capabilities.resource_rename {
         let text = doc.text.clone();
-        let context = file_rename::Context::capture(state, &path);
+        let context = file_rename::Context::from_request(state, &path);
         let _ = job_tx.send(WorkerJob::FileRename(Box::new(file_rename::Job {
             id,
             context,
@@ -6546,34 +6546,44 @@ fn key_rename_sites(
     } else {
         &labels.scopes
     };
-    let definitions = |id, name| {
-        let paths = if citation {
+    let definition_paths = |id, name| {
+        if citation {
             citations.bib_paths_in(id)
         } else {
             labels.definers_in(id, name)
-        };
-        key_definitions(snapshot, paths, name, citation)
+        }
     };
 
-    let selected = if bib_origin {
-        let candidates = key_definitions(snapshot, &[origin.to_path_buf()], key, true);
-        if candidates.len() != 1 || candidates[0].1 != span {
+    let origin_scopes = scopes.containing(origin);
+    let bibliography;
+    let selected_paths = if bib_origin {
+        bibliography = origin.to_path_buf();
+        std::slice::from_ref(&bibliography)
+    } else {
+        definition_paths(*origin_scopes.first()?, key)
+    };
+    let selected = key_definitions(snapshot, selected_paths, key, citation);
+    let has_selected_definitions = |id| {
+        let paths = definition_paths(id, key);
+        // Scopes often share the same bibliography. The definition scan depends
+        // only on these files and the key, so reuse the selected sites.
+        paths == selected_paths || key_definitions(snapshot, paths, key, citation) == selected
+    };
+    if bib_origin {
+        if selected.len() != 1 || selected[0].1 != span {
             return None;
         }
-        candidates
     } else {
-        let (&first, rest) = scopes.containing(origin).split_first()?;
-        let candidates = definitions(first, key);
-        if (citation && candidates.len() > 1)
-            || (candidates.is_empty() && !rest.is_empty())
-            || rest.iter().any(|&id| definitions(id, key) != candidates)
+        let rest = &origin_scopes[1..];
+        if (citation && selected.len() > 1)
+            || (selected.is_empty() && !rest.is_empty())
+            || rest.iter().any(|&id| !has_selected_definitions(id))
         {
             return None;
         }
-        candidates
-    };
+    }
     let ids: Vec<_> = if selected.is_empty() {
-        scopes.containing(origin).to_vec()
+        origin_scopes.to_vec()
     } else if citation {
         citations.bib_scopes(&selected[0].0).collect()
     } else {
@@ -6622,6 +6632,12 @@ fn key_rename_sites(
         }
     }
 
+    // The scope index folds Unicode, while rename compares ASCII case only.
+    // An ASCII candidate absent from the index cannot match an entry. Confirm
+    // potential conflicts against the actual key sites.
+    let folded_replacement = new_name
+        .filter(|name| citation && name.is_ascii())
+        .map(str::to_ascii_lowercase);
     if affected.iter().any(|&id| {
         let closed = if citation {
             citations.is_scope_closed(id)
@@ -6629,12 +6645,15 @@ fn key_rename_sites(
             scopes.scopes[id].closed
         };
         (affected.len() > 1 && (!closed || selected.is_empty()))
-            || definitions(id, key) != selected
+            || !has_selected_definitions(id)
             || (!selected.is_empty()
                 && new_name.is_some_and(|name| {
-                    definitions(id, name)
-                        .iter()
-                        .any(|site| !selected.contains(site))
+                    folded_replacement
+                        .as_deref()
+                        .is_none_or(|key| citations.contains_folded_key(id, key))
+                        && key_definitions(snapshot, definition_paths(id, name), name, citation)
+                            .iter()
+                            .any(|site| !selected.contains(site))
                 }))
     }) {
         return None;

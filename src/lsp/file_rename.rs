@@ -94,10 +94,23 @@ pub(super) fn settings_uri(path: &Path) -> Option<Uri> {
 }
 
 impl Context {
-    pub fn capture(state: &mut GlobalState, anchor: &Path) -> Self {
+    /// The dispatcher has already resolved and published this request's declarations.
+    pub fn from_request(state: &GlobalState, anchor: &Path) -> Self {
+        Self::with_declarations(state, anchor, Arc::clone(&state.declarations))
+    }
+
+    fn capture(state: &mut GlobalState, anchor: &Path) -> Self {
         let settings = settings_uri(anchor)
             .map(|uri| state.resolve_settings(&uri))
             .unwrap_or_else(|| ResolvedSettings::from_editor(&state.editor_settings));
+        Self::with_declarations(state, anchor, settings.declarations)
+    }
+
+    fn with_declarations(
+        state: &GlobalState,
+        anchor: &Path,
+        declarations: Arc<ResolvedDeclarations>,
+    ) -> Self {
         let roots = if state.workspace_roots.is_empty() {
             anchor
                 .parent()
@@ -117,7 +130,7 @@ impl Context {
             capabilities: state.file_rename_capabilities,
             encoding: state.position_encoding,
             files: HashMap::new(),
-            declarations: settings.declarations,
+            declarations,
         }
     }
 
@@ -1303,7 +1316,7 @@ pub(super) fn update_database(worker: &mut Worker, moves: &[Move], context: &mut
 
 pub(super) fn will_rename(
     connection: &Connection,
-    state: &mut GlobalState,
+    state: &GlobalState,
     jobs: &Sender<WorkerJob>,
     req: Request,
 ) {
@@ -1328,7 +1341,7 @@ pub(super) fn will_rename(
         )));
         return;
     };
-    let context = Context::capture(state, &anchor);
+    let context = Context::from_request(state, &anchor);
     let _ = jobs.send(WorkerJob::FileRename(Box::new(Job {
         id,
         context,

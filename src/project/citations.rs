@@ -214,7 +214,11 @@ impl ResolvedCitations {
         self.scopes
             .containing(file)
             .iter()
-            .any(|&id| self.components[id].keys.contains(key.as_str()))
+            .any(|&id| self.contains_folded_key(id, &key))
+    }
+
+    pub(crate) fn contains_folded_key(&self, id: usize, key: &str) -> bool {
+        self.components[id].keys.contains(key)
     }
 
     pub fn is_scope_closed(&self, id: usize) -> bool {

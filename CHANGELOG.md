@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.32.0](https://github.com/jolars/badness/compare/v0.31.0...v0.32.0) (2026-12-03)
+
+### Features
+
+- **formatter:** indent `algorithmic` pseudocode blocks ([`2044a50`](https://github.com/jolars/badness/commit/2044a5084833323e2b9c71acc65df3c873a9d5a2)), fixes [#258](https://github.com/jolars/badness/issues/258)
+
+### Bug Fixes
+
+- **lsp:** scope range formatting to selected document blocks ([`88d2ee9`](https://github.com/jolars/badness/commit/88d2ee9bddd03ea692e2dfde51cf08ccb4d82762)), fixes [#269](https://github.com/jolars/badness/issues/269)
+- **formatter:** preserve spaces at inline prose boundaries ([`f129139`](https://github.com/jolars/badness/commit/f129139c6c1aacfea583cc36c31b46927f1c1c40)), fixes [#268](https://github.com/jolars/badness/issues/268)
+- **linter:** require safe removal for `redundant-script-braces` ([`17b2619`](https://github.com/jolars/badness/commit/17b261940e3c61d4749a2d195487f24514e123a8)), fixes [#261](https://github.com/jolars/badness/issues/261)
+- recognize cleveref label and page references ([`d912da9`](https://github.com/jolars/badness/commit/d912da9efb5808e4a08c34ba2f0e1b60b8fdcd0d)), fixes [#260](https://github.com/jolars/badness/issues/260)
+- **formatter:** support `tasks` environments ([`bc0eebf`](https://github.com/jolars/badness/commit/bc0eebf53e53529a9760712b7575ef018d7c1f39)), fixes [#259](https://github.com/jolars/badness/issues/259)
+- **formatter:** keep multi-word keyval keys together ([`bc9b2af`](https://github.com/jolars/badness/commit/bc9b2afdcb5d09d12a0a7e1f2fbfe6690b45cdd6)), fixes [#255](https://github.com/jolars/badness/issues/255)
+- **linter:** resolve labels used by `\hyperref` ([`ff259b2`](https://github.com/jolars/badness/commit/ff259b29a56d08115f1b98ad0d99825f44df3070)), fixes [#252](https://github.com/jolars/badness/issues/252)
+- **linter:** preserve pgfplots sample ranges ([`3cb5197`](https://github.com/jolars/badness/commit/3cb519742775544d8505a2f34bcee85a26c228d3)), fixes [#251](https://github.com/jolars/badness/issues/251)
+
+### Dependencies
+
+- updated crates/badness-formatter to v0.15.0
+- updated crates/badness-parser to v0.15.0
+
 ## [0.31.0](https://github.com/jolars/badness/compare/v0.30.0...v0.31.0) (2026-11-30)
 
 ### Features

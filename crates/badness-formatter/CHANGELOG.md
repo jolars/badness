@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.15.0](https://github.com/jolars/badness/compare/badness-formatter-v0.14.0...badness-formatter-v0.15.0) (2026-12-03)
+
+### Features
+
+- **formatter:** indent `algorithmic` pseudocode blocks ([`2044a50`](https://github.com/jolars/badness/commit/2044a5084833323e2b9c71acc65df3c873a9d5a2)), fixes [#258](https://github.com/jolars/badness/issues/258)
+
+### Bug Fixes
+
+- **lsp:** scope range formatting to selected document blocks ([`88d2ee9`](https://github.com/jolars/badness/commit/88d2ee9bddd03ea692e2dfde51cf08ccb4d82762)), fixes [#269](https://github.com/jolars/badness/issues/269)
+- **formatter:** preserve spaces at inline prose boundaries ([`f129139`](https://github.com/jolars/badness/commit/f129139c6c1aacfea583cc36c31b46927f1c1c40)), fixes [#268](https://github.com/jolars/badness/issues/268)
+- **formatter:** support `tasks` environments ([`bc0eebf`](https://github.com/jolars/badness/commit/bc0eebf53e53529a9760712b7575ef018d7c1f39)), fixes [#259](https://github.com/jolars/badness/issues/259)
+- **formatter:** keep TikZ statements separate ([`7fc04aa`](https://github.com/jolars/badness/commit/7fc04aa5526e7c3ca96feebf0e0eeded483a6824)), fixes [#257](https://github.com/jolars/badness/issues/257)
+- **formatter:** keep TikZ coordinates together ([`e82ce95`](https://github.com/jolars/badness/commit/e82ce95cd5edd39c2f2c9e154ca02dfbc8662ad4)), fixes [#256](https://github.com/jolars/badness/issues/256)
+- **formatter:** keep multi-word keyval keys together ([`bc9b2af`](https://github.com/jolars/badness/commit/bc9b2afdcb5d09d12a0a7e1f2fbfe6690b45cdd6)), fixes [#255](https://github.com/jolars/badness/issues/255)
+- **formatter:** keep leading math labels separate after comments ([`831b50f`](https://github.com/jolars/badness/commit/831b50f8bf5175ae1d6ba1e6bbd11d2b1fe5d089)), fixes [#253](https://github.com/jolars/badness/issues/253)
+
+### Dependencies
+
+- updated crates/badness-parser to v0.15.0
+
 ## [0.14.0](https://github.com/jolars/badness/compare/badness-formatter-v0.13.0...badness-formatter-v0.14.0) (2026-11-30)
 
 ### Features

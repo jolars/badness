@@ -49,6 +49,15 @@ Set `select` or use `--select` to replace the default set, then add rules with
 `ignore` or `--ignore` to disable rules from either list; see the [Configuration
 reference](../reference/configuration.md#lint).
 
+Some rules ship an **autofix**. `badness lint --fix` applies the
+meaning-preserving (Safe) ones; `--unsafe-fixes` also applies fixes that may
+change output, such as `missing-nonbreaking-space` (inserting a tie changes line
+breaking), `abbreviation-spacing` (inserting `\` or `\@` changes sentence
+spacing), or `space-before-command` (deleting a space before `\footnote` changes
+spacing).
+
+## Suppression
+
 Suppress a rule at one site with a comment directive:
 
 ```tex
@@ -63,6 +72,17 @@ The directive's verb determines its scope:
   | The next construct | `% badness-lint skip <rule>: <reason>`                   |
   | A region           | `% badness-lint off <rule>` … `% badness-lint on <rule>` |
   | The whole file     | `% badness-lint skip-file <rule>: <reason>`              |
+
+For example, these directives suppress `deprecated-command` within a region.
+
+```tex
+% badness-lint off deprecated-command: legacy chapter
+{\bf here}
+{\it and here}
+% badness-lint on deprecated-command
+```
+
+A `skip-file` directive covers the whole file wherever it appears.
 
 The `<rule>` is optional. Omitting it suppresses every rule over the same span.
 An `off` with no matching `on` runs to the end of the file. The `: <reason>`
@@ -109,13 +129,6 @@ affect formatting. The `inert-suppression` rule reports these directives when
 they appear in a `%` comment inside an entry. It also reports a `skip` with no
 target, an unmatched `on`, an unclosed `off`, and directives written as typeset
 prose on a `.dtx` documentation line.
-
-Some rules ship an **autofix**. `badness lint --fix` applies the
-meaning-preserving (Safe) ones; `--unsafe-fixes` also applies fixes that may
-change output, such as `missing-nonbreaking-space` (inserting a tie changes line
-breaking), `abbreviation-spacing` (inserting `\` or `\@` changes sentence
-spacing), or `space-before-command` (deleting a space before `\footnote` changes
-spacing).
 
 ## Human-readable output
 

@@ -253,15 +253,13 @@ fn retired_rule_doc(id: &str) -> Option<String> {
 }
 
 /// The full `linter-rules.md` reference page: a static preamble, one generated
-/// section per rule (registry order), and a static configuration footer.
+/// section per rule in registry order.
 pub fn render_reference_page() -> String {
     let mut out = String::from(PREAMBLE);
     for rule in all_rules() {
         out.push('\n');
         out.push_str(&render_rule_doc(rule.as_ref()));
     }
-    out.push('\n');
-    out.push_str(FOOTER);
     out
 }
 
@@ -293,6 +291,9 @@ enabled by default. Use `select` to enable an opt-in rule, or use `select` and
 `ignore` in the `[lint]` table to narrow the default set. See the
 [Configuration reference](configuration.md#lint).
 
+<span id=\"suppression\"></span>For comment directives, see
+[Suppression in the linting guide](../guide/linting.md#suppression).
+
 Some rules offer an **autofix** when a rewrite is unambiguous.
 `badness lint --fix` applies *safe* fixes, shown below under \"After applying the
 fix\". An *unsafe* fix may change output, such as by inserting a tie that
@@ -306,35 +307,4 @@ This page covers the **LaTeX** linter. BibTeX files have a parallel set of rules
 (a separate `BibRule` registry under `src/bib/linter/`), selectable through the
 same `[lint]` config and cataloged in
 [BibTeX linter rules](bib-linter-rules.md).
-";
-
-const FOOTER: &str = "\
-## Suppression
-
-To suppress a rule at a single site, use a comment directive:
-
-```tex
-% badness-lint skip deprecated-command: legacy code, leave as-is
-{\\bf here}
-```
-
-The verb determines the scope. `skip` covers the next construct, `off` and `on`
-delimit a region, and `skip-file` covers the whole file wherever the directive
-appears:
-
-```tex
-% badness-lint off deprecated-command: legacy chapter
-{\\bf here}
-{\\it and here}
-% badness-lint on deprecated-command
-```
-
-The `<id>` is optional. Omitting it suppresses every rule over the same span.
-The `: <reason>` is optional everywhere.
-
-`% badness skip` / `off` / `on` / `skip-file` do the same and turn off the
-**formatter** at the same time; see [Formatting](../guide/formatting.md#turning-the-formatter-off)
-for the layout-only `% badness-format` spellings.
-
-Parse diagnostics (rule id `parse`) are never suppressed by `select`/`ignore`.
 ";

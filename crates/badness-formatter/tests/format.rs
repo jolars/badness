@@ -522,6 +522,7 @@ const FIXTURES: &[(&str, WrapMode, usize)] = &[
     ),
     ("float_nested_minipage", WrapMode::Preserve, 80),
     ("list_item_continuation_hang", WrapMode::Preserve, 80),
+    ("list_nested_comment_and_blank_line", WrapMode::Preserve, 80),
     ("issue_259_tasks", WrapMode::Reflow, 80),
     ("environment_reindents", WrapMode::Preserve, 80),
     ("environment_blank_lines_in_body", WrapMode::Preserve, 80),

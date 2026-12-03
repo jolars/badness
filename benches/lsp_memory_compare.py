@@ -4,8 +4,8 @@
 Each fresh server process receives the same editor-like session. Memory samples
 cover the complete process tree and report both RSS and PSS from Linux `/proc`.
 Quiescence, rather than a fixed sleep, determines the baseline and settled
-milestones. After the session settles, the harness measures warm document
-symbols, hover, definition, references, and rename requests.
+milestones. After the session settles, the harness measures warm editor
+requests and the time for definition lookup to reflect an unsaved edit.
 """
 
 from __future__ import annotations
@@ -30,6 +30,9 @@ SCHEMA_VERSION = 2
 NAVIGATION_FILE = "Chapter1/chapter1.tex"
 NAVIGATION_LINE = "Lorem Ipsum~\\citep{Aup91} has been the industry's"
 NAVIGATION_SYMBOL = "Aup91"
+EDIT_CITATIONS = (NAVIGATION_SYMBOL, "Con90")
+BIBLIOGRAPHY_FILE = "References/references.bib"
+WORKSPACE_SYMBOL_QUERY = "loren ipsum"
 REFERENCE_TARGET = re.compile(
     r"\\(?:[A-Za-z@]*ref|cite[A-Za-z@]*)\*?(?:\s*\[[^]]*\])*\s*\{([^,}\s]+)"
 )
@@ -401,7 +404,7 @@ def navigation_target(project: Path, files: list[Path]) -> dict:
             if line_start < 0:
                 continue
             character = line.find(NAVIGATION_SYMBOL, line_start)
-            if character >= 0:
+            if character >= 0 and line[:character].isascii():
                 return {
                     "uri": path.as_uri(),
                     "file": str(path.relative_to(project)),
@@ -450,6 +453,19 @@ def singleton_summary(_result) -> tuple[int, None]:
     return 1, None
 
 
+def completion_summary(result) -> tuple[int, None]:
+    items = result if isinstance(result, list) else result["items"]
+    return len(items), None
+
+
+def signature_summary(result) -> tuple[int, None]:
+    return len(result["signatures"]), None
+
+
+def list_summary(result) -> tuple[int, None]:
+    return len(result), None
+
+
 def workspace_edit_summary(result) -> tuple[int, int]:
     """Count text edits and distinct files in a WorkspaceEdit."""
     edits = 0
@@ -491,6 +507,37 @@ def finalize_request_record(record: dict) -> dict:
     return record
 
 
+def request_record(key: str, label: str, targets: int, result_unit: str) -> dict:
+    return {
+        "key": key,
+        "label": label,
+        "failures": 0,
+        "empty_results": 0,
+        "targets": targets,
+        "result_unit": result_unit,
+        "_latencies_ms": [],
+        "_result_counts": [],
+        "_result_files": [],
+        "_payload_bytes": [],
+    }
+
+
+def record_response(record: dict, result, elapsed_ms: float, summarize) -> None:
+    record["_latencies_ms"].append(elapsed_ms)
+    if result in (None, [], {}):
+        record["empty_results"] += 1
+        return
+    count, files = summarize(result)
+    if count == 0:
+        record["empty_results"] += 1
+    record["_result_counts"].append(count)
+    if files is not None:
+        record["_result_files"].append(files)
+    record["_payload_bytes"].append(
+        len(json.dumps(result, separators=(",", ":"), ensure_ascii=False).encode())
+    )
+
+
 def benchmark_requests(
     client: Client,
     *,
@@ -509,40 +556,93 @@ def benchmark_requests(
         for request_params in params:
             client.request(method, request_params, timeout)
 
-    record = {
-        "key": key,
-        "label": label,
-        "failures": 0,
-        "empty_results": 0,
-        "targets": len(params),
-        "result_unit": result_unit,
-        "_latencies_ms": [],
-        "_result_counts": [],
-        "_result_files": [],
-        "_payload_bytes": [],
-    }
+    record = request_record(key, label, len(params), result_unit)
     for _ in range(runs):
         for request_params in params:
             started = time.perf_counter_ns()
             response = client.request(method, request_params, timeout)
-            record["_latencies_ms"].append(
-                (time.perf_counter_ns() - started) / 1_000_000
+            elapsed_ms = (time.perf_counter_ns() - started) / 1_000_000
+            record_response(record, response.get("result"), elapsed_ms, summarize)
+    return finalize_request_record(record)
+
+
+def citation_definition_lines(bibliography: Path) -> dict[str, int]:
+    """Find the declaration lines used to check edit-to-definition responses."""
+    definitions = {}
+    for number, line in enumerate(bibliography.read_text().splitlines()):
+        if match := re.match(r"\s*@\w+\s*\{\s*([^,]+),", line):
+            key = match[1]
+            if key in EDIT_CITATIONS:
+                if key in definitions:
+                    raise RuntimeError(
+                        f"duplicate declaration for {key} in {bibliography}"
+                    )
+                definitions[key] = number
+    if definitions.keys() != set(EDIT_CITATIONS):
+        raise RuntimeError(f"missing benchmark citation declarations in {bibliography}")
+    return definitions
+
+
+def matches_citation_definition(result, uri: str, line: int) -> bool:
+    locations = result if isinstance(result, list) else [result]
+    if len(locations) != 1 or not isinstance(locations[0], dict):
+        return False
+    location = locations[0]
+    span = location.get("targetSelectionRange") or location.get("range") or {}
+    return (location.get("targetUri") or location.get("uri")) == uri and span.get(
+        "start", {}
+    ).get("line") == line
+
+
+def benchmark_edits(
+    client: Client,
+    document_uri: str,
+    start: dict,
+    bibliography: Path,
+    edits: int,
+    timeout: float,
+) -> dict:
+    """Time each incremental edit until definition finds the selected entry."""
+    definitions = citation_definition_lines(bibliography)
+    bibliography_uri = bibliography.as_uri()
+    document = {"uri": document_uri}
+    params = {
+        "textDocument": document,
+        "position": {**start, "character": start["character"] + 2},
+    }
+    citation_range = {
+        "start": start,
+        "end": {**start, "character": start["character"] + len(NAVIGATION_SYMBOL)},
+    }
+    record = request_record("edit_definition", "Edit to definition", 1, "location")
+    record["stale_responses"] = 0
+    for edit in range(1, edits + 1):
+        key = EDIT_CITATIONS[edit % 2]
+        started = time.monotonic()
+        deadline = started + timeout
+        client.notify(
+            "textDocument/didChange",
+            {
+                "textDocument": {**document, "version": edit + 1},
+                "contentChanges": [{"range": citation_range, "text": key}],
+            },
+        )
+        while True:
+            response = client.request(
+                "textDocument/definition", params, max(0, deadline - time.monotonic())
             )
             result = response.get("result")
-            if result in (None, [], {}):
-                record["empty_results"] += 1
-                continue
-            count, files = summarize(result)
-            record["_result_counts"].append(count)
-            if files is not None:
-                record["_result_files"].append(files)
-            record["_payload_bytes"].append(
-                len(
-                    json.dumps(
-                        result, separators=(",", ":"), ensure_ascii=False
-                    ).encode()
+            if matches_citation_definition(result, bibliography_uri, definitions[key]):
+                elapsed_ms = (time.monotonic() - started) * 1000
+                record_response(record, result, elapsed_ms, location_summary)
+                break
+            record["stale_responses"] += 1
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise RuntimeError(
+                    f"definition did not resolve to {key} after edit {edit}"
                 )
-            )
+            time.sleep(min(0.01, remaining))
     return finalize_request_record(record)
 
 
@@ -571,6 +671,7 @@ def run_session(
     sample_interval: float,
     latency_runs: int,
     latency_warmups: int,
+    edits: int,
     navigation: dict,
     stderr_dir: Path,
     scratch_dir: Path,
@@ -690,77 +791,127 @@ def run_session(
         if not pull_diagnostics and result["diagnostics_published"] == 0:
             raise RuntimeError("push-diagnostic server published no diagnostics")
 
-        navigation_params = {
-            "textDocument": {"uri": navigation["uri"]},
-            "position": navigation["position"],
+        document = {"uri": navigation["uri"]}
+        position = navigation["position"]
+        navigation_params = {"textDocument": document, "position": position}
+        citation_argument = {
+            "textDocument": document,
+            "position": {**position, "character": position["character"] + 2},
         }
+        requests = [
+            (
+                "document_symbol",
+                "Document symbols",
+                "textDocument/documentSymbol",
+                [{"textDocument": {"uri": uri}} for uri, _ in selected_hovers],
+                "symbol",
+                document_symbol_summary,
+            ),
+            (
+                "hover",
+                "Hover",
+                "textDocument/hover",
+                [
+                    {"textDocument": {"uri": uri}, "position": pos}
+                    for uri, pos in selected_hovers
+                ],
+                "result",
+                singleton_summary,
+            ),
+            (
+                "definition",
+                "Go to definition",
+                "textDocument/definition",
+                [navigation_params],
+                "location",
+                location_summary,
+            ),
+            (
+                "references",
+                "Find references",
+                "textDocument/references",
+                [{**navigation_params, "context": {"includeDeclaration": True}}],
+                "location",
+                location_summary,
+            ),
+            (
+                "rename",
+                "Rename",
+                "textDocument/rename",
+                [{**navigation_params, "newName": "badnessBenchmarkAup91"}],
+                "edit",
+                workspace_edit_summary,
+            ),
+            (
+                "completion",
+                "Citation completion",
+                "textDocument/completion",
+                [{**citation_argument, "context": {"triggerKind": 1}}],
+                "item",
+                completion_summary,
+            ),
+            (
+                "workspace_symbol",
+                "Workspace symbols",
+                "workspace/symbol",
+                [{"query": WORKSPACE_SYMBOL_QUERY}],
+                "symbol",
+                list_summary,
+            ),
+            (
+                "folding_range",
+                "Folding ranges",
+                "textDocument/foldingRange",
+                [{"textDocument": document}],
+                "range",
+                list_summary,
+            ),
+        ]
+        if server_capabilities.get("signatureHelpProvider"):
+            requests.append(
+                (
+                    "signature_help",
+                    "Signature help",
+                    "textDocument/signatureHelp",
+                    [citation_argument],
+                    "signature",
+                    signature_summary,
+                )
+            )
+        else:
+            print("    signature help: unsupported", flush=True)
+
         result["request_latencies"] = [
             benchmark_requests(
                 client,
-                key="document_symbol",
-                label="Document symbols",
-                method="textDocument/documentSymbol",
-                params=[
-                    {"textDocument": {"uri": uri}} for uri, _position in selected_hovers
-                ],
+                key=request_key,
+                label=label,
+                method=method,
+                params=params,
                 runs=latency_runs,
                 warmups=latency_warmups,
                 timeout=settle_timeout,
-                result_unit="symbol",
-                summarize=document_symbol_summary,
-            ),
-            benchmark_requests(
-                client,
-                key="hover",
-                label="Hover",
-                method="textDocument/hover",
-                params=[
-                    {"textDocument": {"uri": uri}, "position": position}
-                    for uri, position in selected_hovers
-                ],
-                runs=latency_runs,
-                warmups=latency_warmups,
-                timeout=settle_timeout,
-                result_unit="result",
-                summarize=singleton_summary,
-            ),
-            benchmark_requests(
-                client,
-                key="definition",
-                label="Go to definition",
-                method="textDocument/definition",
-                params=[navigation_params],
-                runs=latency_runs,
-                warmups=latency_warmups,
-                timeout=settle_timeout,
-                result_unit="location",
-                summarize=location_summary,
-            ),
-            benchmark_requests(
-                client,
-                key="references",
-                label="Find references",
-                method="textDocument/references",
-                params=[{**navigation_params, "context": {"includeDeclaration": True}}],
-                runs=latency_runs,
-                warmups=latency_warmups,
-                timeout=settle_timeout,
-                result_unit="location",
-                summarize=location_summary,
-            ),
-            benchmark_requests(
-                client,
-                key="rename",
-                label="Rename",
-                method="textDocument/rename",
-                params=[{**navigation_params, "newName": "badnessBenchmarkAup91"}],
-                runs=latency_runs,
-                warmups=latency_warmups,
-                timeout=settle_timeout,
-                result_unit="edit",
-                summarize=workspace_edit_summary,
-            ),
+                result_unit=unit,
+                summarize=summarize,
+            )
+            for request_key, label, method, params, unit, summarize in requests
         ]
+        sync = server_capabilities.get("textDocumentSync")
+        sync_kind = sync.get("change") if isinstance(sync, dict) else sync
+        if sync_kind != 2:
+            raise RuntimeError(
+                "edit workload requires incremental text synchronization"
+            )
+        result["request_latencies"].append(
+            benchmark_edits(
+                client,
+                navigation["uri"],
+                position,
+                project / BIBLIOGRAPHY_FILE,
+                edits,
+                settle_timeout,
+            )
+        )
         for latency in result["request_latencies"]:
             print(
                 f"    {latency['label'].lower():<17} "
@@ -822,6 +973,11 @@ def summarize_runs(runs: list[dict]) -> dict:
         combined["empty_results"] = sum(
             run["request_latencies"][request_index]["empty_results"] for run in runs
         )
+        if "stale_responses" in first:
+            combined["stale_responses"] = sum(
+                run["request_latencies"][request_index]["stale_responses"]
+                for run in runs
+            )
         for field in (
             "_latencies_ms",
             "_result_counts",
@@ -900,6 +1056,7 @@ def main() -> None:
     parser.add_argument("--settle-timeout", type=float, default=60.0)
     parser.add_argument("--latency-runs", type=int, default=20)
     parser.add_argument("--latency-warmups", type=int, default=2)
+    parser.add_argument("--edits", type=int, default=1000)
     parser.add_argument("--stderr-dir", required=True)
     parser.add_argument("--scratch-dir", required=True)
     parser.add_argument("--badness-version", required=True)
@@ -915,6 +1072,8 @@ def main() -> None:
         parser.error("--runs must be positive")
     if args.latency_runs < 1:
         parser.error("--latency-runs must be positive")
+    if args.edits < 1:
+        parser.error("--edits must be positive")
     if args.latency_warmups < 0:
         parser.error("--latency-warmups must be nonnegative")
 
@@ -947,6 +1106,7 @@ def main() -> None:
                 sample_interval=args.sample_interval,
                 latency_runs=args.latency_runs,
                 latency_warmups=args.latency_warmups,
+                edits=args.edits,
                 navigation=navigation,
                 stderr_dir=stderr_dir,
                 scratch_dir=scratch_dir,
@@ -993,6 +1153,9 @@ def main() -> None:
             "settle_timeout_seconds": args.settle_timeout,
             "latency_runs": args.latency_runs,
             "latency_warmups": args.latency_warmups,
+            "edits": args.edits,
+            "edit_citations": EDIT_CITATIONS,
+            "workspace_symbol_query": WORKSPACE_SYMBOL_QUERY,
             "latency_files": min(3, len(files)),
             "open_files": [str(path.relative_to(project)) for path in files],
             "open_bytes": sum(path.stat().st_size for path in files),
@@ -1006,6 +1169,11 @@ def main() -> None:
                 "go to definition",
                 "find references",
                 "rename",
+                "citation completion",
+                "workspace symbols",
+                "folding ranges",
+                "signature help (where supported)",
+                "edit to definition",
             ],
         },
         "servers": records,

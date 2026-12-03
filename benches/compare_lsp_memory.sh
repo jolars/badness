@@ -17,6 +17,7 @@ QUIET_SECONDS="${QUIET_SECONDS:-5}"
 SETTLE_TIMEOUT="${SETTLE_TIMEOUT:-60}"
 LSP_LATENCY_RUNS="${LSP_LATENCY_RUNS:-20}"
 LSP_LATENCY_WARMUPS="${LSP_LATENCY_WARMUPS:-2}"
+LSP_EDITS="${LSP_EDITS:-1000}"
 JSON_OUT="$REPO_ROOT/benches/memory_results.json"
 
 while [[ $# -gt 0 ]]; do
@@ -78,6 +79,7 @@ python3 "$REPO_ROOT/benches/lsp_memory_compare.py" \
     --settle-timeout "$SETTLE_TIMEOUT" \
     --latency-runs "$LSP_LATENCY_RUNS" \
     --latency-warmups "$LSP_LATENCY_WARMUPS" \
+    --edits "$LSP_EDITS" \
     --stderr-dir "$BENCH_TMP/stderr" \
     --scratch-dir "$BENCH_TMP/scratch" \
     --badness-version "$BADNESS_VERSION" \

@@ -23,12 +23,138 @@ is the only place the tier a scenario reaches is observable. Both have their own
 sections below, and both carry a **gate** (`task bench:gate`).
 
 The two LSP memory harnesses answer different questions. The external comparison
-measures warm request latency and the operating-system cost of ordinary, fresh
-Badness and TexLab editor sessions—whole-process-tree RSS and PSS—over a
-complete pinned thesis workspace. The in-process harness asks whether Badness
-retains *history* after arriving at the same current project state. Its counting
-allocator excludes free pages the allocator has not returned to the operating
-system.
+measures request latency, edit-to-definition latency, and process-tree RSS and
+PSS for fresh Badness and TexLab sessions in a pinned thesis workspace. The
+in-process harness asks whether Badness retains *history* after arriving at the
+same current project state. Its counting allocator excludes free pages the
+allocator has not returned to the operating system.
+
+## Reproducibility
+
+Install the Rust toolchain and [Task](https://taskfile.dev/), then run these
+commands from the repository root.
+
+```sh
+task bench:download  # Fetch the benchmark documents.
+task bench          # Measure formatter and linter speed.
+task bench:lsp      # Measure language-server speed and memory.
+```
+
+The scripts build `badness` in release mode. For the CLI comparisons, install
+`tex-fmt` and the TeX Live tools `latexindent`, `lacheck`, and `chktex`. The
+script skips comparison tools missing from `PATH`. Install
+[`hyperfine`][hyperfine] and `jq` for timing statistics. The fallback shell loop
+reports mean times only. The language-server benchmark requires Linux with
+readable `/proc/*/smaps_rollup`, Python 3, and `texlab`. `task bench:memory` is
+an alias for `task bench:lsp`. Use the tool versions recorded in the JSON files
+and run on an idle machine for the closest comparison.
+
+The commands write [`benchmark_results.json`](benchmark_results.json) and
+[`memory_results.json`](memory_results.json). These committed files supply the
+charts, machine details, and tool versions on the [performance page]. Run
+`task docs` to rebuild the site with refreshed results. Site builds and CI read
+the JSON files without running the benchmarks.
+
+### Documents
+
+The individual documents are a committed `small.tex` baseline and three files
+from `tex-fmt` v0.5.7 (`cv.tex`, `masters_dissertation.tex`, and
+`phd_dissertation.tex`). The thesis project comes from
+[`kks32/phd-thesis-template`] v2.4 at commit
+`3ce347686d75747f69d9e736acd46a9393a1b332`.
+[`download.sh`](documents/download.sh) records both pins.
+
+The formatter and linter benchmarks skip any document that `badness` cannot
+format. For the project comparison, the script copies a fixed set of `.tex`
+files into a temporary directory, excluding unsupported files from both tools.
+This gives both formatters the same input files without interference from Git
+ignore rules. The language servers use the complete project, including its
+class, style, bibliography, and image files.
+
+### Formatter and linter commands
+
+For individual documents, each formatter reads from standard input and writes to
+standard output:
+
+  | Tool          | Invocation                                              |
+  | ------------- | ------------------------------------------------------- |
+  | `badness`     | `badness format --no-config --stdin-filepath bench.tex` |
+  | `tex-fmt`     | `tex-fmt --stdin`                                       |
+  | `latexindent` | `latexindent -g /dev/null -`                            |
+
+The project comparison includes directory traversal and uses check mode:
+
+  | Tool      | Invocation                                 |
+  | --------- | ------------------------------------------ |
+  | `badness` | `badness format --no-config --check <dir>` |
+  | `tex-fmt` | `tex-fmt --check --recursive <dir>`        |
+
+Each linter reads the document from its path:
+
+  | Tool      | Invocation                        |
+  | --------- | --------------------------------- |
+  | `badness` | `badness lint --no-config <file>` |
+  | `chktex`  | `chktex -q <file>`                |
+  | `lacheck` | `lacheck <file>`                  |
+
+With `hyperfine`, each command gets one warmup and at least three measured runs.
+The script ignores exit codes because lint findings and formatting differences
+can produce nonzero exits. The commands and timing loop are defined in
+`benches/compare_format.sh`.
+
+### Language-server sessions
+
+[`compare_lsp_memory.sh`](compare_lsp_memory.sh) starts three fresh sessions per
+server with `badness lsp` and `texlab run`. It opens `thesis.tex`,
+`Chapter1/chapter1.tex`, `Chapter2/chapter2.tex`, `Preamble/preamble.tex`, and
+`Chapter3/chapter3.tex` in the complete thesis project. It collects diagnostics
+using the server's pull or push model and requests document symbols and hovers
+before measuring open-file readiness.
+
+Each request target gets two warmup rounds and 20 measured serial round trips
+per session. The harness pools samples across the three sessions to calculate
+the median and p95. It records sample counts, empty responses, counts of
+returned items and affected files where applicable, and serialized result sizes.
+
+  | Request                                       | Target                                          |
+  | --------------------------------------------- | ----------------------------------------------- |
+  | Document symbols and hover                    | Three chapter files                             |
+  | Go to definition, find references, and rename | The `Aup91` citation in `Chapter1/chapter1.tex` |
+  | Citation completion                           | The same citation, with the cursor after `Au`   |
+  | Workspace symbols                             | Symbols matching `loren ipsum`                  |
+  | Folding ranges                                | `Chapter1/chapter1.tex`                         |
+  | Signature help                                | Inside the `Aup91` argument of `\citep`         |
+
+Hover uses the first citation or reference in each chapter. References include
+the declaration. The harness leaves rename edits unapplied and requests
+signature help only from servers that advertise support.
+
+After the warm requests, the client sends 1,000 incremental edits to the open
+citation, alternating between the equal-length keys `Aup91` and `Con90`. Each
+measurement starts with the edit and ends when go to definition returns the
+selected entry in `References/references.bib`. After a stale or empty response,
+the client waits 10 ms and retries until it finds the expected definition or
+reaches the timeout. The timing includes retries, and the JSON records their
+count. All edits stay in the open buffer.
+
+The harness samples the server and its descendants through Linux `/proc` at 150
+ms intervals. It estimates readiness at the start of a five-second window below
+5% of one CPU core. Each settling phase and request has a 60-second timeout by
+default. Memory is measured after initialization (**Baseline**) and after
+open-file analysis (**Settled**). **Peak** is the highest sampled value through
+the requests and edits. The comparison reports medians across the fresh sessions
+and retains the summaries for each session in the JSON file.
+
+Use a separate output file when trying a shorter run:
+
+```sh
+RUNS=1 LSP_LATENCY_RUNS=2 LSP_LATENCY_WARMUPS=0 LSP_EDITS=10 \
+  ./benches/compare_lsp_memory.sh --out /tmp/badness-lsp-trial.json
+```
+
+[performance page]: https://badness.dev/guide/performance
+[hyperfine]: https://github.com/sharkdp/hyperfine
+[`kks32/phd-thesis-template`]: https://github.com/kks32/phd-thesis-template
 
 ## The gates
 
@@ -181,43 +307,7 @@ BADNESS_BENCH_DOC=phd_dissertation.tex cargo bench --bench keystroke
 BADNESS_BENCH_OUTPUT_JSON=/tmp/head.json cargo bench --bench keystroke
 ```
 
-## The external LSP harness
-
-`benches/compare_lsp_memory.sh` starts three fresh sessions each of
-`badness lsp` and `texlab run`. Both see the complete pinned
-`kks32/phd-thesis-template` workspace and open the same five documents. The
-Python driver performs initialization and diagnostics, then primes document
-symbols and citation/reference hovers. Once the session settles, it measures
-warm document symbols, hover, go to definition, find references, and rename. The
-three navigation operations use the pinned `Aup91` citation, whose BibTeX entry
-lives in another file. Rename constructs but does not apply its edit.
-
-Every request target gets two warmups and 20 measured rounds per fresh session.
-The artifact aggregates median and p95 latency across the sessions and records
-the symbols, locations, edits, files, and serialized payload returned. It also
-samples every descendant process from Linux `/proc` at 150 ms intervals.
-Baseline and settled readings require five seconds below 5% of one CPU core; a
-phase that has not settled after 60 seconds fails the run. The committed
-artifact reports median readiness and memory milestones while retaining each raw
-run's summary.
-
-```bash
-task bench:lsp
-
-# Useful only when investigating an unusually slow indexing run.
-SETTLE_TIMEOUT=120 task bench:lsp
-
-# Shorten request sampling while debugging the harness.
-LSP_LATENCY_RUNS=2 LSP_LATENCY_WARMUPS=0 task bench:lsp
-```
-
-This is an external editor-session comparison, not a feature-equivalence claim.
-TexLab and Badness analyze different things, and both latency and RSS are
-machine-dependent. The complete workspace is intentional: even though only five
-buffers are open, each server may discover supporting `.cls`, `.sty`, and `.bib`
-files.
-
-### Retained-history harness
+## Retained-history harness
 
 `benches/lsp_memory.rs` runs the public `lsp::serve` entry point over an
 in-memory protocol connection and compares two pairs of sessions:

@@ -43,31 +43,8 @@ struct Corpus {
 #[derive(Deserialize)]
 struct Session {
     runs_per_server: u64,
-    sample_interval_seconds: f64,
-    quiet_seconds: f64,
-    settle_timeout_seconds: f64,
     open_files: Vec<String>,
     open_bytes: u64,
-    #[serde(default)]
-    latency_runs: Option<u64>,
-    #[serde(default)]
-    latency_warmups: Option<u64>,
-    #[serde(default)]
-    latency_files: Option<u64>,
-    #[serde(default)]
-    navigation_target: Option<NavigationTarget>,
-}
-
-#[derive(Deserialize)]
-struct NavigationTarget {
-    file: String,
-    symbol: String,
-    position: NavigationPosition,
-}
-
-#[derive(Deserialize)]
-struct NavigationPosition {
-    line: u64,
 }
 
 #[derive(Deserialize)]
@@ -115,6 +92,8 @@ struct RequestLatency {
     failures: u64,
     #[serde(default)]
     empty_results: u64,
+    #[serde(default)]
+    stale_responses: Option<u64>,
     #[serde(default)]
     result_unit: Option<String>,
     #[serde(default)]
@@ -191,12 +170,11 @@ pub(crate) fn insert(fragments: &mut Fragments, project_root: &Path) {
 fn render_meta(benchmarks: &MemoryBenchmarks) -> String {
     let session = &benchmarks.session;
     let corpus = &benchmarks.corpus;
-    let mut output = format!(
+    format!(
         "- **Badness**: `{}`\n\
          - **TexLab**: `{}`\n\
          - **corpus**: [`{}` @ `{}`]({}) (`{}`, {} source files, {} bytes)\n\
          - **session**: {} fresh runs per server; {} open files ({} bytes)\n\
-         - **sampling**: every {:.2} s; quiet for {:.1} s; {:.0} s phase timeout\n\
          - **host**: {}, {} ({:.1} GiB RAM)\n\
          - **generated**: {}\n",
         benchmarks.versions.badness,
@@ -210,23 +188,11 @@ fn render_meta(benchmarks: &MemoryBenchmarks) -> String {
         session.runs_per_server,
         session.open_files.len(),
         session.open_bytes,
-        session.sample_interval_seconds,
-        session.quiet_seconds,
-        session.settle_timeout_seconds,
         benchmarks.host.os,
         benchmarks.host.cpu,
         benchmarks.host.memory_gb,
         benchmarks.generated_at,
-    );
-    if let Some(target) = &session.navigation_target {
-        output.push_str(&format!(
-            "- **navigation target**: `{}` in `{}` at line {}\n",
-            target.symbol,
-            target.file,
-            target.position.line + 1,
-        ));
-    }
-    output
+    )
 }
 
 fn render_speed(benchmarks: &MemoryBenchmarks) -> String {
@@ -300,7 +266,7 @@ fn render_speed(benchmarks: &MemoryBenchmarks) -> String {
 
     let mut latencies = Vec::new();
     let mut table = String::from(
-        "| Server | Request | Median | p95 | Returned work | Samples |\n\
+        "| Server | Operation | Median | p95 | Returned work | Samples |\n\
          | --- | --- | ---: | ---: | --- | ---: |\n",
     );
     for server in &benchmarks.servers {
@@ -326,37 +292,14 @@ fn render_speed(benchmarks: &MemoryBenchmarks) -> String {
         }
     }
 
-    output.push_str("\n#### Warm requests\n\n");
+    output.push_str("\n<a id=\"warm-requests\"></a>\n\n#### Editor operations\n\n");
     output.push_str(&chart_block(
         "lsp-latency",
         &latencies,
-        "Warm request latency on a logarithmic scale. Dots show medians, and color \
+        "Editor operation latency on a logarithmic scale. Dots show medians, and color \
          distinguishes servers. Lower is faster. Hover over a dot for the 95th \
          percentile, sample counts, and response details.",
         &table,
-    ));
-
-    let session = &benchmarks.session;
-    let runs = session
-        .latency_runs
-        .map(|value| value.to_string())
-        .unwrap_or_else(|| "several".to_string());
-    let sessions = session.runs_per_server;
-    let warmups = session
-        .latency_warmups
-        .map(|value| value.to_string())
-        .unwrap_or_else(|| "an unrecorded number of".to_string());
-    let files = session
-        .latency_files
-        .map(|value| value.to_string())
-        .unwrap_or_else(|| "several".to_string());
-    let target = session
-        .navigation_target
-        .as_ref()
-        .map(|target| format!("`{}` in `{}`", target.symbol, target.file))
-        .unwrap_or_else(|| "the pinned navigation target".to_string());
-    output.push_str(&format!(
-        "\n_Warm requests show medians across all samples, with p95 in tooltips and the table. Each target ran {runs} measured rounds in each of {sessions} fresh sessions after {warmups} warmup rounds; symbols and hover span {files} files, while definition, references, and rename use {target}. Rename constructs the workspace edit but does not apply it._\n"
     ));
 
     let notes: Vec<String> = benchmarks
@@ -501,6 +444,9 @@ fn returned_work(latency: &RequestLatency) -> String {
         output.push_str(", ");
         output.push_str(&human_bytes(bytes));
     }
+    if let Some(retries) = latency.stale_responses {
+        output.push_str(&format!(", {retries} definition retries"));
+    }
     output
 }
 
@@ -562,12 +508,11 @@ mod tests {
     }
 
     #[test]
-    fn renders_versions_corpus_and_protocol_parameters() {
+    fn renders_versions_corpus_and_session_size() {
         let rendered = render_meta(&fixture());
         assert!(rendered.contains("**Badness**: `0.17.0`"));
         assert!(rendered.contains("`v2.4`, 16 source files, 279004 bytes"));
         assert!(rendered.contains("3 fresh runs per server; 2 open files"));
-        assert!(rendered.contains("every 0.15 s; quiet for 5.0 s; 60 s phase timeout"));
     }
 
     #[test]
@@ -595,7 +540,5 @@ mod tests {
             ),
             "{rendered}"
         );
-        assert!(rendered.contains("20 measured rounds in each of 3 fresh sessions"));
-        assert!(rendered.contains("`Aup91` in `Chapter1/chapter1.tex`"));
     }
 }

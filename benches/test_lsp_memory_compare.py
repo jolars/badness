@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import lsp_memory_compare as memory
@@ -47,6 +48,34 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(
             memory.read_lsp_message(stream), {"jsonrpc": "2.0", "id": 7, "result": None}
         )
+
+    def test_edit_waits_for_the_new_definition(self):
+        with tempfile.TemporaryDirectory() as temp:
+            bibliography = Path(temp) / "references.bib"
+            bibliography.write_text("@BOOK{Aup91,\n}\n@BOOK{Con90,\n}\n")
+            uri = bibliography.as_uri()
+            old = {"uri": uri, "range": {"start": {"line": 0}}}
+            new = {"targetUri": uri, "targetSelectionRange": {"start": {"line": 2}}}
+            client = Mock()
+            client.request.side_effect = [
+                {"result": [old]},
+                {"result": [new]},
+                {"result": old},
+            ]
+            start = {"line": 3, "character": 9}
+            with patch.object(memory.time, "sleep"):
+                record = memory.benchmark_edits(
+                    client, "file:///chapter.tex", start, bibliography, 2, 1
+                )
+
+        updates = [call.args[1] for call in client.notify.call_args_list]
+        self.assertEqual([u["textDocument"]["version"] for u in updates], [2, 3])
+        self.assertEqual(
+            [u["contentChanges"][0]["text"] for u in updates], ["Con90", "Aup91"]
+        )
+        self.assertEqual(record["samples"], 2)
+        self.assertEqual(record["result_count_min"], 1)
+        self.assertEqual(record["stale_responses"], 1)
 
 
 class SummaryTests(unittest.TestCase):
@@ -127,6 +156,9 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(memory.document_symbol_summary(symbols), (3, None))
         self.assertEqual(memory.location_summary(locations), (2, 2))
         self.assertEqual(memory.workspace_edit_summary(edit), (3, 2))
+        self.assertEqual(memory.completion_summary({"items": [{}, {}]}), (2, None))
+        self.assertEqual(memory.completion_summary([{}]), (1, None))
+        self.assertEqual(memory.signature_summary({"signatures": [{}]}), (1, None))
 
     def test_hover_targets_prefer_reference_keys_across_documents(self):
         documents = [

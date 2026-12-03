@@ -88,7 +88,7 @@ function spec(points, caption) {
     $schema: "https://vega.github.io/schema/vega-lite/v5.json",
     description: caption,
     width: "container",
-    height: 340,
+    height: Math.max(1, documents.length) * 40,
     data: { values: points },
     mark: { type: "point", filled: true, size: 130, opacity: 0.9 },
     encoding: {
@@ -128,7 +128,7 @@ function lspSpec(points, kind, caption) {
     $schema: "https://vega.github.io/schema/vega-lite/v5.json",
     description: caption,
     width: "container",
-    height: 340,
+    height: Math.max(1, metrics.length) * (memory ? 64 : 40),
     data: { values: points },
     config: chartConfig(),
   };
@@ -196,7 +196,7 @@ function lspSpec(points, kind, caption) {
       x: timeAxis(
         points,
         "median_ms",
-        latency ? "Request latency (ms)" : "Elapsed time (ms)",
+        latency ? "Operation latency (ms)" : "Elapsed time (ms)",
       ),
       color: seriesColor("server", "Server", servers),
       tooltip,

@@ -1,0 +1,17 @@
+\tikzset{
+  % first
+  a/.pic={
+    \draw (0,0) -- (1,0);%
+  },
+  % second
+  b c/.pic={
+    \draw (0,0) -- (1,0);%
+  },
+}
+\begin{tikzpicture}
+  \begin{axis}[
+      grid=major,%
+      xmin=0, xmax=1, y tick label style={/pgf/number format/.cd, fixed, fixed zerofill, precision=1, use comma},
+    ]
+  \end{axis}
+\end{tikzpicture}

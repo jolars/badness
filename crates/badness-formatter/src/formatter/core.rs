@@ -4508,11 +4508,19 @@ fn lower_element_stream(
     elements: impl Iterator<Item = SyntaxElement>,
     cx: LowerCtx<'_>,
 ) -> Vec<Ir> {
+    lower_element_stream_with(elements, cx, lower_node)
+}
+
+fn lower_element_stream_with(
+    elements: impl Iterator<Item = SyntaxElement>,
+    cx: LowerCtx<'_>,
+    lower_child: impl Fn(&SyntaxNode, LowerCtx<'_>) -> Ir,
+) -> Vec<Ir> {
     let mut out = Vec::new();
     let mut iter = elements.peekable();
     while let Some(element) = iter.next() {
         match element {
-            SyntaxElement::Node(child) => out.push(lower_node(&child, cx)),
+            SyntaxElement::Node(child) => out.push(lower_child(&child, cx)),
             // A virtual documentation region owns its physical margins. Drop
             // each one together with the source padding after it; ordinary
             // lowering will regenerate indentation in virtual coordinates.
@@ -8025,19 +8033,31 @@ fn lower_bracketed(
     // source line stays its own logical line, but an over-long one wraps to the
     // width instead of forcing the printer to break the innermost nested prose
     // group (the only soft break a rigid `lower_element_stream` body would expose).
-    // Optional `[...]` bodies and the non-reflow modes keep the generic stream.
-    let body =
-        if matches!(cx.wrap, WrapMode::Reflow | WrapMode::Stable) && open == SyntaxKind::L_BRACE {
-            reflow_elements_checked(
-                body_elements.into_iter(),
-                cx,
-                ReflowKind::Statement,
-                probed_child,
-            )
-            .0
+    // Keyval blocks preserve authored entry breaks around comments and blank
+    // lines. Statement reflow could split a multi-word key at any space.
+    let body = if keyval {
+        let body_cx = if matches!(close_ir, Ir::Nil) {
+            cx
         } else {
-            Ir::concat(lower_element_stream(body_elements.into_iter(), cx))
+            cx.absorbing_trailing_control_newline(&body_elements)
         };
+        Ir::concat(lower_element_stream_with(
+            body_elements.into_iter(),
+            body_cx,
+            lower_keyval_child,
+        ))
+    } else if matches!(cx.wrap, WrapMode::Reflow | WrapMode::Stable) && open == SyntaxKind::L_BRACE
+    {
+        reflow_elements_checked(
+            body_elements.into_iter(),
+            cx,
+            ReflowKind::Statement,
+            probed_child,
+        )
+        .0
+    } else {
+        Ir::concat(lower_element_stream(body_elements.into_iter(), cx))
+    };
     let body = trim_trailing_break(trim_leading_break(body));
 
     if matches!(body, Ir::Nil) {
@@ -8622,21 +8642,7 @@ fn lower_segmented_group(
         });
     }
     if !keyval {
-        // Only a single-space edge can become a newline and reconstruct the
-        // same normalized gap. Glued and wider edges retain their exact spelling.
-        let edge = |padding: Ir| match &padding {
-            Ir::Verbatim { text, .. } if text.as_ref() == " " => Ir::line(),
-            _ => padding,
-        };
-        let atoms = parts
-            .split(is_segment_separator)
-            .map(|entry| Ir::concat(entry.iter().cloned()));
-        return Some(Ir::group(Ir::concat([
-            open,
-            Ir::indent(Ir::concat([edge(lead), Ir::fill(atoms)])),
-            edge(trail),
-            close,
-        ])));
+        return Some(fill_comma_spaced_group(open, parts, close, lead, trail));
     }
     let body = Ir::concat(parts);
     Some(Ir::group(Ir::concat([
@@ -8649,6 +8655,71 @@ fn lower_segmented_group(
         },
         close,
     ])))
+}
+
+/// Fill at existing comma-space boundaries. Glued and wider edges retain their
+/// exact spelling, and a single-space edge can be reconstructed from a newline.
+fn fill_comma_spaced_group(open: Ir, parts: Vec<Ir>, close: Ir, lead: Ir, trail: Ir) -> Ir {
+    let edge = |padding: Ir| match &padding {
+        Ir::Verbatim { text, .. } if text.as_ref() == " " => Ir::line(),
+        _ => padding,
+    };
+    let atoms = parts
+        .split(is_segment_separator)
+        .map(|entry| Ir::concat(entry.iter().cloned()));
+    Ir::group(Ir::concat([
+        open,
+        Ir::indent(Ir::concat([edge(lead), Ir::fill(atoms)])),
+        edge(trail),
+        close,
+    ]))
+}
+
+/// Prefer existing comma-space breaks in a braced value. The outer keyval
+/// signature gives no proof about whitespace at glued commas or braces inside
+/// the value, so use the same boundaries as a textual optional.
+fn lower_keyval_child(child: &SyntaxNode, cx: LowerCtx<'_>) -> Ir {
+    fn comma_layout(child: &SyntaxNode, cx: LowerCtx<'_>) -> Option<Ir> {
+        if child.kind() != SyntaxKind::GROUP
+            || !matches!(cx.wrap, WrapMode::Reflow)
+            || cx.suppressed(child.text_range())
+            || cx.overlaps_expl3(child.text_range())
+            || cx.preserve_dtx_nested_layout
+            || doc_margin_opens_line(child, cx)
+            || !std::iter::successors(child.prev_sibling_or_token(), |element| {
+                element.prev_sibling_or_token()
+            })
+            .find(|element| !is_collapsible_trivia_element(element))
+            .and_then(SyntaxElement::into_token)
+            .is_some_and(|token| token.kind() == SyntaxKind::WORD && token.text().ends_with('='))
+            || opaque_group_has_glued_environment_sibling(child)
+            || child
+                .descendants_with_tokens()
+                .any(|element| matches!(element.kind(), SyntaxKind::DOC_MARGIN | SyntaxKind::GUARD))
+        {
+            return None;
+        }
+        let GroupSegments {
+            open,
+            mut parts,
+            close,
+            splits,
+            ..
+        } = segment_delimited_body(
+            child,
+            SyntaxKind::L_BRACE,
+            SyntaxKind::R_BRACE,
+            cx,
+            CommaListLayout::Textual,
+        )?;
+        if splits == 0 {
+            return None;
+        }
+        let lead = peel_padding(&mut parts, Edge::Leading);
+        let trail = peel_padding(&mut parts, Edge::Trailing);
+        Some(fill_comma_spaced_group(open, parts, close, lead, trail))
+    }
+    comma_layout(child, cx).unwrap_or_else(|| lower_node(child, cx))
 }
 
 /// Which end of an `[...]` body [`peel_padding`] works on.
@@ -8801,7 +8872,11 @@ fn segment_delimited_body(
                 entry_open = true;
             }
             SyntaxElement::Node(child) => {
-                let ir = lower_node(&child, cx);
+                let ir = if layout == CommaListLayout::Keyval {
+                    lower_keyval_child(&child, cx)
+                } else {
+                    lower_node(&child, cx)
+                };
                 if layout != CommaListLayout::Keyval && ir.contains_forced_break() {
                     return None; // nested block content: keep the block form
                 }

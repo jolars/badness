@@ -992,6 +992,7 @@ const FIXTURES: &[(&str, WrapMode, usize)] = &[
     // owes it losslessness and a deterministic bail either way - but it pins the
     // bail, not a shape to emulate.
     ("keyval_group_declines_on_comment", WrapMode::Reflow, 80),
+    ("issue_275_keyval_comments", WrapMode::Reflow, 80),
     // A dropped trailing separator (`[a, ]` / `[a,\n]`) stood for authored
     // whitespace, and an optional is textual - the space token survives as
     // trailing padding in both spellings, never deleted.
@@ -4958,10 +4959,14 @@ fn env_alias_survives_formatting() {
 
 #[test]
 fn keyval_closer_reuses_trailing_control_newline() {
-    let input = "\\hypersetup{pdftitle=\\texorpdfstring{Title% comment\n}{Title}\\\n }\n";
-    let once = format(input).expect("formats");
-    assert!(once.ends_with("\\\n}\n"), "{once:?}");
-    assert_eq!(format(&once).expect("reformats"), once);
+    for input in [
+        "\\hypersetup{pdftitle=\\texorpdfstring{Title% comment\n}{Title}\\\n }\n",
+        "\\pgfkeys{% comment\nfoo bar=\\\n}\n",
+    ] {
+        let once = format(input).expect("formats");
+        assert!(once.ends_with("\\\n}\n"), "{once:?}");
+        assert_eq!(format(&once).expect("reformats"), once);
+    }
 }
 
 #[test]

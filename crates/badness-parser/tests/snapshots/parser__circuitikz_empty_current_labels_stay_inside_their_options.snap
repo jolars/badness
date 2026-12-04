@@ -25,18 +25,18 @@ ROOT@0..190
           L_BRACE@54..55 "{"
           WORD@55..63 "document"
           R_BRACE@63..64 "}"
-      PARAGRAPH@64..174
-        NEWLINE@64..65 "\n"
-        ENVIRONMENT@65..174
-          BEGIN@65..83
-            CONTROL_WORD@65..71 "\\begin"
-            NAME_GROUP@71..83
-              L_BRACE@71..72 "{"
-              WORD@72..82 "circuitikz"
-              R_BRACE@82..83 "}"
-          PARAGRAPH@83..157
-            NEWLINE@83..84 "\n"
-            WHITESPACE@84..86 "  "
+      NEWLINE@64..65 "\n"
+      ENVIRONMENT@65..174
+        BEGIN@65..83
+          CONTROL_WORD@65..71 "\\begin"
+          NAME_GROUP@71..83
+            L_BRACE@71..72 "{"
+            WORD@72..82 "circuitikz"
+            R_BRACE@82..83 "}"
+        PARAGRAPH@83..157
+          NEWLINE@83..84 "\n"
+          WHITESPACE@84..86 "  "
+          STATEMENT@86..120
             COMMAND@86..91
               CONTROL_WORD@86..91 "\\draw"
             WHITESPACE@91..92 " "
@@ -54,8 +54,9 @@ ROOT@0..190
             R_BRACKET@112..113 "]"
             WHITESPACE@113..114 " "
             WORD@114..120 "(1,1);"
-            NEWLINE@120..121 "\n"
-            WHITESPACE@121..123 "  "
+          NEWLINE@120..121 "\n"
+          WHITESPACE@121..123 "  "
+          STATEMENT@123..157
             COMMAND@123..128
               CONTROL_WORD@123..128 "\\draw"
             WHITESPACE@128..129 " "
@@ -73,13 +74,13 @@ ROOT@0..190
             R_BRACKET@149..150 "]"
             WHITESPACE@150..151 " "
             WORD@151..157 "(1,0);"
-          NEWLINE@157..158 "\n"
-          END@158..174
-            CONTROL_WORD@158..162 "\\end"
-            NAME_GROUP@162..174
-              L_BRACE@162..163 "{"
-              WORD@163..173 "circuitikz"
-              R_BRACE@173..174 "}"
+        NEWLINE@157..158 "\n"
+        END@158..174
+          CONTROL_WORD@158..162 "\\end"
+          NAME_GROUP@162..174
+            L_BRACE@162..163 "{"
+            WORD@163..173 "circuitikz"
+            R_BRACE@173..174 "}"
       NEWLINE@174..175 "\n"
       END@175..189
         CONTROL_WORD@175..179 "\\end"

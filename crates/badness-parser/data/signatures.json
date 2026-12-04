@@ -497,6 +497,7 @@
     "frame": { "block": true, "labelKey": true, "outline": "frame" },
 
     "tikzpicture": { "args": [{ "kind": "opt", "content": "keyval" }], "block": true, "statementBody": true },
+    "circuitikz": { "args": [{ "kind": "opt", "content": "keyval" }], "block": true, "statementBody": true },
     "pgfpicture": { "block": true, "statementBody": true },
     "scope": { "args": [{ "kind": "opt", "content": "keyval" }], "block": true, "statementBody": true },
     "pgfonlayer": { "args": ["req"], "block": true, "statementBody": true },

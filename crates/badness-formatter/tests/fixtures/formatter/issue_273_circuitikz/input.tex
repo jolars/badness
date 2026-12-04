@@ -1,0 +1,12 @@
+\documentclass{article}
+\usepackage{circuitikz}
+\begin{document}
+\begin{circuitikz}
+  \coordinate (A-r) at (0,1);
+  \coordinate (A-s) at (0,0);
+  \foreach \T in {A} {%
+    \draw (\T-r) to[short, i=$$] ++(1,0);
+    \draw (\T-s) to[short, i=$$] ++(1,0);
+  }
+\end{circuitikz}
+\end{document}

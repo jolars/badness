@@ -608,6 +608,7 @@ const FIXTURES: &[(&str, WrapMode, usize)] = &[
     // Routing reads the nearest environment ancestor,
     // so an `itemize` inside a `\node` label reflows as prose.
     ("statement_body_picture_env", WrapMode::Reflow, 80),
+    ("issue_273_circuitikz", WrapMode::Reflow, 80),
     // The structural boundaries and the TikZ unit model at work: two statements
     // on one authored line split, one authored across lines joins when it fits,
     // an over-long one wraps with its continuation hung at a *unit* boundary

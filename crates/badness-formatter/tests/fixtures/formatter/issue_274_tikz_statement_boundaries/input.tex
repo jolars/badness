@@ -1,0 +1,20 @@
+\begin{tikzpicture}
+  \foreach \x/\y in {0/1, 1/2} {%
+    \draw (0,\x) -- (1,\y);%
+  }%
+  \draw (4,0) -- (4,1);%
+  \tikzset{
+    a/.pic={
+      \draw (0,0) -- (1,0);
+    },
+  }
+  \pgfmathsetmacro{\r}{0}%
+  \draw (0,0) -- (1,0);
+\end{tikzpicture}
+
+\begin{tikzpicture}
+  \foreach \x/\y/\z in {0/1/2, 1/2/3} {\draw (\x,\y) -- (\y,\z);} \draw (4,0) -- (4,1);
+  \foreach \x/\y in {0/1, 1/2}%
+    \draw (0,\x) -- (1,\y);
+  \tikzset{color=red}\draw (0,0) -- (1,0);
+\end{tikzpicture}

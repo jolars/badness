@@ -1201,6 +1201,7 @@ const FIXTURES: &[(&str, WrapMode, usize)] = &[
     ("issue_223_tikzcd_trailing_arrows", WrapMode::Reflow, 80),
     ("issue_239_tikz_calc_coordinates", WrapMode::Reflow, 80),
     ("issue_257_tikz_statement_boundaries", WrapMode::Reflow, 80),
+    ("issue_274_tikz_statement_boundaries", WrapMode::Reflow, 80),
     ("issue_201_align_leading_label", WrapMode::Sentence, 80),
     ("issue_202_math_intertext", WrapMode::Preserve, 80),
     // A user-defined (unclassified) environment with a top-level `&` grid-aligns
@@ -2003,6 +2004,27 @@ fn formatter_fixtures_match_expected() {
             ..FormatStyle::default()
         };
         assert_fixture(name, style);
+    }
+}
+
+#[test]
+fn tikz_setter_before_a_commented_command_wraps_consistently() {
+    let style = FormatStyle {
+        line_width: 25,
+        ..FormatStyle::default()
+    };
+    for prefix in ["", "\\relax%\n"] {
+        let same_line = format!(
+            "\\begin{{tikzpicture}}\n{prefix}\\tikzset{{color=red,line width=1pt}} \\
+             \\pgfmathsetmacro{{\\x}}{{1}}% note\n\\draw (0,0) -- (\\x,1);\n\\end{{tikzpicture}}\n"
+        );
+        let separate_lines = same_line.replace("} \\pgfmathsetmacro", "}\n\\pgfmathsetmacro");
+        let formatted = format_with_style(&same_line, style).unwrap();
+        assert_eq!(
+            format_with_style(&separate_lines, style).unwrap(),
+            formatted
+        );
+        assert_format_invariants_with_style(&same_line, style);
     }
 }
 

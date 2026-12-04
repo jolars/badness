@@ -9043,7 +9043,9 @@ fn lower_statement_part(elements: &[SyntaxElement], cx: LowerCtx<'_>) -> Ir {
             .or(cx.omitted_leading_comment),
         ..cx
     };
-    let prefix_end = statement_leading_command_comment_prefix(elements, body_cx);
+    let prefix_end = statement_command_comment_boundaries(elements, body_cx)
+        .last()
+        .unwrap_or(0);
 
     if comment.is_none() && prefix_end == 0 {
         return Ir::indent(reflow_elements(
@@ -9074,6 +9076,9 @@ fn lower_statement_part(elements: &[SyntaxElement], cx: LowerCtx<'_>) -> Ir {
             ReflowKind::StatementInterior,
         ));
     }
+    if prefix_end == elements.len() {
+        return Ir::concat(leading);
+    }
     Ir::concat([
         Ir::concat(leading),
         Ir::hard_line(),
@@ -9092,36 +9097,14 @@ fn lower_statement_part(elements: &[SyntaxElement], cx: LowerCtx<'_>) -> Ir {
 fn lower_statement_parts(mut elements: &[SyntaxElement], cx: LowerCtx<'_>) -> Ir {
     let mut parts = Vec::new();
     if !run_carries_doc_margin(elements, cx) {
-        loop {
-            let start = statement_leading_command_comment_prefix(elements, cx);
-            let Some(end) = standalone_prefix_end(&elements[start..]) else {
-                break;
-            };
-            let end = start + end;
-            let tail = &elements[end + 1..];
-            let inline_gap = tail
-                .iter()
-                .take_while(|element| element.kind() == SyntaxKind::WHITESPACE)
-                .count();
-            let trailing_comment = tail
-                .get(inline_gap)
-                .is_some_and(|element| element.kind() == SyntaxKind::COMMENT);
-            let prefix_len = end + 1 + if trailing_comment { inline_gap + 1 } else { 0 };
-            let rest = &elements[prefix_len..];
-            let gap = rest
-                .iter()
-                .take_while(|element| is_collapsible_trivia(element.kind()))
-                .count();
-            if gap == 0
-                || !rest
-                    .get(gap)
-                    .is_some_and(|element| element.kind() == SyntaxKind::COMMAND)
-                || cx.suppressed(rest[gap].text_range())
-            {
-                break;
-            }
-            parts.push(lower_statement_part(&elements[..prefix_len], cx));
-            elements = &rest[gap..];
+        // A trailing comment can make several commands on the same line
+        // look like one prefix. Split a proven construct before falling back
+        // to that grouping, so a width break cannot change its indent.
+        while let Some((prefix, rest)) = statement_command_comment_boundaries(elements, cx)
+            .find_map(|start| split_standalone_statement(elements, start, cx))
+        {
+            parts.push(lower_statement_part(prefix, cx));
+            elements = rest;
         }
     }
     if parts.is_empty() {
@@ -9131,22 +9114,56 @@ fn lower_statement_parts(mut elements: &[SyntaxElement], cx: LowerCtx<'_>) -> Ir
     Ir::join(Ir::hard_line(), parts)
 }
 
-/// The maximal statement prefix made of comment-terminated command-only lines.
+fn split_standalone_statement<'a>(
+    elements: &'a [SyntaxElement],
+    start: usize,
+    cx: LowerCtx<'_>,
+) -> Option<(&'a [SyntaxElement], &'a [SyntaxElement])> {
+    let end = start + standalone_prefix_end(&elements[start..])?;
+    let tail = &elements[end + 1..];
+    let inline_gap = tail
+        .iter()
+        .take_while(|element| element.kind() == SyntaxKind::WHITESPACE)
+        .count();
+    let trailing_comment = tail
+        .get(inline_gap)
+        .is_some_and(|element| element.kind() == SyntaxKind::COMMENT);
+    let prefix_len = end + 1 + if trailing_comment { inline_gap + 1 } else { 0 };
+    let rest = &elements[prefix_len..];
+    let gap = rest
+        .iter()
+        .take_while(|element| is_collapsible_trivia(element.kind()))
+        .count();
+    let next = rest.get(gap)?;
+    (gap > 0 && next.kind() == SyntaxKind::COMMAND && !cx.suppressed(next.text_range()))
+        .then_some((&elements[..prefix_len], &rest[gap..]))
+}
+
+/// The start of the statement and the end of each leading comment-terminated
+/// command-only line.
 /// The trailing comment is the structural boundary: it forces the line break
 /// and preserves this positional classification across passes without
 /// consulting authored newline shape. Non-command content before a comment ends
 /// the prefix, so a genuine path tail such as `\draw (0,0) % note` remains
 /// hanging-indented. This is only a layout gate; it makes no claim about what an
 /// arbitrary macro expands to.
-fn statement_leading_command_comment_prefix(elements: &[SyntaxElement], cx: LowerCtx<'_>) -> usize {
-    let mut prefix_end = 0;
+fn statement_command_comment_boundaries<'a>(
+    elements: &'a [SyntaxElement],
+    cx: LowerCtx<'a>,
+) -> impl Iterator<Item = usize> + 'a {
+    std::iter::successors(Some(0), move |&start| {
+        statement_command_comment_end(&elements[start..], cx).map(|len| start + len)
+    })
+}
+
+fn statement_command_comment_end(elements: &[SyntaxElement], cx: LowerCtx<'_>) -> Option<usize> {
     let mut saw_command = false;
     for (idx, element) in elements.iter().enumerate() {
         match element {
             SyntaxElement::Token(token) if token.kind() == SyntaxKind::WHITESPACE => {}
             SyntaxElement::Token(token) if token.kind() == SyntaxKind::NEWLINE => {
                 if saw_command {
-                    return prefix_end;
+                    return None;
                 }
             }
             SyntaxElement::Node(node)
@@ -9161,13 +9178,12 @@ fn statement_leading_command_comment_prefix(elements: &[SyntaxElement], cx: Lowe
                     && saw_command
                     && !cx.suppressed(token.text_range()) =>
             {
-                prefix_end = idx + 1;
-                saw_command = false;
+                return Some(idx + 1);
             }
-            _ => return prefix_end,
+            _ => return None,
         }
     }
-    prefix_end
+    None
 }
 
 /// The bound own-line comment at the front of a structural statement, if its

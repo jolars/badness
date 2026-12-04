@@ -24,8 +24,8 @@ use crate::syntax::{SyntaxElement, SyntaxKind, SyntaxNode, is_collapsible_trivia
 
 /// Return the last element of a complete, semicolon-free construct at the
 /// head of a picture statement. The CST still groups through the next `;`.
-/// Recognize a two-group PGF assignment and the literal single-variable
-/// loop with a braced list and body. An unbraced loop owns the following
+/// Recognize PGF setters and literal loops with slash-separated variables
+/// and a braced list and body. An unbraced loop owns the following
 /// semicolon-terminated command and must stay together.
 pub fn standalone_prefix_end(elements: &[SyntaxElement]) -> Option<usize> {
     let mut parts = elements
@@ -36,28 +36,35 @@ pub fn standalone_prefix_end(elements: &[SyntaxElement]) -> Option<usize> {
     let head = Command::cast(head.as_node()?.clone())?;
     let name = head.name()?;
     match name.as_str() {
-        "pgfmathsetmacro" => {
+        "pgfmathsetmacro" | "tikzset" => {
             let mut args = head
                 .syntax()
                 .children()
                 .filter(|child| child.kind() != SyntaxKind::DOC_COMMENT);
-            if closed_group(&args.next()?) && closed_group(&args.next()?) && args.next().is_none() {
-                Some(start)
-            } else {
-                None
+            let arity = if name == "tikzset" { 1 } else { 2 };
+            for _ in 0..arity {
+                if !closed_group(&args.next()?) {
+                    return None;
+                }
             }
+            args.next().is_none().then_some(start)
         }
         "foreach" if bare_control_word(head.syntax()) => {
-            let variable = parts.next()?.1.as_node()?;
-            let keyword = parts.next()?.1.as_token()?;
+            let keyword = loop {
+                if !bare_control_word(parts.next()?.1.as_node()?) {
+                    return None;
+                }
+                let token = parts.next()?.1.as_token()?;
+                if token.kind() != SyntaxKind::WORD {
+                    return None;
+                }
+                if token.text() != "/" {
+                    break token;
+                }
+            };
             let list = parts.next()?.1.as_node()?;
             let (end, body) = parts.next()?;
-            if bare_control_word(variable)
-                && keyword.kind() == SyntaxKind::WORD
-                && keyword.text() == "in"
-                && closed_group(list)
-                && closed_group(body.as_node()?)
-            {
+            if keyword.text() == "in" && closed_group(list) && closed_group(body.as_node()?) {
                 Some(end)
             } else {
                 None

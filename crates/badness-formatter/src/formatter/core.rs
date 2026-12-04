@@ -9445,29 +9445,31 @@ fn lower_tikz_path_group(group: &SyntaxNode, cx: LowerCtx<'_>) -> Option<Ir> {
     })
 }
 
+fn is_tikz_path_head(head: &SyntaxNode) -> bool {
+    matches!(
+        command_name(head).as_deref(),
+        Some(
+            "path"
+                | "draw"
+                | "fill"
+                | "filldraw"
+                | "pattern"
+                | "shade"
+                | "shadedraw"
+                | "clip"
+                | "useasboundingbox"
+                | "node"
+                | "pic"
+                | "coordinate"
+        )
+    )
+}
+
 /// A path ends at a literal semicolon outside options, coordinates and child
 /// nodes. Reject ambiguous terminators rather than reflowing across them.
 fn tikz_path_end(elements: &[SyntaxElement], cx: LowerCtx<'_>) -> Option<usize> {
     let head = elements.first()?.as_node()?;
-    if cx.signatures.overrides_command(head)
-        || !matches!(
-            command_name(head).as_deref(),
-            Some(
-                "path"
-                    | "draw"
-                    | "fill"
-                    | "filldraw"
-                    | "pattern"
-                    | "shade"
-                    | "shadedraw"
-                    | "clip"
-                    | "useasboundingbox"
-                    | "node"
-                    | "pic"
-                    | "coordinate"
-            )
-        )
-    {
+    if cx.signatures.overrides_command(head) || !is_tikz_path_head(head) {
         return None;
     }
     let mut brackets = 0usize;
@@ -9615,12 +9617,11 @@ fn split_standalone_statement<'a>(
         .first()
         .and_then(SyntaxElement::as_node)
         .filter(|node| start == 0 && node.kind() == SyntaxKind::CONDITIONAL);
-    let end = if conditional.is_some() {
-        0
-    } else {
-        start + standalone_prefix_end(&elements[start..])?
-    };
-    let tail = &elements[end + 1..];
+    let standalone_end = conditional
+        .map(|_| 0)
+        .or_else(|| standalone_prefix_end(&elements[start..]).map(|end| start + end));
+    let end = standalone_end.unwrap_or(start);
+    let (head, tail) = elements.get(end..)?.split_first()?;
     let inline_gap = tail
         .iter()
         .take_while(|element| element.kind() == SyntaxKind::WHITESPACE)
@@ -9637,6 +9638,31 @@ fn split_standalone_statement<'a>(
     let next = rest.get(gap)?;
     if gap == 0 || next.kind() != SyntaxKind::COMMAND || cx.suppressed(next.text_range()) {
         return None;
+    }
+    if standalone_end.is_none() {
+        let head = head.as_node()?;
+        let path = next.as_node()?;
+        let annotation = statement_leading_comment(path, cx)?;
+        let boundary = head.text_range().cover(annotation.text_range());
+        // A brace-argument command with no following operands can be laid out
+        // separately from a documented path. The attached own-line comment
+        // already requires a line break and still attaches after splitting.
+        if head.kind() != SyntaxKind::COMMAND
+            || is_tikz_path_head(head)
+            || !head.last_child().is_some_and(|group| {
+                group.kind() == SyntaxKind::GROUP
+                    && group
+                        .last_child_or_token()
+                        .is_some_and(|element| element.kind() == SyntaxKind::R_BRACE)
+            })
+            || cx
+                .suppressed
+                .iter()
+                .any(|r| r.intersect(boundary).is_some())
+            || tikz_path_end(&rest[gap..], cx).is_none()
+        {
+            return None;
+        }
     }
     let prefix = if let Some(node) = conditional {
         if comment

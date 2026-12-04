@@ -1,0 +1,22 @@
+\begin{tikzpicture}
+  \pgfmathsetmacro{\r}{1}%
+  % A comment
+  \draw (0,0) -- (1,1);%
+\end{tikzpicture}
+\begin{tikzpicture}
+  \mymacro{1}
+  % A comment
+  \draw (0,0) -- (1,1);%
+\end{tikzpicture}
+
+\begin{tikzpicture}
+  \mymacro{1}%
+  % A comment
+  \draw (0,0) -- (1,1);
+  \foreach \x in {0,1}
+    % The unbraced loop owns the path.
+    \draw (\x,0) -- (\x,1);
+  \draw (0,0)
+    % This comment stays inside the path.
+    \pgfextra{\pgfmathsetmacro{\r}{1}} -- (1,1);
+\end{tikzpicture}

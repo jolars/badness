@@ -1208,6 +1208,7 @@ const FIXTURES: &[(&str, WrapMode, usize)] = &[
     ("issue_277_tikz_pic", WrapMode::Reflow, 80),
     ("issue_278_nested_tikz_paths", WrapMode::Reflow, 80),
     ("issue_279_tikz_group_openers", WrapMode::Reflow, 80),
+    ("issue_281_tikz_path_comments", WrapMode::Reflow, 80),
     ("issue_201_align_leading_label", WrapMode::Sentence, 80),
     ("issue_202_math_intertext", WrapMode::Preserve, 80),
     // A user-defined (unclassified) environment with a top-level `&` grid-aligns

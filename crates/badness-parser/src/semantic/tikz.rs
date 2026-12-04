@@ -19,8 +19,84 @@
 //! construction: no trivia predicate is consulted, and a width wrap re-derives
 //! the same units on every pass.
 
-use crate::ast::{AstNode, Command};
+use crate::ast::{AstNode, Command, command_name};
 use crate::syntax::{SyntaxElement, SyntaxKind, SyntaxNode, is_collapsible_trivia};
+use rowan::Direction;
+
+/// Find the leading `\pic` command that takes this group as its pic type.
+///
+/// The generic parser attaches the group to the command when only optionals
+/// precede it. A name or position instead leaves the group in the statement
+/// stream. In both shapes, only the first brace group outside the header's
+/// delimiters is the argument that TikZ sends to PGF's key processor.
+pub fn pic_argument_head(group: &SyntaxNode) -> Option<SyntaxNode> {
+    if !closed_group(group) {
+        return None;
+    }
+    let parent = group.parent()?;
+    let (head, statement) = match parent.kind() {
+        SyntaxKind::COMMAND => (parent.clone(), parent.parent()?),
+        SyntaxKind::STATEMENT => (parent.first_child()?, parent),
+        _ => return None,
+    };
+    if statement.kind() != SyntaxKind::STATEMENT
+        || statement.first_child().as_ref() != Some(&head)
+        || head.kind() != SyntaxKind::COMMAND
+        || command_name(&head).as_deref() != Some("pic")
+    {
+        return None;
+    }
+
+    let attached = head
+        .children_with_tokens()
+        .skip_while(|element| element.kind() != SyntaxKind::CONTROL_WORD)
+        .skip(1);
+    let siblings = head.siblings_with_tokens(Direction::Next).skip(1);
+    let mut parens = 0;
+    let mut brackets = 0;
+    let mut expects_position = false;
+    for element in attached.chain(siblings) {
+        if element.as_node() == Some(group) {
+            return (parens == 0 && brackets == 0 && !expects_position).then_some(head);
+        }
+        match element.kind() {
+            SyntaxKind::L_BRACKET if !expects_position => brackets += 1,
+            SyntaxKind::R_BRACKET if brackets > 0 => brackets -= 1,
+            _ if brackets > 0 => {}
+            SyntaxKind::WORD => {
+                let word = element.as_token()?.text();
+                if parens == 0 {
+                    if word == "at" && !expects_position {
+                        expects_position = true;
+                        continue;
+                    }
+                    if !word.starts_with('(') {
+                        return None;
+                    }
+                    expects_position = false;
+                }
+                // Parentheses can share a WORD with coordinate content.
+                // Ignore delimiters inside option lists and child nodes.
+                for byte in word.bytes() {
+                    match byte {
+                        b'(' => parens += 1,
+                        b')' if parens > 0 => parens -= 1,
+                        _ if parens == 0 => return None,
+                        _ => {}
+                    }
+                }
+            }
+            _ if parens > 0 => {}
+            SyntaxKind::OPTIONAL
+                if !expects_position
+                    && element.as_node()?.last_token()?.kind() == SyntaxKind::R_BRACKET => {}
+            SyntaxKind::COMMENT => {}
+            kind if is_collapsible_trivia(kind) => {}
+            _ => return None,
+        }
+    }
+    None
+}
 
 /// Return the last element of a complete, semicolon-free construct at the
 /// head of a picture statement. The CST still groups through the next `;`.
@@ -321,6 +397,23 @@ mod tests {
     use super::*;
     use crate::parser::parse;
     use crate::syntax::SyntaxNode;
+
+    #[test]
+    fn pic_argument_is_the_first_group_outside_the_header() {
+        let input = r"\begin{tikzpicture}
+\pic at ([xshift={1cm}]my node.center) {my pic};
+\pic {another pic} {extra group};
+\pic at {missing coordinate};
+\node {node text};
+\end{tikzpicture}";
+        let args: Vec<_> = parse(input)
+            .syntax()
+            .descendants()
+            .filter(|node| pic_argument_head(node).is_some())
+            .map(|node| node.text().to_string())
+            .collect();
+        assert_eq!(args, ["{my pic}", "{another pic}"]);
+    }
 
     fn units(picture_body: &str) -> String {
         let input = format!("\\begin{{tikzpicture}}\n{picture_body}\n\\end{{tikzpicture}}\n");

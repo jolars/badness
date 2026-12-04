@@ -16,7 +16,7 @@ use crate::parser::lexer::{ExplToggle, expl_toggle};
 use crate::parser::{LatexFlavor, parse_with_declarations, parse_with_flavor};
 use crate::semantic::expl3::{StatementMap, segment_expl_statements};
 use crate::semantic::signature::document_class_signatures;
-use crate::semantic::tikz::{standalone_prefix_end, statement_glue};
+use crate::semantic::tikz::{pic_argument_head, standalone_prefix_end, statement_glue};
 use crate::semantic::{
     ArgKind, ArgSpec, ArgumentDomain, CitationPlacement, ContentKind, DelimiterRole, MathClass,
     SignatureDb, Signatures, expl3, match_arg_slot, match_verbatim_arg_slot, math_atoms,
@@ -1339,6 +1339,13 @@ fn lower_node(node: &SyntaxNode, cx: LowerCtx<'_>) -> Ir {
             // stays on the residue path below (a width break would land content
             // off its margin - the same gate `lower_optional` carries).
             if matches!(cx.wrap, WrapMode::Reflow) && !doc_margin_opens_line(node, cx) {
+                if pic_argument_head(node).is_some_and(|head| {
+                    !cx.signatures.overrides_command(&head) && in_statement_body_env(&head, cx)
+                }) && let Some(ir) =
+                    lower_segmented_group(node, SyntaxKind::L_BRACE, SyntaxKind::R_BRACE, cx, true)
+                {
+                    return ir;
+                }
                 return lower_opaque_group(node, cx);
             }
             // Tier-2 residue (the non-`Reflow` modes and the margined-line
@@ -8635,11 +8642,9 @@ fn lower_column_spec_group(node: &SyntaxNode, cx: LowerCtx<'_>) -> Option<Ir> {
 /// opportunities, so a textual optional (`\item[red,green]`, a `\newcommand`
 /// default) can never gain a space that would be typeset.
 ///
-/// `{...}` reaches here only *through* that proof. A mandatory group is the ordinary
-/// home of typeset text, so the generic opaque lowering owns it by default; the
-/// keyval-family setters (`\pgfkeys`, `\tikzset`, `\lstset`, ...) opt in through the
-/// curated signature DB, and there segmenting at commas is the whole point - the
-/// alternative is reflowing a key list as prose, which wraps mid-key.
+/// A brace group uses this layout only with keyval proof. Curated signatures
+/// identify setters such as `\pgfkeys` and `\tikzset`. A recognized TikZ
+/// `\pic` header identifies its braced key list by position.
 ///
 /// A direct comment or blank line takes the indented block form
 /// ([`lower_bracketed`]). A forced break inside a child does the same for a

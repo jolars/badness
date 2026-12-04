@@ -1,0 +1,13 @@
+\begin{tikzpicture}
+  \pic at (0,0)
+    {my pic={a fairly long argument text that will need to wrap somewhere\\on
+      the line \textit{Y}-$\Delta$}{1}};%
+  \pic[rotate=45] {another pic={a fairly long argument text that will need to
+      wrap somewhere on the line}};
+  \pic (name) at (my node.center) [rotate={45}]
+    {another pic={a fairly long argument text that will need to wrap somewhere
+      on the line}};
+  \node at (0,0)
+    {a long text label with a few words that will need to wrap when it is
+      formatted};
+\end{tikzpicture}

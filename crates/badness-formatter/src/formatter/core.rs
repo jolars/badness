@@ -2326,7 +2326,7 @@ fn reflow_elements_checked(
     elements: impl Iterator<Item = SyntaxElement>,
     cx: LowerCtx<'_>,
     kind: ReflowKind,
-    mut probed_child: Option<(&SyntaxNode, Ir)>,
+    mut probed_child: Option<(SyntaxNode, Ir)>,
 ) -> (Ir, bool) {
     // Collect the stream for lookahead across newlines. Flatten inline prose
     // commands so their bodies reflow with their surroundings. Keep
@@ -2359,6 +2359,8 @@ fn reflow_elements_checked(
     // *flattened* stream so the verdict indices match the loop's.
     let unit_glue: Option<Vec<bool>> =
         (kind == ReflowKind::StatementInterior).then(|| statement_glue(&elements));
+    let hug_statement_groups = (structural || kind == ReflowKind::StatementInterior)
+        && !run_carries_doc_margin(&elements, cx);
 
     // Under `.dtx` prose reflow each segment is wrapped in a `% ` margin prefix and
     // the per-line `DOC_MARGIN` tokens are dropped; `None` otherwise.
@@ -2470,7 +2472,24 @@ fn reflow_elements_checked(
                     let prev_is_command = residue_applies && line_has_content && line_all_commands;
                     let next_is_command =
                         residue_applies && line_is_command_only(&elements, idx, cx);
-                    if kind == ReflowKind::Statement
+                    // A standalone braced loop can sit outside a STATEMENT.
+                    // Its body seam is width-owned even in the authored-line
+                    // fallback, so a break emitted there stays a soft gap.
+                    let before_loop_body = if structural
+                        && hug_statement_groups
+                        && let Some(node) = elements.get(idx).and_then(SyntaxElement::as_node)
+                        && is_foreach_body(node, cx)
+                        && !cx.suppressed(node.text_range())
+                        && !doc_margin_opens_line(node, cx)
+                    {
+                        let ir = lower_node(node, cx);
+                        let forced = ir.contains_forced_break();
+                        probed_child = Some((node.clone(), ir));
+                        forced
+                    } else {
+                        false
+                    };
+                    if (kind == ReflowKind::Statement && !before_loop_body)
                         || cx.wrap == WrapMode::Preserve
                         || cx.wrap == WrapMode::Semantic
                         || prev_is_command
@@ -2709,7 +2728,7 @@ fn reflow_elements_checked(
                     idx = last;
                     (ir, source)
                 } else {
-                    let ir = if probed_child.as_ref().is_some_and(|(node, _)| *node == child) {
+                    let ir = if probed_child.as_ref().is_some_and(|(node, _)| node == child) {
                         probed_child.take().expect("matched probed child").1
                     } else {
                         lower_node(child, cx)
@@ -2838,6 +2857,13 @@ fn reflow_elements_checked(
                         && line_has_content
                         && matches!(kind, ReflowKind::Prose | ReflowKind::ProseArg | ReflowKind::AlignmentBody)
                         && matches!(b.render, RunRender::Fill);
+                    let hugs_statement_group = hug_statement_groups
+                        && child.kind() == SyntaxKind::GROUP
+                        && child.last_token().is_some_and(|token| token.kind() == SyntaxKind::R_BRACE)
+                        && (!b.atom.is_empty() || !b.run.is_empty())
+                        && !cx.suppressed(child.text_range())
+                        && !doc_margin_opens_line(child, cx)
+                        && (kind == ReflowKind::StatementInterior || is_foreach_body(child, cx));
                     let rides_preceding_block = after_block
                         && !after_block_gap
                         && !after_block_closed
@@ -2849,6 +2875,12 @@ fn reflow_elements_checked(
                         // ordinary-node arms do below. Splitting it would create
                         // a TeX space token where the source had no gap.
                         b.append_to_last_line(ir);
+                    } else if hugs_statement_group {
+                        // Anchor the body to the rendered header line. If its opener
+                        // moves to a continuation line, that line supplies the indent.
+                        // The inner group lets the body wrap after a prefix-only fit.
+                        b.push_atom_piece(Ir::AlignLine(Ir::group(ir).into()), &source);
+                        b.end_hug_line();
                     } else if margin.is_none() && (!b.atom.is_empty() || hugs_preceding_prose) {
                         // A directly glued block (`\newcommand\cls@hook{%`) had no
                         // source break opportunity, so it extends the unbreakable
@@ -8040,7 +8072,7 @@ fn lower_bracketed(
     close: SyntaxKind,
     cx: LowerCtx<'_>,
     keyval: bool,
-    probed_child: Option<(&SyntaxNode, Ir)>,
+    probed_child: Option<(SyntaxNode, Ir)>,
     statement_body: Option<Ir>,
 ) -> Ir {
     let mut open_ir = Ir::Nil;
@@ -8361,10 +8393,10 @@ fn lower_opaque_group(node: &SyntaxNode, cx: LowerCtx<'_>) -> Ir {
                     // The block path lowers children in the same context.
                     // Reuse this IR so each enclosing group does not lower
                     // the entire forced-break subtree twice.
-                    return block(Some((&child, ir)));
+                    return block(Some((child, ir)));
                 }
                 if matches!(pending, Some((_, true))) {
-                    return block(Some((&child, ir)));
+                    return block(Some((child, ir)));
                 }
                 commit_gap(&mut atoms, &mut atom, &mut pending);
                 atom.push(ir);
@@ -9185,9 +9217,11 @@ fn command_is_block(command: &SyntaxNode, cx: LowerCtx<'_>) -> bool {
 
 /// Recognize the same literal loop header used for standalone TikZ statements.
 fn is_foreach_body(group: &SyntaxNode, cx: LowerCtx<'_>) -> bool {
-    if !group.parent().is_some_and(|parent| {
-        matches!(parent.kind(), SyntaxKind::PARAGRAPH | SyntaxKind::STATEMENT)
-    }) || !in_statement_body_env(group, cx)
+    if group.kind() != SyntaxKind::GROUP
+        || !group.parent().is_some_and(|parent| {
+            matches!(parent.kind(), SyntaxKind::PARAGRAPH | SyntaxKind::STATEMENT)
+        })
+        || !in_statement_body_env(group, cx)
     {
         return false;
     }

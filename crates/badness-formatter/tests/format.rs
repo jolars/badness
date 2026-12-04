@@ -1206,6 +1206,7 @@ const FIXTURES: &[(&str, WrapMode, usize)] = &[
     ("issue_276_tikz_conditional", WrapMode::Reflow, 80),
     ("issue_277_tikz_pic", WrapMode::Reflow, 80),
     ("issue_278_nested_tikz_paths", WrapMode::Reflow, 80),
+    ("issue_279_tikz_group_openers", WrapMode::Reflow, 80),
     ("issue_201_align_leading_label", WrapMode::Sentence, 80),
     ("issue_202_math_intertext", WrapMode::Preserve, 80),
     // A user-defined (unclassified) environment with a top-level `&` grid-aligns
@@ -2008,6 +2009,22 @@ fn formatter_fixtures_match_expected() {
             ..FormatStyle::default()
         };
         assert_fixture(name, style);
+    }
+}
+
+#[test]
+fn tikz_group_opener_wraps_when_its_line_exceeds_the_width() {
+    let inline =
+        "\\begin{axis}\n  \\addplot coordinates {%\n    (0,0) (1,1)%\n  };%\n\\end{axis}\n";
+    let wrapped = "\\begin{axis}\n  \\addplot coordinates\n    {%\n      (0,0) (1,1)%\n    };%\n\\end{axis}\n";
+    for (line_width, expected) in [(25, inline), (24, wrapped)] {
+        let style = FormatStyle {
+            line_width,
+            ..FormatStyle::default()
+        };
+        for input in [inline, wrapped] {
+            assert_eq!(format_with_style(input, style).unwrap(), expected);
+        }
     }
 }
 

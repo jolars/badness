@@ -157,7 +157,7 @@ pub(crate) struct Printer {
 struct Writer {
     out: String,
     col: usize,
-    pending_indent: usize,
+    line_indent: usize,
     needs_indent: bool,
 }
 
@@ -166,7 +166,7 @@ impl Writer {
         Self {
             out: String::new(),
             col: 0,
-            pending_indent: 0,
+            line_indent: 0,
             needs_indent: false,
         }
     }
@@ -177,7 +177,7 @@ impl Writer {
     fn current_col(&self) -> usize {
         self.col
             + if self.needs_indent {
-                self.pending_indent
+                self.line_indent
             } else {
                 0
             }
@@ -185,10 +185,10 @@ impl Writer {
 
     fn flush_indent(&mut self) {
         if self.needs_indent {
-            for _ in 0..self.pending_indent {
+            for _ in 0..self.line_indent {
                 self.out.push(' ');
             }
-            self.col += self.pending_indent;
+            self.col += self.line_indent;
             self.needs_indent = false;
         }
     }
@@ -232,11 +232,11 @@ impl Writer {
             Some(p) => {
                 self.out.push_str(p.line);
                 self.col = p.line.chars().count();
-                self.pending_indent = indent;
+                self.line_indent = indent;
                 self.needs_indent = indent > 0;
             }
             None => {
-                self.pending_indent = indent;
+                self.line_indent = indent;
                 self.needs_indent = true;
             }
         }
@@ -254,6 +254,7 @@ impl Writer {
             } else {
                 self.out.push('\n');
                 self.col = 0;
+                self.line_indent = 0;
                 self.needs_indent = false;
             }
             self.out.push_str(segment);
@@ -268,7 +269,7 @@ impl Writer {
     /// rule and never clobbers already-emitted content.
     fn write_column_zero(&mut self, s: &str) {
         self.needs_indent = false;
-        self.pending_indent = 0;
+        self.line_indent = 0;
         self.out.push_str(s);
         self.col += s.chars().count();
     }
@@ -341,6 +342,7 @@ impl Printer {
     ) -> String {
         let mut w = Writer::new();
         w.col = init_col;
+        w.line_indent = base_indent;
         let mut stack: Vec<Cmd<'_>> = vec![Cmd::Node {
             indent: base_indent,
             mode,
@@ -490,6 +492,14 @@ impl Printer {
                     let prefix_width = prefix.map_or(0, |active| active.line.chars().count());
                     stack.push(Cmd::Node {
                         indent: w.current_col().saturating_sub(prefix_width),
+                        mode,
+                        node: inner,
+                        prefix,
+                    });
+                }
+                Ir::AlignLine(inner) => {
+                    stack.push(Cmd::Node {
+                        indent: w.line_indent,
                         mode,
                         node: inner,
                         prefix,
@@ -1001,7 +1011,10 @@ impl Printer {
                     }
                 }
                 Ir::Concat(items) => stack.extend(items.iter().rev()),
-                Ir::Indent(inner) | Ir::Align(_, inner) | Ir::AlignCurrent(inner) => {
+                Ir::Indent(inner)
+                | Ir::Align(_, inner)
+                | Ir::AlignCurrent(inner)
+                | Ir::AlignLine(inner) => {
                     stack.push(inner);
                 }
                 Ir::BoundedAlign { aligned, .. } => stack.push(aligned),
@@ -1306,7 +1319,10 @@ impl Printer {
                         work.push((mode, verified, item));
                     }
                 }
-                Ir::Indent(inner) | Ir::Align(_, inner) | Ir::AlignCurrent(inner) => {
+                Ir::Indent(inner)
+                | Ir::Align(_, inner)
+                | Ir::AlignCurrent(inner)
+                | Ir::AlignLine(inner) => {
                     work.push((mode, verified, inner));
                 }
                 Ir::BoundedAlign {

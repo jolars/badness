@@ -1,8 +1,7 @@
 \begin{tikzpicture}
-  \foreach \x/\y in {0/1, 1/2}
-    {%
-      \draw (0,\x) -- (1,\y);%
-    }%
+  \foreach \x/\y in {0/1, 1/2} {%
+    \draw (0,\x) -- (1,\y);%
+  }%
   \draw (4,0) -- (4,1);%
   \tikzset{a/.pic={ \draw (0,0) -- (1,0); },}
   \pgfmathsetmacro{\r}{0}%

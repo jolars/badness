@@ -1,0 +1,20 @@
+\begin{figure}
+  \caption{%
+    Some caption text.%
+  }%
+\end{figure}
+\begin{tikzpicture}
+  \begin{axis}
+    \addplot coordinates {%
+      (0,0) (1,1)%
+    };%
+    \addplot coordinates
+      {%
+        (1,1) (2,2)%
+      };%
+  \end{axis}
+  \foreach \x in {1,2}
+  {%
+    \draw (\x,0) -- (\x,1);%
+  }%
+\end{tikzpicture}

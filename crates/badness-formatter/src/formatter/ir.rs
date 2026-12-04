@@ -48,6 +48,9 @@ pub(crate) enum Ir {
     /// after a variable-width inline prefix can hang its closer under its opener.
     /// Build via [`Ir::align_current`].
     AlignCurrent(Rc<Ir>),
+    /// Set continuation indentation to the indent of the rendered line that
+    /// holds the opener, including any hanging indent already on that line.
+    AlignLine(Rc<Ir>),
     /// A current-column-aware choice between an aligned layout and its base-indent
     /// fallback. In break mode, the aligned branch is used only when every
     /// continuation line it would render fits the configured width from the
@@ -507,9 +510,10 @@ impl Ir {
                 parts.iter().any(Ir::contains_forced_break)
             }
             Ir::PreferredFill(fill) => fill.atoms.iter().any(Ir::contains_forced_break),
-            Ir::Indent(inner) | Ir::Align(_, inner) | Ir::AlignCurrent(inner) => {
-                inner.contains_forced_break()
-            }
+            Ir::Indent(inner)
+            | Ir::Align(_, inner)
+            | Ir::AlignCurrent(inner)
+            | Ir::AlignLine(inner) => inner.contains_forced_break(),
             // Flat mode always chooses the aligned branch, so only that branch
             // can force an enclosing group open. The fallback is selected only
             // after the enclosing layout is already in break mode.

@@ -1,0 +1,30 @@
+\begin{tikzpicture}
+  \ifnum\x=0
+    \draw (0,0) -- (1,0);%
+  \else
+    \draw (0,0) -- (2,0);%
+  \fi
+  \node at (0,0) {};%
+\end{tikzpicture}
+
+\begin{tikzpicture}
+  % choose a path
+  \ifcase\x% use the first case
+    \draw (0,0) -- (1,0);
+  \or
+    \path (0,0) -- (2,0);
+  \else
+    \node at (0,0) {};
+  \fi% end of the conditional
+  \draw (0,0) -- (3,0);
+\end{tikzpicture}
+
+\begin{tikzpicture}
+  \iftrue
+    \draw (0,0) -- (1,0);
+  \fi
+\end{tikzpicture}
+
+\begin{tikzpicture}
+  \draw (0,0) -- \ifnum\x=0 (1,0) \else (2,0) \fi;
+\end{tikzpicture}

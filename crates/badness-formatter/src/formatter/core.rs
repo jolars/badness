@@ -5106,6 +5106,15 @@ fn lower_conditional(node: &SyntaxNode, cx: LowerCtx<'_>) -> Ir {
     if !cx.wraps_prose() {
         return generic();
     }
+    if cx.wrap == WrapMode::Reflow
+        && node
+            .parent()
+            .is_some_and(|p| p.kind() == SyntaxKind::PARAGRAPH)
+        && in_statement_body_env(node, cx)
+        && let Some(ir) = lower_path_conditional(node, cx)
+    {
+        return ir;
+    }
     let Some(reflow_interior) = conditional_interior_reflows(node) else {
         return generic();
     };
@@ -5150,6 +5159,68 @@ fn lower_conditional(node: &SyntaxNode, cx: LowerCtx<'_>) -> Ir {
         None => broken,
     };
     Ir::concat([leading, group])
+}
+
+/// Lay out a multiline conditional whose branches each contain a complete TikZ
+/// path. Keep the first authored line of each branch intact because the test's
+/// extent is unknown. The stream preserves that newline on every pass; only
+/// the indentation of the body after it changes.
+fn lower_path_conditional(node: &SyntaxNode, cx: LowerCtx<'_>) -> Option<Ir> {
+    if cx.in_dtx_doc_region
+        || contains_doc_margin(node, cx)
+        || cx
+            .suppressed
+            .iter()
+            .any(|r| r.intersect(node.text_range()).is_some())
+    {
+        return None;
+    }
+    let ConditionalParts {
+        leading,
+        branches,
+        closer,
+    } = split_conditional(node)?;
+    let mut parts = lower_element_stream(leading.into_iter(), cx);
+    for branch in branches {
+        let (elements, gap) = split_branch_gap(&branch);
+        if gap == Gap::Glued {
+            return None;
+        }
+        let line_end = elements
+            .iter()
+            .position(|e| e.kind() == SyntaxKind::NEWLINE)?;
+        let (header, body) = elements.split_at(line_end);
+        let mut content = body.iter().filter(|e| !is_trivia(e.kind()));
+        let head = content.next()?.as_node()?;
+        if !matches!(
+            command_name(head).as_deref(),
+            Some(
+                "draw"
+                    | "path"
+                    | "fill"
+                    | "filldraw"
+                    | "clip"
+                    | "shade"
+                    | "shadedraw"
+                    | "node"
+                    | "coordinate"
+            )
+        ) || !content
+            .next_back()
+            .and_then(SyntaxElement::as_token)
+            .is_some_and(|t| t.kind() == SyntaxKind::WORD && t.text().ends_with(';'))
+        {
+            return None;
+        }
+        parts.extend(lower_element_stream(header.iter().cloned(), cx));
+        parts.push(Ir::indent(Ir::concat(lower_element_stream(
+            body.iter().cloned(),
+            cx,
+        ))));
+        parts.push(Ir::hard_line());
+    }
+    parts.push(lower_node(&closer, cx));
+    Some(Ir::concat(parts))
 }
 
 /// The one-line candidate for [`lower_conditional`]: every branch collapsed to a
@@ -9178,7 +9249,7 @@ fn lower_statement_parts(mut elements: &[SyntaxElement], cx: LowerCtx<'_>) -> Ir
         while let Some((prefix, rest)) = statement_command_comment_boundaries(elements, cx)
             .find_map(|start| split_standalone_statement(elements, start, cx))
         {
-            parts.push(lower_statement_part(prefix, cx));
+            parts.push(prefix);
             elements = rest;
         }
     }
@@ -9193,8 +9264,16 @@ fn split_standalone_statement<'a>(
     elements: &'a [SyntaxElement],
     start: usize,
     cx: LowerCtx<'_>,
-) -> Option<(&'a [SyntaxElement], &'a [SyntaxElement])> {
-    let end = start + standalone_prefix_end(&elements[start..])?;
+) -> Option<(Ir, &'a [SyntaxElement])> {
+    let conditional = elements
+        .first()
+        .and_then(SyntaxElement::as_node)
+        .filter(|node| start == 0 && node.kind() == SyntaxKind::CONDITIONAL);
+    let end = if conditional.is_some() {
+        0
+    } else {
+        start + standalone_prefix_end(&elements[start..])?
+    };
     let tail = &elements[end + 1..];
     let inline_gap = tail
         .iter()
@@ -9203,15 +9282,30 @@ fn split_standalone_statement<'a>(
     let trailing_comment = tail
         .get(inline_gap)
         .is_some_and(|element| element.kind() == SyntaxKind::COMMENT);
-    let prefix_len = end + 1 + if trailing_comment { inline_gap + 1 } else { 0 };
-    let rest = &elements[prefix_len..];
+    let comment_len = if trailing_comment { inline_gap + 1 } else { 0 };
+    let (comment, rest) = tail.split_at(comment_len);
     let gap = rest
         .iter()
         .take_while(|element| is_collapsible_trivia(element.kind()))
         .count();
     let next = rest.get(gap)?;
-    (gap > 0 && next.kind() == SyntaxKind::COMMAND && !cx.suppressed(next.text_range()))
-        .then_some((&elements[..prefix_len], &rest[gap..]))
+    if gap == 0 || next.kind() != SyntaxKind::COMMAND || cx.suppressed(next.text_range()) {
+        return None;
+    }
+    let prefix = if let Some(node) = conditional {
+        if comment
+            .iter()
+            .chain(&rest[..gap])
+            .any(|element| cx.suppressed(element.text_range()))
+        {
+            return None;
+        }
+        let ir = lower_path_conditional(node, cx)?;
+        Ir::concat(std::iter::once(ir).chain(lower_element_stream(comment.iter().cloned(), cx)))
+    } else {
+        lower_statement_part(&elements[..end + 1 + comment_len], cx)
+    };
+    Some((prefix, &rest[gap..]))
 }
 
 /// The start of the statement and the end of each leading comment-terminated

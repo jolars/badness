@@ -226,16 +226,20 @@ impl Parser<'_> {
     /// the way a gate batch settles every opener its scan passes. The build
     /// recycles the superseded table's map: its pairings are stale, its
     /// allocation is not ([`Parser::gated_closer`]).
-    fn matching_brace(&self, open: usize) -> Option<usize> {
-        if let Some(table) = self.brace_matches.borrow().as_ref()
-            && table.plain_braces == self.plain_braces_version
+    pub(super) fn matching_brace(&self, open: usize) -> Option<usize> {
+        let (cache, version) = if self.macrocode_end.is_some() {
+            (&self.macrocode_brace_matches, self.plain_braces_version)
+        } else {
+            (&self.brace_matches, 0)
+        };
+        if let Some(table) = cache.borrow().as_ref()
+            && table.plain_braces == version
             && table.macrocode_end == self.macrocode_end
             && open >= table.from
         {
             return table.ends.get(&open).copied();
         }
-        let mut ends = self
-            .brace_matches
+        let mut ends = cache
             .borrow_mut()
             .take()
             .map_or_else(HashMap::new, |stale| {
@@ -259,8 +263,8 @@ impl Parser<'_> {
             }
         }
         let answer = ends.get(&open).copied();
-        *self.brace_matches.borrow_mut() = Some(BraceMatches {
-            plain_braces: self.plain_braces_version,
+        *cache.borrow_mut() = Some(BraceMatches {
+            plain_braces: version,
             macrocode_end: self.macrocode_end,
             from: open,
             ends,

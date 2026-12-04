@@ -69,7 +69,7 @@ impl Rule for UnclosedMathDelimiter {
     fn check(&self, el: &SyntaxElement, ctx: &RuleContext<'_>, sink: &mut Vec<Diagnostic>) {
         match el {
             // A `$` not wrapped in its `INLINE_MATH`/`DISPLAY_MATH` node was
-            // demoted (`dollar_closes` found no reachable closer).
+            // demoted because the dollar gate found no reachable closer.
             SyntaxElement::Token(tok) if tok.kind() == SyntaxKind::DOLLAR => {
                 let Some(parent) = tok.parent() else { return };
                 if is_math_wrapper(parent.kind()) {

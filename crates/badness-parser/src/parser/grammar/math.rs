@@ -15,12 +15,12 @@ impl Parser<'_> {
     /// Inline `$ ... $` or display `$$ ... $$` math. The body's atoms are wrapped in
     /// a `MATH` node (the delimiters stay direct children of the math node); the
     /// atoms themselves are parsed in math mode (see [`Self::math_element`]).
-    /// Entry is gated by [`Self::dollar_closes`]: the caller has already
-    /// verified a closer is reachable, so the unclosed-math recovery paths
-    /// below fire only for shapes the gate scan cannot see (they remain as
+    /// The caller has already verified a reachable closer via
+    /// [`Self::dollar_closer`] or a whole empty option value via
+    /// [`Self::record_empty_option_math`], so the unclosed-math recovery paths
+    /// below fire only for shapes the lookahead cannot see (they remain as
     /// belt-and-braces recovery, never the expected path).
-    pub(super) fn dollar_math(&mut self) {
-        let display = self.nth_kind(1) == Some(SyntaxKind::DOLLAR);
+    pub(super) fn dollar_math(&mut self, display: bool) {
         let (kind, label) = if display {
             (SyntaxKind::DISPLAY_MATH, "$$")
         } else {

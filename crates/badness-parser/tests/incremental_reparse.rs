@@ -82,6 +82,10 @@ const HAZARD_SNIPPETS: &[&str] = &[
     "α",
     "\\",
     "{",
+    // Key value punctuation can distinguish adjacent empty inline math from
+    // a display or an ordinary inline region inside bracket lists.
+    r"\draw to[l=$R_1$, i=$$, v=$$]",
+    r"\draw to[i=$$x$$]",
 ];
 
 /// Scale the generated edits with `BADNESS_REPARSE_FUZZ_ITERS` so extended

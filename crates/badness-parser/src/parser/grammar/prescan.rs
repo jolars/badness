@@ -34,6 +34,7 @@ pub(super) struct PreScan {
     pub(super) last_r_brace: Option<usize>,
     pub(super) last_fi: Option<usize>,
     pub(super) last_dollar: Option<usize>,
+    pub(super) last_double_dollar: Option<usize>,
 }
 
 impl PreScan {
@@ -76,6 +77,7 @@ impl PreScan {
         let mut last_r_brace = None;
         let mut last_fi = None;
         let mut last_dollar = None;
+        let mut last_double_dollar = None;
         // `.dtx` doc-margin lines, as `(first DOC_MARGIN on the line, the line's
         // terminating NEWLINE)`. Only a line that carries a margin is recorded,
         // so this stays empty -- and allocation-free -- for every non-`.dtx` file.
@@ -102,7 +104,12 @@ impl PreScan {
                 }
                 SyntaxKind::R_BRACKET => last_r_bracket = Some(i),
                 SyntaxKind::R_BRACE => last_r_brace = Some(i),
-                SyntaxKind::DOLLAR => last_dollar = Some(i),
+                SyntaxKind::DOLLAR => {
+                    if last_dollar.is_some_and(|previous| previous + 1 == i) {
+                        last_double_dollar = last_dollar;
+                    }
+                    last_dollar = Some(i);
+                }
                 SyntaxKind::CONTROL_SYMBOL => match t.text.as_str() {
                     "\\]" => last_display_math_closer = Some(i),
                     "\\)" => last_inline_math_closer = Some(i),
@@ -223,6 +230,7 @@ impl PreScan {
             last_r_brace,
             last_fi,
             last_dollar,
+            last_double_dollar,
         }
     }
 }

@@ -1350,6 +1350,32 @@ fn assert_fix_is_correct(input: &str) {
 #[test]
 fn dollar_display_fix_rewrites_to_bracket_form() {
     assert_eq!(fix_to_fixpoint("$$x = y$$\n"), "\\[x = y\\]\n");
+    assert_eq!(fix_to_fixpoint("$$a[0] + b[1]$$\n"), "\\[a[0] + b[1]\\]\n");
+}
+
+#[test]
+fn empty_option_labels_are_silent_and_stay_byte_identical_under_fix() {
+    for src in [
+        include_str!("../crates/badness-parser/tests/corpus/circuitikz_empty_math.tex"),
+        r"\foo[$$]\foo[$$]",
+        r"\draw (0,0) to[short, i=$$] (1,0);",
+        r"\draw (0,0) to[short, i=$$, color=red] (1,0); \draw (0,1) to[short, i=$$] (1,1);",
+        r"\draw (0,0) to[R, l=$R_1$, i=$$] (1,0); \draw (0,1) to[R, i=$$, l=$R_2$] (1,1);",
+    ] {
+        let findings = lint(src);
+        assert!(findings.is_empty(), "{src}: {findings:?}");
+        assert_eq!(fix_to_fixpoint(src), src);
+    }
+}
+
+#[test]
+fn bracketed_prose_keeps_real_display_delimiters_paired() {
+    for prefix in ["Result", "Go to", r"\draw (0,0) -- (1,1); Go to"] {
+        assert_eq!(
+            fix_to_fixpoint(&format!("{{{prefix} [i=$$]x$$] and $$y$$.}}")),
+            format!(r"{{{prefix} [i=\[]x\]] and \[y\].}}")
+        );
+    }
 }
 
 #[test]

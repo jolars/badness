@@ -15,7 +15,7 @@
 use rowan::{TextRange, TextSize};
 
 use crate::parser::core::parse_fragment_with_ctx;
-use crate::syntax::{SyntaxKind, SyntaxNode, SyntaxToken};
+use crate::syntax::{SyntaxKind, SyntaxNode, SyntaxToken, is_trivia};
 
 use super::leaf::context_admits;
 use super::region::replaced_errors;
@@ -54,6 +54,19 @@ pub(super) fn reparse_math(
     let start = usize::from(target_range.start());
     let end = usize::from(target_range.end());
     let old = base.text.get(start..end)?;
+    // A bracket probe outside the fragment can inspect math along with empty
+    // values elsewhere in its list. An edit that can change its lexical
+    // anchors needs the enclosing parse when a pair can end an option value.
+    let anchors = ['$', '{', '}', '[', ']', '\n', '\r'];
+    if (edit.insert.contains(anchors)
+        || base.text[edit.range.clone()].contains(anchors)
+        || old.contains(['\n', '\r']))
+        && base.text[..end].contains('[')
+        && base.text[start..].contains(']')
+        && (dollars_can_end_option(base.text) || dollars_can_end_option(new_text))
+    {
+        return None;
+    }
     let local = Edit {
         range: edit.range.start.checked_sub(start)?..edit.range.end.checked_sub(start)?,
         insert: edit.insert.clone(),
@@ -73,12 +86,61 @@ pub(super) fn reparse_math(
 
     let parsed = parse_fragment_with_ctx(&new, base.ctx, base.config, base.implicit_expl);
     let replacement = full_span_container(&parsed.syntax(), target.kind(), new.len())?;
-    if !right_boundary_holds(base, &target, &new, &replacement) {
+    if display_could_start_empty_option(&replacement)
+        || !right_boundary_holds(base, &target, &new, &replacement)
+    {
         return None;
     }
     let errors = replaced_errors(base.errors, target_range, &parsed.errors, edit)?;
     let green = target.replace_with(replacement.green().to_owned());
     finish(green, errors, ReparseTier::Math, base, new_text)
+}
+
+/// A necessary source shape for the bracket probe. Blank lines are allowed
+/// in this check. The real probe settles their meaning in context.
+fn dollars_can_end_option(text: &str) -> bool {
+    // Limit trivia lookahead for each pair, including pairs in comments.
+    // Reaching the limit leaves the bracket probe unproved.
+    const MAX_SUFFIX_BYTES: usize = 256;
+    let bytes = text.as_bytes();
+    bytes.windows(3).enumerate().any(|(at, window)| {
+        if window[..2] != *b"$$" || window[2] == b'$' {
+            return false;
+        }
+        let suffix = &bytes[at + 2..];
+        let limit = suffix.len().min(MAX_SUFFIX_BYTES);
+        let truncated = limit < suffix.len();
+        let mut after = suffix[..limit].trim_ascii_start();
+        while after.first() == Some(&b'%') {
+            let Some(line_end) = after.iter().position(|byte| matches!(byte, b'\n' | b'\r')) else {
+                return truncated;
+            };
+            after = after[line_end..].trim_ascii_start();
+        }
+        matches!(after.first(), Some(b']' | b',')) || (after.is_empty() && truncated)
+    })
+}
+
+/// An isolated `$$...$$` parse cannot see the bracket or assignment before
+/// its opener. If its body starts with a field boundary, the full parser
+/// might take the first pair as an entire empty value.
+fn display_could_start_empty_option(node: &SyntaxNode) -> bool {
+    node.kind() == SyntaxKind::DISPLAY_MATH
+        && node
+            .first_token()
+            .is_some_and(|token| token.kind() == SyntaxKind::DOLLAR)
+        && node
+            .children()
+            .find(|child| child.kind() == SyntaxKind::MATH)
+            .and_then(|body| {
+                body.descendants_with_tokens()
+                    .filter_map(|element| element.into_token())
+                    .find(|token| !is_trivia(token.kind()))
+            })
+            .is_some_and(|token| {
+                token.kind() == SyntaxKind::R_BRACKET
+                    || (token.kind() == SyntaxKind::WORD && token.text().starts_with(','))
+            })
 }
 
 /// Choose the outermost delimiter-bearing math node that contains the edit.
@@ -307,6 +369,22 @@ mod tests {
 
         let nested = "\\[\n\\begin{matrix}\n0_a\n\\end{matrix}\n\\]\n";
         assert_refuses(nested, insert_after(nested, "a", "}"));
+    }
+
+    #[test]
+    fn refuses_display_body_that_can_become_two_empty_options() {
+        let text = "\\draw to[i=$$x$$]";
+        let x = text.find('x').unwrap();
+        assert_refuses(text, edit(x..x + 1, ",v="));
+    }
+
+    #[test]
+    fn refuses_inline_math_edits_that_can_change_sibling_options() {
+        let text = r"\draw to[R,i=$$,l=$\begin{aligned}
+\mystring x
+\end{aligned}$,v=$$]";
+        let at = text.find("x\n").unwrap();
+        assert_refuses(text, edit(at..at, "$"));
     }
 
     #[test]

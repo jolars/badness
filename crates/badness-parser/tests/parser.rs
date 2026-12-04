@@ -1910,6 +1910,58 @@ fn dollar_math_still_pairs_across_groups_and_environments() {
 }
 
 #[test]
+fn circuitikz_empty_current_labels_stay_inside_their_options() {
+    insta::assert_snapshot!(tree(include_str!("corpus/circuitikz_empty_math.tex")));
+}
+
+#[test]
+fn empty_option_math_has_a_complete_bracket_and_value() {
+    for (input, expected) in [
+        (r"\foo [$$]\foo[$$]", vec!["$$", "$$"]),
+        (r"\draw to[short, x={a[b]}, i = $$, v=$$]", vec!["$$", "$$"]),
+        (
+            r"\draw to[l=$R_1$, i=$$, a=$x$]",
+            vec!["$R_1$", "$$", "$x$"],
+        ),
+        (
+            "\\draw to[short, i = % label\n $$ % end label\n ]",
+            vec!["$$"],
+        ),
+        (r"before [$$]a,b[$$ after", vec!["$$]a,b[$$"]),
+        (r"\draw to[i=$$a[0] + b[1]$$]", vec!["$$a[0] + b[1]$$"]),
+        (r"\draw to[i=$$,v=$$", vec!["$$,v=$$"]),
+        (r"$$a[0] + b[1]$$", vec!["$$a[0] + b[1]$$"]),
+    ] {
+        let parsed = parse(input);
+        assert_eq!(parsed.syntax().to_string(), input, "losslessness");
+        assert!(parsed.errors.is_empty(), "{input}: {:?}", parsed.errors);
+        let regions: Vec<_> = parsed
+            .syntax()
+            .descendants()
+            .filter(|node| {
+                matches!(
+                    node.kind(),
+                    SyntaxKind::INLINE_MATH | SyntaxKind::DISPLAY_MATH
+                )
+            })
+            .map(|node| (node.kind(), node.text().to_string()))
+            .collect();
+        let expected: Vec<_> = expected
+            .into_iter()
+            .map(|source| {
+                let kind = if source.starts_with("$$") && source.len() > 2 {
+                    SyntaxKind::DISPLAY_MATH
+                } else {
+                    SyntaxKind::INLINE_MATH
+                };
+                (kind, source.to_owned())
+            })
+            .collect();
+        assert_eq!(regions, expected, "{input}");
+    }
+}
+
+#[test]
 fn def_control_symbol_name_is_plain() {
     // `\def`-family name isolation (smoke-test issue #65): the control symbol
     // after `\def` is the sequence being defined, not syntax -- `\[` is no
@@ -1978,7 +2030,7 @@ fn unclosed_delim_math_before_paragraph_break_stays_plain() {
 
 #[test]
 fn dollar_math_pairs_across_a_blank_line_inside_a_nested_environment() {
-    // The `$$` twin of issue #70: `dollar_closes` mirrors the same anchors.
+    // The `$$` twin of issue #70: `dollar_closer` mirrors the same anchors.
     insta::assert_snapshot!(tree(
         "$$\n\\begin{tikzpicture}\na\n\nb\n\\end{tikzpicture}\n$$"
     ));

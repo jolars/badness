@@ -16,7 +16,7 @@
 use rowan::{GreenToken, NodeOrToken, TextRange, TextSize};
 
 use crate::parser::lexer::lex_with;
-use crate::syntax::{SyntaxKind, SyntaxNode, SyntaxToken};
+use crate::syntax::{SyntaxKind, SyntaxNode, SyntaxToken, is_trivia};
 
 use super::leaf::{Context, context_admits, shifted_errors, text_reads_are_inert};
 use super::{Edit, ReparseBase, ReparseTier, Reparsed, finish};
@@ -106,6 +106,10 @@ fn try_leaf(
         return None;
     }
 
+    if leaf.kind() == SyntaxKind::WORD && changes_option_probe(base, leaf, old, &new_leaf) {
+        return None;
+    }
+
     if leaf.kind() == SyntaxKind::WORD && word_needs_math_proof(leaf, ctx) {
         // Preserve the non-math text-read guards (`*`, statement `;`, and the
         // backslash lookahead), then prove math's additional per-scalar slicing.
@@ -138,6 +142,50 @@ fn try_leaf(
     let errors = shifted_errors(base.errors, leaf.text_range(), edit)?;
     let green = leaf.replace_with(GreenToken::new(leaf.kind().into(), &new_leaf));
     finish(green, errors, ReparseTier::Token, base, new_text)
+}
+
+/// Check the lexical neighbors read by the empty-option probe. Use offsets
+/// because Rowan's sibling walk can stop at the zero-width body in `$$`.
+fn changes_option_probe(base: &ReparseBase<'_>, leaf: &SyntaxToken, old: &str, new: &str) -> bool {
+    let equals = old.ends_with('=') != new.ends_with('=');
+    let comma = old.starts_with(',') != new.starts_with(',');
+    if !equals && !comma {
+        return false;
+    }
+
+    let root = base.syntax();
+    let neighbor = |mut at: TextSize, before: bool| loop {
+        let tokens = root.token_at_offset(at);
+        let token = if before {
+            tokens
+                .left_biased()
+                .filter(|token| token.text_range().start() < at)
+        } else {
+            tokens
+                .right_biased()
+                .filter(|token| token.text_range().end() > at)
+        }?;
+        if !is_trivia(token.kind())
+            && !matches!(token.kind(), SyntaxKind::DOC_MARGIN | SyntaxKind::GUARD)
+        {
+            break Some(token);
+        }
+        at = if before {
+            token.text_range().start()
+        } else {
+            token.text_range().end()
+        };
+    };
+    equals
+        && neighbor(leaf.text_range().end(), false).is_some_and(|token| {
+            token.kind() == SyntaxKind::DOLLAR
+                && base.text[usize::from(token.text_range().start())..].starts_with("$$")
+        })
+        || comma
+            && neighbor(leaf.text_range().start(), true).is_some_and(|token| {
+                token.kind() == SyntaxKind::DOLLAR
+                    && base.text[..usize::from(token.text_range().end())].ends_with("$$")
+            })
 }
 
 /// Whether the CST shows that this word participates in math's per-scalar
@@ -432,6 +480,15 @@ mod tests {
     fn refuses_an_edit_that_carries_a_newline() {
         assert_refuses("Some ordinary prose.\n", edit(5..5, "\n"));
         assert_refuses("Some ordinary prose.\n", edit(5..5, "\r\n"));
+    }
+
+    #[test]
+    fn refuses_edits_to_empty_option_value_boundaries() {
+        let text = "\\draw to[i=$$,v=$$];";
+        assert_refuses(text, replace_needle(text, "i=", "i+"));
+        assert_refuses(text, replace_needle(text, ",v=", "+v="));
+        let text = "Before ,value after";
+        assert_splices(text, replace_needle(text, ",", "+"));
     }
 
     #[test]

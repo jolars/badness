@@ -5516,3 +5516,13 @@ fn xymatrix_layout_is_stable_inside_nested_opaque_groups() {
     assert!(output.contains("A & B"));
     assert_format_invariants(&input);
 }
+
+#[test]
+fn empty_inline_option_preserves_adjacent_dollars() {
+    for input in ["\\checkdollars[$$]\n", "\\checkdollars[$ $]\n"] {
+        assert_eq!(
+            format_with_style(input, FormatStyle::default()).unwrap(),
+            input
+        );
+    }
+}

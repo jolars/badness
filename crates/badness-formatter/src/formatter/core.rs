@@ -9959,8 +9959,8 @@ fn is_tikz_calc_coordinate(node: &SyntaxNode) -> bool {
 /// tokens are direct children of the math node and are emitted verbatim; the
 /// `MATH` child (the body) is formatted by [`lower_math_body`].
 fn lower_math(node: &SyntaxNode, cx: LowerCtx<'_>) -> Ir {
-    // TeX reads adjacent dollar tokens as a display opener. Keep a space
-    // even when lowering a body with no math atoms.
+    // A spaced, empty inline body needs a space to keep its delimiters
+    // separate. An empty option can already have adjacent delimiters.
     if node.kind() == SyntaxKind::INLINE_MATH
         && node
             .first_token()
@@ -9969,9 +9969,10 @@ fn lower_math(node: &SyntaxNode, cx: LowerCtx<'_>) -> Ir {
             .children()
             .find(|child| child.kind() == SyntaxKind::MATH)
             .is_some_and(|body| {
-                body.children_with_tokens().all(|element| {
-                    matches!(element.kind(), SyntaxKind::WHITESPACE | SyntaxKind::NEWLINE)
-                })
+                !body.text_range().is_empty()
+                    && body.children_with_tokens().all(|element| {
+                        matches!(element.kind(), SyntaxKind::WHITESPACE | SyntaxKind::NEWLINE)
+                    })
             })
     {
         return Ir::verbatim("$ $");

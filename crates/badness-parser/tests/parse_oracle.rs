@@ -36,6 +36,10 @@ const TEXLAB_KNOWN_DIVERGENT: &[&str] = &[
     // Badness models that TeX syntax, while texlab lets the apparent math span
     // swallow the replacement body and following definition (issue #129).
     "def_dollar_delimiter.tex",
+    // Both current labels are complete empty inline math values. texlab opens
+    // display math inside them and reports errors in the intervening TikZ path.
+    // LuaLaTeX accepts the original document (issue #272).
+    "circuitikz_empty_math.tex",
     // ltxdockit's `ltxexample`/`ltxcode` are curated verbatim-body envs (issue
     // #98); their bodies quote whole documents, so the `\begin{document}` and
     // stray `}` inside are data for badness, an unclosed env and an unmatched

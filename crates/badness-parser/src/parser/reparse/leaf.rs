@@ -187,8 +187,8 @@ pub(super) fn text_reads_are_inert(kind: SyntaxKind, old: &str, new: &str, ctx: 
     }
 }
 
-/// [`text_reads_are_inert`] for a `WORD`, which the grammar branches on in three
-/// places.
+/// [`text_reads_are_inert`] for a `WORD`, which the grammar branches on for
+/// structural punctuation and math's virtual atom boundaries.
 fn word_reads_are_inert(old: &str, new: &str, ctx: Context) -> bool {
     // `parse_block`'s statement run loop: a top-level `;`-carrying `WORD` ends a
     // picture-body statement. Only *whether* the token carries one is read, so a
@@ -305,6 +305,11 @@ mod tests {
     use Verdict::*;
 
     const TEXT_READS: &[(&str, Verdict)] = &[
+        ("self.text(),", ControlSequence),
+        (
+            "SyntaxKind::WORD if self.in_path_statement && self.text().contains(';') => {",
+            Guarded("the `;` presence ban, gated on `WORD`"),
+        ),
         (
             "&& P::MATH_ANCHOR.anchors(t.text.as_str()) =>",
             ControlSequence,
@@ -313,6 +318,14 @@ mod tests {
         (
             "let end = self.tokens[idx].text.len();",
             Guarded("math WORD slicing, guarded by the token tier's structural proof"),
+        ),
+        (
+            "&& self.tokens[previous].text.ends_with('=');",
+            Guarded("token tier checks a following adjacent dollar pair"),
+        ),
+        (
+            "&& self.tokens[next.next].text.starts_with(',');",
+            Guarded("token tier checks a preceding adjacent dollar pair"),
         ),
         (
             "let last = self.tokens[idx].text[start..end]",

@@ -244,6 +244,10 @@ struct Parser<'t> {
     /// Pre-scanned once because a false opener can otherwise pair with a later
     /// definition's delimiter and swallow both bodies (issue #129).
     def_parameter_dollars: std::collections::HashSet<usize>,
+    /// Adjacent dollar pairs occupying a whole bracket argument or key value.
+    /// The bracket probe records them before the element walk can mistake them
+    /// for the opener of a display spanning two options.
+    empty_option_dollars: std::collections::HashSet<usize>,
     /// Token indices of *environment-alias openers* -- bare control words whose
     /// definition body is exactly `\begin{X}` -- mapped to the target environment
     /// `X` (issue #109). Pre-scanned in [`Self::new`] for the same reason as
@@ -302,9 +306,11 @@ struct Parser<'t> {
     last_r_brace: Option<usize>,
     /// Last `\fi`-flavored flow word -- bounds [`Self::conditional_closer`].
     last_fi: Option<usize>,
-    /// Last `$`, which bounds [`Self::dollar_closes`] when there is a dollar-free
+    /// Last `$`, which bounds [`Self::dollar_closer`] when there is a dollar-free
     /// tail. Openers and closers share the same token kind.
     last_dollar: Option<usize>,
+    /// First token of the last adjacent dollar pair, bounding the option probe.
+    last_double_dollar: Option<usize>,
     /// Conditional gate verdicts keyed by the walk state at the time of the
     /// scan. One batch suffices because the walk visits openers in order.
     conditional_batch: std::cell::RefCell<Option<GateBatch>>,
@@ -338,6 +344,8 @@ struct Parser<'t> {
     /// rather than verdicts -- but the same trade for the same reason: nested
     /// call sites ask about spans their enclosing ones already covered.
     brace_matches: std::cell::RefCell<Option<expl3::BraceMatches>>,
+    /// Keep code-chunk pairings from evicting the ordinary document table.
+    macrocode_brace_matches: std::cell::RefCell<Option<expl3::BraceMatches>>,
     /// Token index of the alias closer bounding the environment body currently
     /// being parsed, if any. Saved and restored around the body in
     /// [`Self::alias_environment`]. An alias environment has no `\end{...}` to stop
@@ -354,6 +362,8 @@ struct Parser<'t> {
     /// back on -- and never inherited by a `group()`/`conditional()` element
     /// loop, which is what keeps recognition to the body's own top level.
     in_statement_body: bool,
+    /// A literal TikZ path command has opened a statement in this text scope.
+    in_path_statement: bool,
 }
 
 impl<'t> Parser<'t> {
@@ -380,6 +390,7 @@ impl<'t> Parser<'t> {
             doc_margin_lines: pre.doc_margin_lines,
             conditional_openers: pre.conditional_openers,
             def_parameter_dollars: pre.def_parameter_dollars,
+            empty_option_dollars: std::collections::HashSet::new(),
             last_alias_closer: pre
                 .alias_closers
                 .keys()
@@ -393,6 +404,7 @@ impl<'t> Parser<'t> {
             last_r_brace: pre.last_r_brace,
             last_fi: pre.last_fi,
             last_dollar: pre.last_dollar,
+            last_double_dollar: pre.last_double_dollar,
             conditional_batch: std::cell::RefCell::new(None),
             #[cfg(test)]
             scan_work: std::cell::Cell::new(0),
@@ -406,8 +418,10 @@ impl<'t> Parser<'t> {
             long_text_bracket_batch: std::cell::RefCell::new(None),
             math_bracket_batch: std::cell::RefCell::new(None),
             brace_matches: std::cell::RefCell::new(None),
+            macrocode_brace_matches: std::cell::RefCell::new(None),
             alias_end: None,
             in_statement_body: false,
+            in_path_statement: false,
         }
     }
 
@@ -767,7 +781,9 @@ impl<'t> Parser<'t> {
     /// (and any trailing trivia) sits between paragraphs as direct children of
     /// the enclosing node, not inside a paragraph.
     fn parse_block(&mut self, block: Block) {
+        let saved_path = std::mem::take(&mut self.in_path_statement);
         loop {
+            self.in_path_statement = false;
             if self.at_block_end(block) {
                 break;
             }
@@ -865,6 +881,7 @@ impl<'t> Parser<'t> {
                 self.close(paragraph);
             }
         }
+        self.in_path_statement = saved_path;
     }
 
     fn at_block_end(&self, block: Block) -> bool {
@@ -945,6 +962,18 @@ impl<'t> Parser<'t> {
         match k {
             k if Self::is_trivia(k) => self.bump(),
             SyntaxKind::CONTROL_WORD => {
+                if matches!(
+                    self.text(),
+                    r"\draw"
+                        | r"\path"
+                        | r"\fill"
+                        | r"\filldraw"
+                        | r"\clip"
+                        | r"\shade"
+                        | r"\shadedraw"
+                ) {
+                    self.in_path_statement = true;
+                }
                 // Inside a definition body or an expl3 region, `\begin`/`\end`
                 // are plain commands: the two need not balance within one group
                 // (issues #45/#60), so neither opens an environment nor is
@@ -1062,8 +1091,9 @@ impl<'t> Parser<'t> {
                     return;
                 }
                 let display = self.nth_kind(1) == Some(SyntaxKind::DOLLAR);
-                if self.dollar_closes(self.pos, display) {
-                    self.dollar_math();
+                let empty_option = display && self.empty_option_dollars.contains(&self.pos);
+                if empty_option || self.dollar_closer(self.pos, display).is_some() {
+                    self.dollar_math(display && !empty_option);
                 } else {
                     // No reachable closer: this dollar is macro-code data
                     // (`>{$}`, `{ $ }`), not a math delimiter -- an ordinary
@@ -1072,7 +1102,15 @@ impl<'t> Parser<'t> {
                     self.bump();
                 }
             }
-            // WORD, brackets, & # ^ _ ~, ERROR: ordinary tokens in text mode.
+            SyntaxKind::L_BRACKET => {
+                self.record_empty_option_math(false);
+                self.bump();
+            }
+            SyntaxKind::WORD if self.in_path_statement && self.text().contains(';') => {
+                self.in_path_statement = false;
+                self.bump();
+            }
+            // WORD, closing brackets, & # ^ _ ~, ERROR: ordinary tokens in text mode.
             _ => self.bump(),
         }
     }
@@ -1348,6 +1386,7 @@ impl<'t> Parser<'t> {
         let group = self.open(SyntaxKind::GROUP);
         self.bump(); // {
         self.group_opens.push(self.pos - 1);
+        let saved_path = std::mem::take(&mut self.in_path_statement);
         loop {
             match self.kind() {
                 None => {
@@ -1364,6 +1403,7 @@ impl<'t> Parser<'t> {
                 },
             }
         }
+        self.in_path_statement = saved_path;
         self.group_opens.pop();
         self.close(group);
     }
@@ -1381,9 +1421,13 @@ impl<'t> Parser<'t> {
 
     fn argument_optional(&mut self, domain: ArgumentDomain, allow_paragraphs: bool) {
         debug_assert_eq!(self.kind(), Some(SyntaxKind::L_BRACKET));
+        if domain != ArgumentDomain::Math {
+            self.record_empty_option_math(true);
+        }
         let opener = self.token_span(self.pos);
         let optional = self.open(SyntaxKind::OPTIONAL);
         self.bump(); // [
+        let saved_path = std::mem::take(&mut self.in_path_statement);
         loop {
             match self.kind() {
                 None => {
@@ -1424,6 +1468,7 @@ impl<'t> Parser<'t> {
                 }
             }
         }
+        self.in_path_statement = saved_path;
         self.close(optional);
     }
 

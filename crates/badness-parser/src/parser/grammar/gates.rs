@@ -4,7 +4,7 @@
 //! state. The grammar queries these gates without depending on their policies
 //! or cache internals. Linearity tests count token visits across all scans.
 
-use super::trivia::BLANK_LINE_NEWLINES;
+use super::trivia::{BLANK_LINE_NEWLINES, CommentMode};
 use super::{LEFT_CMD, Parser, RIGHT_CMD, peek_begin_name, peek_end_name};
 use crate::parser::conditional;
 use crate::syntax::SyntaxKind;
@@ -466,7 +466,7 @@ impl Parser<'_> {
     /// real grouping in TeX, and macro code tests for and re-emits lone
     /// brackets (`\@ifnextchar [\@xmpar\@ympar`, `\def\@xfloat#1[#2]{...}`
     /// re-implementations -- issue #60) at least as often as prose writes real
-    /// optionals, so -- like the `$` shape gate ([`Self::dollar_closes`]) -- a
+    /// optionals, so -- like the `$` shape gate ([`Self::dollar_closer`]) -- a
     /// bracket attaches only when it *reads* as an argument: its closer must be
     /// reachable. Mirrors `optional`'s bail anchors (an unbalanced `}`,
     /// `\begin`/`\end` outside a definition body, a paragraph break, EOF). A
@@ -491,8 +491,8 @@ impl Parser<'_> {
         self.gated_closer(open, &LongTextBracketGate, &self.long_text_bracket_batch)
     }
 
-    /// True if the `$` (or `$$`) opener at token index `open` is closed by a
-    /// matching delimiter before a token that would end the math. `$`/`$$` are
+    /// Find a matching delimiter for the `$` (or `$$`) at token index `open`
+    /// before a token that would end the math. `$`/`$$` are
     /// data in macro code at least as often as they are math delimiters (a
     /// tabular preamble's `>{$}`, an expl3 token list's `{ $ }`, catcode
     /// comparisons in `\def` bodies), so -- like `[...]` attachment (issue #43)--
@@ -509,19 +509,102 @@ impl Parser<'_> {
     ///
     /// A display opener is two tokens and its scan starts past both, so the seed
     /// handed to the driver -- which scans from `seed + 1` -- is the *second* `$`.
-    pub(super) fn dollar_closes(&self, open: usize, display: bool) -> bool {
+    pub(super) fn dollar_closer(&self, open: usize, display: bool) -> Option<usize> {
         let seed = if display { open + 1 } else { open };
-        self.gate_verdict(seed, &DollarGate { display }).is_some()
+        self.gate_verdict(seed, &DollarGate { display })
     }
 
-    /// The delimited-math twin of [`Self::dollar_closes`]: `\[`/`\(` opens
+    /// Prove empty inline math before walking a text bracket list. The whole
+    /// content of an attached optional can be `$$`. In either an attached or
+    /// a bare list (such as TikZ's `to[short,i=$$]`), accept a pair that fills
+    /// one key's value from `=` to a comma or the closing bracket.
+    ///
+    /// Require a closing bracket in the same flat list. Braced values and
+    /// ordinary inline math are units. A nested bracket, ambiguous dollar
+    /// delimiter, or structural boundary refutes the shape. A bare bracket
+    /// still stays an ordinary token.
+    pub(super) fn record_empty_option_math(&mut self, attached: bool) {
+        let open = self.pos;
+        if self.last_double_dollar.is_none_or(|last| last <= open)
+            || self.last_r_bracket.is_none_or(|last| last <= open)
+        {
+            return;
+        }
+        // A bare bracket can be a key-value list inside a path statement.
+        // In prose it can be punctuation next to a real display.
+        if !attached && !self.in_path_statement {
+            return;
+        }
+        let end = [self.macrocode_end, self.alias_end]
+            .into_iter()
+            .flatten()
+            .fold(self.tokens.len(), usize::min);
+        let mut pairs = Vec::new();
+        let mut previous = open;
+        let mut gap = self.scan_trivia(open + 1, CommentMode::Skip);
+        while !gap.saw_blank_line_outside_guards && gap.next < end {
+            let at = gap.next;
+            self.tick_scan();
+            let after = match self.tokens[at].kind {
+                SyntaxKind::R_BRACKET => {
+                    self.empty_option_dollars.extend(pairs);
+                    return;
+                }
+                SyntaxKind::WORD => at + 1,
+                SyntaxKind::L_BRACE => {
+                    let Some(close) = self.matching_brace(at) else {
+                        return;
+                    };
+                    close + 1
+                }
+                SyntaxKind::DOLLAR
+                    if self.tokens.get(at + 1).map(|token| token.kind)
+                        == Some(SyntaxKind::DOLLAR) =>
+                {
+                    let next = self.scan_trivia(at + 2, CommentMode::Skip);
+                    let closes = next.next_kind == Some(SyntaxKind::R_BRACKET);
+                    let follows_equals = self.tokens[previous].kind == SyntaxKind::WORD
+                        && self.tokens[previous].text.ends_with('=');
+                    let precedes_comma = next.next_kind == Some(SyntaxKind::WORD)
+                        && self.tokens[next.next].text.starts_with(',');
+                    if !(attached && previous == open && closes
+                        || follows_equals && (closes || precedes_comma))
+                    {
+                        return;
+                    }
+                    pairs.push(at);
+                    previous = at + 1;
+                    gap = next;
+                    continue;
+                }
+                SyntaxKind::DOLLAR => {
+                    let Some(close) = self.dollar_closer(at, false) else {
+                        return;
+                    };
+                    // A possible empty option must not lend its first dollar
+                    // to the preceding field.
+                    if self.tokens.get(close + 1).map(|token| token.kind)
+                        == Some(SyntaxKind::DOLLAR)
+                    {
+                        return;
+                    }
+                    close + 1
+                }
+                _ => return,
+            };
+            previous = after - 1;
+            gap = self.scan_trivia(after, CommentMode::Skip);
+        }
+    }
+
+    /// The delimited-math twin of [`Self::dollar_closer`]: `\[`/`\(` opens
     /// math only when its `\]`/`\)` is reachable. Macro code passes the
     /// delimiters around as data tokens -- stacks-project feeds `\[` to a
     /// splitter (`\expandafter\@tempa\[\@nil`, issue #65) -- so an opener with
     /// no reachable closer is an ordinary token, no math, **no diagnostic**
     /// (the shape is routine in code, so it is not statically an error; a
     /// likely-typo unclosed `\[` in prose is linter territory, exactly as for
-    /// `$`). Same blockers as `dollar_closes`, mirroring
+    /// `$`). Same blockers as `dollar_closer`, mirroring
     /// [`Self::delim_math`]'s recovery anchors: an unbalanced `}`, an `\end`
     /// not owed to an intervening `\begin`, a paragraph break, the macrocode
     /// chunk end, EOF. The closer counts only outside `{...}` nesting, and a
@@ -1105,7 +1188,7 @@ impl Parser<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::parser::lexer::{ParseCtx, lex};
+    use crate::parser::lexer::{LexConfig, ParseCtx, lex, lex_with};
 
     fn scan_work(input: &str) -> usize {
         let tokens = lex(input);
@@ -1132,6 +1215,38 @@ mod tests {
         assert_scan_work_linear(&shape.repeat(200), &shape.repeat(400));
         let shape = "\\[ x\n";
         assert_scan_work_linear(&shape.repeat(200), &shape.repeat(400));
+    }
+
+    #[test]
+    fn empty_option_math_scans_stay_linear() {
+        let shape = "\\draw to[l=$R_1$, i=$$] (1,0); ";
+        assert_scan_work_linear(&shape.repeat(200), &shape.repeat(400));
+        let bare = |n: usize| format!("{}[i=$$]", "[i= ".repeat(n));
+        assert_scan_work_linear(&bare(200), &bare(400));
+    }
+
+    #[test]
+    fn option_brace_probe_stays_linear_across_macrocode_frames() {
+        let work = |count: usize| {
+            let frame = r"% \draw to[a={b}]
+%    \begin{macrocode}
+oo[a={b}]
+%    \end{macrocode}
+";
+            let input = format!("{}% $$x$$\n", frame.repeat(count));
+            let ctx = ParseCtx::default();
+            let config = LexConfig {
+                dtx: true,
+                ..LexConfig::default()
+            };
+            let tokens = lex_with(&input, &ctx, config);
+            let mut parser = Parser::new(&tokens, &ctx);
+            parser.document();
+            parser.scan_work.get()
+        };
+        let single = work(200);
+        let doubled = work(400);
+        assert!(doubled < 3 * single + 64, "{single} -> {doubled}");
     }
 
     #[test]

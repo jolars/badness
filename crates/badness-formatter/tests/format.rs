@@ -993,6 +993,7 @@ const FIXTURES: &[(&str, WrapMode, usize)] = &[
     // bail, not a shape to emulate.
     ("keyval_group_declines_on_comment", WrapMode::Reflow, 80),
     ("issue_275_keyval_comments", WrapMode::Reflow, 80),
+    ("issue_280", WrapMode::Reflow, 80),
     // A dropped trailing separator (`[a, ]` / `[a,\n]`) stood for authored
     // whitespace, and an optional is textual - the space token survives as
     // trailing padding in both spellings, never deleted.

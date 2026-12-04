@@ -8,7 +8,7 @@ use std::iter::Peekable;
 use rowan::{TextRange, TextSize};
 
 use super::colspec::{self, ColAlign};
-use crate::ast::{AstNode, Command, Environment, Group, command_name};
+use crate::ast::{AstNode, Begin, Command, Environment, Group, command_name};
 use crate::declarations::ResolvedDeclarations;
 use crate::directives;
 use crate::parser::is_def_prefix_command;
@@ -8842,6 +8842,16 @@ fn lower_keyval_child(child: &SyntaxNode, cx: LowerCtx<'_>) -> Ir {
     {
         return ir;
     }
+    if cx.wraps_prose()
+        && !cx.suppressed(child.text_range())
+        && !cx.overlaps_expl3(child.text_range())
+        && !cx.preserve_dtx_nested_layout
+        && is_pgf_style_definition(child, cx)
+        && let Some(ir) =
+            lower_segmented_group(child, SyntaxKind::L_BRACE, SyntaxKind::R_BRACE, cx, true)
+    {
+        return ir;
+    }
     comma_layout(child, cx).unwrap_or_else(|| lower_node(child, cx))
 }
 
@@ -9269,6 +9279,44 @@ fn is_tikz_pic_definition(group: &SyntaxNode, cx: LowerCtx<'_>) -> bool {
         return false;
     }
 
+    is_pgf_handler_value(group, "/.pic=")
+}
+
+fn is_pgf_style_definition(group: &SyntaxNode, cx: LowerCtx<'_>) -> bool {
+    if group.kind() != SyntaxKind::GROUP || !is_pgf_handler_value(group, "/.style=") {
+        return false;
+    }
+
+    // Follow nested style lists back to a PGF keyval argument.
+    for list in group.ancestors().skip(1) {
+        let Some(head) = list.parent() else {
+            return false;
+        };
+        match list.kind() {
+            SyntaxKind::OPTIONAL => {
+                return Begin::cast(head)
+                    .is_some_and(|begin| begin.name().as_deref() == Some("tikzpicture"));
+            }
+            SyntaxKind::GROUP => {
+                if matches!(command_name(&head).as_deref(), Some("tikzset" | "pgfkeys")) {
+                    return !cx.signatures.overrides_command(&head);
+                }
+                if !is_pgf_handler_value(&list, "/.style=") {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+    }
+    false
+}
+
+fn is_pgf_handler_value(group: &SyntaxNode, suffix: &str) -> bool {
+    let (open, close) = match group.parent().map(|list| list.kind()) {
+        Some(SyntaxKind::GROUP) => (SyntaxKind::L_BRACE, SyntaxKind::R_BRACE),
+        Some(SyntaxKind::OPTIONAL) => (SyntaxKind::L_BRACKET, SyntaxKind::R_BRACKET),
+        _ => return false,
+    };
     let mut before = group
         .siblings_with_tokens(rowan::Direction::Prev)
         .skip(1)
@@ -9276,7 +9324,7 @@ fn is_tikz_pic_definition(group: &SyntaxNode, cx: LowerCtx<'_>) -> bool {
     let Some(handler) = before.next().and_then(SyntaxElement::into_token) else {
         return false;
     };
-    let Some(key) = handler.text().strip_suffix("/.pic=") else {
+    let Some(key) = handler.text().strip_suffix(suffix) else {
         return false;
     };
     // A multiword key can span several WORD tokens. Walk back to its entry
@@ -9290,7 +9338,7 @@ fn is_tikz_pic_definition(group: &SyntaxNode, cx: LowerCtx<'_>) -> bool {
                     })
                 })
                 .is_some_and(|element| {
-                    element.kind() == SyntaxKind::L_BRACE
+                    element.kind() == open
                         || element.as_token().is_some_and(|t| {
                             t.kind() == SyntaxKind::WORD && t.text().ends_with(',')
                         })
@@ -9306,7 +9354,7 @@ fn is_tikz_pic_definition(group: &SyntaxNode, cx: LowerCtx<'_>) -> bool {
             .skip(1)
             .find(|element| !is_collapsible_trivia_element(element))
             .is_some_and(|element| {
-                element.kind() == SyntaxKind::R_BRACE
+                element.kind() == close
                     || element
                         .as_token()
                         .is_some_and(|t| t.kind() == SyntaxKind::WORD && t.text().starts_with(','))

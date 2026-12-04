@@ -1346,6 +1346,11 @@ fn lower_node(node: &SyntaxNode, cx: LowerCtx<'_>) -> Ir {
                 {
                     return ir;
                 }
+                if is_foreach_body(node, cx)
+                    && let Some(ir) = lower_tikz_path_group(node, cx)
+                {
+                    return ir;
+                }
                 return lower_opaque_group(node, cx);
             }
             // Tier-2 residue (the non-`Reflow` modes and the margined-line
@@ -1359,6 +1364,7 @@ fn lower_node(node: &SyntaxNode, cx: LowerCtx<'_>) -> Ir {
                     SyntaxKind::R_BRACE,
                     cx,
                     false,
+                    None,
                     None,
                 );
             }
@@ -8035,6 +8041,7 @@ fn lower_bracketed(
     cx: LowerCtx<'_>,
     keyval: bool,
     probed_child: Option<(&SyntaxNode, Ir)>,
+    statement_body: Option<Ir>,
 ) -> Ir {
     let mut open_ir = Ir::Nil;
     let mut close_ir = Ir::Nil;
@@ -8113,7 +8120,9 @@ fn lower_bracketed(
     // group (the only soft break a rigid `lower_element_stream` body would expose).
     // Keyval blocks preserve authored entry breaks around comments and blank
     // lines. Statement reflow could split a multi-word key at any space.
-    let body = if keyval {
+    let body = if let Some(body) = statement_body {
+        body
+    } else if keyval {
         let body_cx = if matches!(close_ir, Ir::Nil) {
             cx
         } else {
@@ -8282,6 +8291,7 @@ fn lower_opaque_group(node: &SyntaxNode, cx: LowerCtx<'_>) -> Ir {
             cx,
             false,
             probed_child,
+            None,
         )
     };
     if plain_opaque_block_has_authored_rows(node, cx) {
@@ -8684,7 +8694,7 @@ fn lower_segmented_group(
         // form when the author broke the line, generic inline path otherwise.
         // Fixed-point argument on [`spans_multiple_lines`].
         return spans_multiple_lines(node)
-            .then(|| lower_bracketed(node, open_kind, close_kind, cx, keyval, None));
+            .then(|| lower_bracketed(node, open_kind, close_kind, cx, keyval, None, None));
     }
     let layout = if keyval {
         CommaListLayout::Keyval
@@ -8693,7 +8703,7 @@ fn lower_segmented_group(
     };
     let Some(segments) = segment_delimited_body(node, open_kind, close_kind, cx, layout) else {
         return Some(lower_bracketed(
-            node, open_kind, close_kind, cx, keyval, None,
+            node, open_kind, close_kind, cx, keyval, None, None,
         ));
     };
     let GroupSegments {
@@ -8794,6 +8804,11 @@ fn lower_keyval_child(child: &SyntaxNode, cx: LowerCtx<'_>) -> Ir {
         let lead = peel_padding(&mut parts, Edge::Leading);
         let trail = peel_padding(&mut parts, Edge::Trailing);
         Some(fill_comma_spaced_group(open, parts, close, lead, trail))
+    }
+    if is_tikz_pic_definition(child, cx)
+        && let Some(ir) = lower_tikz_path_group(child, cx)
+    {
+        return ir;
     }
     comma_layout(child, cx).unwrap_or_else(|| lower_node(child, cx))
 }
@@ -9166,6 +9181,250 @@ fn command_is_block(command: &SyntaxNode, cx: LowerCtx<'_>) -> bool {
         sig.block
             && (sig.args.iter().all(|arg| !arg.required) || command.children().next().is_some())
     })
+}
+
+/// Recognize the same literal loop header used for standalone TikZ statements.
+fn is_foreach_body(group: &SyntaxNode, cx: LowerCtx<'_>) -> bool {
+    if !group.parent().is_some_and(|parent| {
+        matches!(parent.kind(), SyntaxKind::PARAGRAPH | SyntaxKind::STATEMENT)
+    }) || !in_statement_body_env(group, cx)
+    {
+        return false;
+    }
+
+    let mut prefix = vec![SyntaxElement::Node(group.clone())];
+    let mut seen_list = false;
+    for element in group.siblings_with_tokens(rowan::Direction::Prev).skip(1) {
+        match element.kind() {
+            SyntaxKind::GROUP if !seen_list => seen_list = true,
+            SyntaxKind::COMMAND => {
+                let Some(head) = element.as_node() else {
+                    return false;
+                };
+                if command_name(head).as_deref() == Some("foreach") {
+                    if cx.signatures.overrides_command(head) {
+                        return false;
+                    }
+                    prefix.push(element);
+                    prefix.reverse();
+                    return standalone_prefix_end(&prefix) == Some(prefix.len() - 1);
+                }
+            }
+            SyntaxKind::WORD
+                if element
+                    .as_token()
+                    .is_some_and(|t| matches!(t.text(), "in" | "/")) => {}
+            kind if is_collapsible_trivia(kind) => {}
+            _ => break,
+        }
+        prefix.push(element);
+    }
+    false
+}
+
+fn is_tikz_pic_definition(group: &SyntaxNode, cx: LowerCtx<'_>) -> bool {
+    if group.kind() != SyntaxKind::GROUP
+        || !group
+            .parent()
+            .and_then(|keys| keys.parent())
+            .is_some_and(|head| {
+                command_name(&head).as_deref() == Some("tikzset")
+                    && !cx.signatures.overrides_command(&head)
+            })
+    {
+        return false;
+    }
+
+    let mut before = group
+        .siblings_with_tokens(rowan::Direction::Prev)
+        .skip(1)
+        .filter(|element| !is_collapsible_trivia_element(element));
+    let Some(handler) = before.next().and_then(SyntaxElement::into_token) else {
+        return false;
+    };
+    let Some(key) = handler.text().strip_suffix("/.pic=") else {
+        return false;
+    };
+    // A multiword key can span several WORD tokens. Walk back to its entry
+    // boundary so text inside the value of another key cannot look like a handler.
+    let starts_entry = key.rsplit_once(',').map_or_else(
+        || {
+            before
+                .find(|element| {
+                    !element.as_token().is_some_and(|t| {
+                        t.kind() == SyntaxKind::WORD && !t.text().contains([',', '='])
+                    })
+                })
+                .is_some_and(|element| {
+                    element.kind() == SyntaxKind::L_BRACE
+                        || element.as_token().is_some_and(|t| {
+                            t.kind() == SyntaxKind::WORD && t.text().ends_with(',')
+                        })
+                })
+        },
+        |_| true,
+    );
+    handler.kind() == SyntaxKind::WORD
+        && !key.rsplit(',').next().unwrap_or_default().contains('=')
+        && starts_entry
+        && group
+            .siblings_with_tokens(rowan::Direction::Next)
+            .skip(1)
+            .find(|element| !is_collapsible_trivia_element(element))
+            .is_some_and(|element| {
+                element.kind() == SyntaxKind::R_BRACE
+                    || element
+                        .as_token()
+                        .is_some_and(|t| t.kind() == SyntaxKind::WORD && t.text().starts_with(','))
+            })
+}
+
+/// Recognize direct, terminated path statements in a proven TikZ code group.
+/// Other code keeps the usual opaque layout. The terminators and delimiters
+/// survive reflow, so the same path boundaries are recovered on the next pass.
+fn lower_tikz_path_group(group: &SyntaxNode, cx: LowerCtx<'_>) -> Option<Ir> {
+    let range = group.text_range();
+    if cx.wrap != WrapMode::Reflow
+        || cx.preserve_dtx_nested_layout
+        || cx.overlaps_expl3(range)
+        || cx
+            .suppressed
+            .iter()
+            .any(|r| r.start() < range.end() && range.start() < r.end())
+        || contains_doc_margin(group, cx)
+        || doc_margin_opens_line(group, cx)
+    {
+        return None;
+    }
+    let elements: Vec<_> = group.children_with_tokens().collect();
+    let [open, middle @ .., close] = elements.as_slice() else {
+        return None;
+    };
+    if open.kind() != SyntaxKind::L_BRACE || close.kind() != SyntaxKind::R_BRACE {
+        return None;
+    }
+
+    // The bracketed frame emits a comment glued to the opener itself.
+    let mut rest = if middle
+        .first()
+        .is_some_and(|e| e.kind() == SyntaxKind::COMMENT)
+    {
+        &middle[1..]
+    } else {
+        middle
+    };
+    let mut parts = Vec::new();
+    let mut saw_path = false;
+    while !rest.is_empty() {
+        let start = rest
+            .iter()
+            .take_while(|element| {
+                is_collapsible_trivia_element(element) || element.kind() == SyntaxKind::COMMENT
+            })
+            .count();
+        let (gap, tail) = rest.split_at(start);
+        if saw_path && !tail.is_empty() && gap.is_empty() {
+            return None;
+        }
+        if saw_path
+            && !tail.is_empty()
+            && gap.iter().all(is_collapsible_trivia_element)
+            && !gap.iter().any(|e| e.kind() == SyntaxKind::NEWLINE)
+        {
+            parts.push(Ir::hard_line());
+        } else {
+            parts.extend(lower_element_stream(gap.iter().cloned(), cx));
+        }
+        if tail.is_empty() {
+            break;
+        }
+        let end = tikz_path_end(tail, cx)?;
+        parts.push(lower_statement_parts(&tail[..end], cx));
+        saw_path = true;
+        rest = &tail[end..];
+    }
+    if !saw_path {
+        return None;
+    }
+    let flat = lower_opaque_group(group, cx);
+    let broken = lower_bracketed(
+        group,
+        SyntaxKind::L_BRACE,
+        SyntaxKind::R_BRACE,
+        cx,
+        false,
+        None,
+        Some(Ir::concat(parts)),
+    );
+    Some(if flat.contains_forced_break() {
+        broken
+    } else {
+        Ir::group(Ir::if_break(flat, broken))
+    })
+}
+
+/// A path ends at a literal semicolon outside options, coordinates and child
+/// nodes. Reject ambiguous terminators rather than reflowing across them.
+fn tikz_path_end(elements: &[SyntaxElement], cx: LowerCtx<'_>) -> Option<usize> {
+    let head = elements.first()?.as_node()?;
+    if cx.signatures.overrides_command(head)
+        || !matches!(
+            command_name(head).as_deref(),
+            Some(
+                "path"
+                    | "draw"
+                    | "fill"
+                    | "filldraw"
+                    | "pattern"
+                    | "shade"
+                    | "shadedraw"
+                    | "clip"
+                    | "useasboundingbox"
+                    | "node"
+                    | "pic"
+                    | "coordinate"
+            )
+        )
+    {
+        return None;
+    }
+    let mut brackets = 0usize;
+    let mut parens = 0usize;
+    let mut newlines = 0;
+    for (index, element) in elements.iter().enumerate().skip(1) {
+        match element.kind() {
+            SyntaxKind::NEWLINE => {
+                newlines += 1;
+                if newlines == 2 {
+                    return None;
+                }
+                continue;
+            }
+            SyntaxKind::WHITESPACE => continue,
+            SyntaxKind::L_BRACKET => brackets += 1,
+            SyntaxKind::R_BRACKET => brackets = brackets.checked_sub(1)?,
+            SyntaxKind::WORD if brackets == 0 => {
+                let word = element.as_token()?.text();
+                for (offset, byte) in word.bytes().enumerate() {
+                    match byte {
+                        b'(' => parens += 1,
+                        b')' => parens = parens.checked_sub(1)?,
+                        b';' if parens == 0 => {
+                            return (offset + 1 == word.len()).then_some(index + 1);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            SyntaxKind::ENVIRONMENT
+            | SyntaxKind::CONDITIONAL
+            | SyntaxKind::DOC_MARGIN
+            | SyntaxKind::GUARD => return None,
+            _ => {}
+        }
+        newlines = 0;
+    }
+    None
 }
 
 /// Reflow a statement in a curated `statementBody` environment. Wrap only

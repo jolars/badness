@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.15.1](https://github.com/jolars/badness/compare/badness-formatter-v0.15.0...badness-formatter-v0.15.1) (2026-12-05)
+
+### Bug Fixes
+
+- **formatter:** lay out braced TikZ loops as one construct ([`6db49a6`](https://github.com/jolars/badness/commit/6db49a63a10dcd2866f711f261e3999bea196767)), refs [#279](https://github.com/jolars/badness/issues/279)
+- **formatter:** keep relations tight after opening delimiters ([`25fc15b`](https://github.com/jolars/badness/commit/25fc15b025a32b092e8a83a2d0664ae49aab4206)), fixes [#282](https://github.com/jolars/badness/issues/282)
+- **formatter:** align commented TikZ paths after macros ([`17caed1`](https://github.com/jolars/badness/commit/17caed1b375bb2c8c8bb477c7bbec5dc62574586)), fixes [#281](https://github.com/jolars/badness/issues/281)
+- **formatter:** keep multi-word keys intact in PGF styles ([`ac639dc`](https://github.com/jolars/badness/commit/ac639dc2be65cf159432438a9b77e1282a745206)), fixes [#280](https://github.com/jolars/badness/issues/280)
+- **formatter:** keep fitting TikZ group openers on the header line ([`f497fe9`](https://github.com/jolars/badness/commit/f497fe921ff6d9168929aa56f1b3b2355e5e1723)), fixes [#279](https://github.com/jolars/badness/issues/279)
+- **formatter:** indent wrapped TikZ paths in braced bodies ([`7047fb2`](https://github.com/jolars/badness/commit/7047fb2675df0f49f8636d2df84e2909190dbbeb)), fixes [#278](https://github.com/jolars/badness/issues/278)
+- **formatter:** keep TikZ pic names on one line ([`c5bfa9a`](https://github.com/jolars/badness/commit/c5bfa9a072b76d49a6f3e9cc9b2b8b1d000ac565)), fixes [#277](https://github.com/jolars/badness/issues/277)
+- **formatter:** align TikZ conditional branches ([`d341bf4`](https://github.com/jolars/badness/commit/d341bf4e05d8498d17e0e99a0595c3cd11f63734)), fixes [#276](https://github.com/jolars/badness/issues/276)
+- **formatter:** keep multi-word keys intact around comments ([`111662a`](https://github.com/jolars/badness/commit/111662afd0179275e2d5176f21ac747b3ad7c335)), fixes [#275](https://github.com/jolars/badness/issues/275)
+- **formatter:** separate TikZ setters and braced loops ([`0121a37`](https://github.com/jolars/badness/commit/0121a374aff6a531454f4fe051dff9361dbdeee4)), fixes [#274](https://github.com/jolars/badness/issues/274)
+- **formatter:** use TikZ statement layout in `circuitikz` ([`c73e98c`](https://github.com/jolars/badness/commit/c73e98cf5e82cde2828c0b87fd49552892068708)), fixes [#273](https://github.com/jolars/badness/issues/273)
+- **parser:** keep empty math inside bracket options ([`8f0d2e1`](https://github.com/jolars/badness/commit/8f0d2e1fff51fa6dd06ef1711b8adb2593d6efdb)), fixes [#272](https://github.com/jolars/badness/issues/272)
+
+### Dependencies
+
+- updated crates/badness-parser to v0.15.1
+
 ## [0.15.0](https://github.com/jolars/badness/compare/badness-formatter-v0.14.0...badness-formatter-v0.15.0) (2026-12-03)
 
 ### Features

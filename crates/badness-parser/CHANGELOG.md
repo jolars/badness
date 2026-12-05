@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.15.1](https://github.com/jolars/badness/compare/badness-parser-v0.15.0...badness-parser-v0.15.1) (2026-12-05)
+
+### Bug Fixes
+
+- **formatter:** lay out braced TikZ loops as one construct ([`6db49a6`](https://github.com/jolars/badness/commit/6db49a63a10dcd2866f711f261e3999bea196767)), refs [#279](https://github.com/jolars/badness/issues/279)
+- **formatter:** keep TikZ pic names on one line ([`c5bfa9a`](https://github.com/jolars/badness/commit/c5bfa9a072b76d49a6f3e9cc9b2b8b1d000ac565)), fixes [#277](https://github.com/jolars/badness/issues/277)
+- **formatter:** separate TikZ setters and braced loops ([`0121a37`](https://github.com/jolars/badness/commit/0121a374aff6a531454f4fe051dff9361dbdeee4)), fixes [#274](https://github.com/jolars/badness/issues/274)
+- **formatter:** use TikZ statement layout in `circuitikz` ([`c73e98c`](https://github.com/jolars/badness/commit/c73e98cf5e82cde2828c0b87fd49552892068708)), fixes [#273](https://github.com/jolars/badness/issues/273)
+- **parser:** keep empty math inside bracket options ([`8f0d2e1`](https://github.com/jolars/badness/commit/8f0d2e1fff51fa6dd06ef1711b8adb2593d6efdb)), fixes [#272](https://github.com/jolars/badness/issues/272)
+
 ## [0.15.0](https://github.com/jolars/badness/compare/badness-parser-v0.14.0...badness-parser-v0.15.0) (2026-12-03)
 
 ### Features

@@ -5339,6 +5339,43 @@ fn declared_environment_layout_upholds_every_invariant() {
 }
 
 #[test]
+fn math_relations_stay_tight_to_unsized_openers() {
+    let input = r"$I_0\,(=0)$ and $L \; (= N^2)$ and $(<1)$ and $[=0]$";
+    let expected = "$I_0\\,(= 0)$ and $L \\; (= N^2)$ and $(< 1)$ and $[= 0]$\n";
+    assert_eq!(format(input).unwrap(), expected);
+
+    for (body, expected) in [
+        ("( =0) + [<1]", "(= 0) + [< 1]"),
+        ("( <=1) = x", "(<= 1) = x"),
+        (r"\langle \leq1\rangle", r"\langle\leq 1\rangle"),
+        ("( :=_i b)", "(:=_i b)"),
+        (r"x_{( \in A)}", r"x_{(\in A)}"),
+        (r"\bigl(=0\bigr)", r"\bigl( = 0 \bigr)"),
+    ] {
+        for math_wrap in [MathWrap::Preserve, MathWrap::SingleLine, MathWrap::Break] {
+            let style = FormatStyle {
+                math_wrap,
+                ..FormatStyle::default()
+            };
+            for (input, expected) in [
+                (format!("${body}$\n"), format!("${expected}$\n")),
+                (
+                    format!("\\[\n{body}\n\\]\n"),
+                    format!("\\[\n  {expected}\n\\]\n"),
+                ),
+            ] {
+                assert_eq!(
+                    format_with_style(&input, style).unwrap(),
+                    expected,
+                    "{input}, {math_wrap:?}"
+                );
+                check_format_invariants(&input, style, LexConfig::default()).unwrap();
+            }
+        }
+    }
+}
+
+#[test]
 fn sized_math_delimiters_have_interior_spacing() {
     for size in ["big", "Big", "bigg", "Bigg"] {
         for (open, close) in [

@@ -918,8 +918,9 @@ Within direct math content and proven math slots, lowering uses the shared
 virtual-atom view. It spaces binary and relation operators, retains compound
 relations such as `:=`, and treats a binary atom without a left operand as
 unary. Scripts keep punctuation operators compact, as in `i=1`, while retaining
-spaces around control-word operators. Delimiter-edge gaps disappear, yielding
-`\Gamma(x)`. A fully glued slash stays glued; a gap on either side becomes
+spaces around control-word operators. Function application can stay tight as in
+`\Gamma(x)`, and relations stay tight to an unsized opening delimiter as in
+`(= 0)`. A fully glued slash stays glued. A gap on either side becomes
 symmetric, as in `a / b`. The atom classifier's delimiter role supplies nesting
 information shared with the linter.
 

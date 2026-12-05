@@ -11390,9 +11390,10 @@ fn lower_math_piece_chain(pieces: &[MathPiece], initial_depth: i32) -> Ir {
         v
     };
 
+    let follows_opener = |k: usize| k > 0 && pieces[k - 1].bracket_delta > 0;
     // Non-breaking separator between atoms `k-1` and `k`, mirroring
-    // [`lower_math_seq`]: a space around any operator (either side) or across an
-    // authored gap, nothing between two operands authored tight.
+    // [`lower_math_seq`]. An opening delimiter suppresses space before a relation
+    // unless the delimiter has explicit sizing.
     let space_sep = |k: usize| -> Ir {
         if sized_delimiter_space(pieces[k - 1].sized_delimiter, pieces[k].sized_delimiter)
             || pieces[k].spaced_slash
@@ -11401,6 +11402,7 @@ fn lower_math_piece_chain(pieces: &[MathPiece], initial_depth: i32) -> Ir {
             Ir::verbatim(" ")
         } else if pieces[k].role == MathRole::PostfixLeftLimit
             || pieces[k - 1].role == MathRole::PostfixLeftLimit
+            || pieces[k].role == MathRole::Relation && follows_opener(k)
         {
             Ir::Nil
         } else if pieces[k].role != MathRole::Operand
@@ -11424,7 +11426,10 @@ fn lower_math_piece_chain(pieces: &[MathPiece], initial_depth: i32) -> Ir {
     // The first eligible top-level relation (a relation nested in parentheses or
     // protected by a conditional bar does not anchor or split a segment).
     let is_anchor = |k: usize| {
-        pieces[k].break_before && pieces[k].role == MathRole::Relation && depth_before[k] == 0
+        pieces[k].break_before
+            && pieces[k].role == MathRole::Relation
+            && depth_before[k] == 0
+            && !follows_opener(k)
     };
 
     // With no eligible top-level relation, continuation lines hang at the base
@@ -11548,8 +11553,9 @@ fn lower_math_piece_chain(pieces: &[MathPiece], initial_depth: i32) -> Ir {
 }
 
 /// The shared math-atom sequencer (see [`lower_math_body`]). Ordinary math spacing
-/// is *role-aware*: a single space is placed around every binary/relation operator
-/// (`a+b` -> `a + b`, `x=-b` -> `x = -b`), reusing [`math_atom_role`]'s unary
+/// is *role-aware*: binary and relation operators receive one space on each side
+/// (`a+b` -> `a + b`, `x=-b` -> `x = -b`), with no space between an unsized
+/// opening delimiter and a relation (`(= 0)`). It uses [`math_atom_role`]'s unary
 /// detection so a `+`/`-` with no left operand stays glued to its operand
 /// (`-x`, `2^{-5}`). Script-size lists suppress padding around punctuation
 /// operators recursively, but retain spaces around control-word operators such as
@@ -11600,8 +11606,7 @@ fn lower_math_seq_with_blocks(
     let mut prev_control_word_operator = false;
     let mut prev_ends_control_word = false;
     let mut prev_colon_relation_prefix = false;
-    let mut prev_colon_needs_left_space = false;
-    let mut prev_atom_ir_index = 0;
+    let mut prev_colon_separator = None;
     let mut pending_space = false; // authored whitespace since the last atom
     let mut pending_break = false; // a comment forced a hard line break
     let mut pending_newline = false; // a preserved authored line break
@@ -11652,9 +11657,10 @@ fn lower_math_seq_with_blocks(
                         && !pending_space
                         && !pending_break
                         && !pending_newline;
-                    if completes_colon_relation && prev_colon_needs_left_space {
-                        out[prev_atom_ir_index] =
-                            Ir::concat([Ir::verbatim(" "), out[prev_atom_ir_index].clone()]);
+                    if completes_colon_relation
+                        && let Some((index, separator)) = prev_colon_separator.take()
+                    {
+                        out[index] = separator;
                     }
                     let role = math_atom_role(
                         atom.class,
@@ -11678,6 +11684,8 @@ fn lower_math_seq_with_blocks(
                         && !touches_delimiter;
                     let script_operator_spacing =
                         atom.control_word_operator || prev_control_word_operator;
+                    let tight_after_opener = prev_opener && prev_sized_delimiter.is_none();
+                    let forced_break = pending_break || pending_newline || block_break;
                     let normal_spacing = spacing == MathSpacing::Normal
                         && role != MathRole::PostfixLeftLimit
                         && prev_role != MathRole::PostfixLeftLimit
@@ -11687,7 +11695,7 @@ fn lower_math_seq_with_blocks(
                     let separator_start = out.len();
                     if !started {
                         // no separator before the first atom
-                    } else if pending_break || pending_newline || block_break {
+                    } else if forced_break {
                         out.push(Ir::hard_line());
                     } else if completes_colon_relation {
                         // The preceding colon and this scripted equals form one
@@ -11698,9 +11706,10 @@ fn lower_math_seq_with_blocks(
                         out.push(Ir::verbatim(" "));
                     } else if sized_delimiter_space(prev_sized_delimiter, atom.sized_delimiter)
                         || touches_spaced_slash
-                        || normal_spacing
-                        || spacing == MathSpacing::Script
-                            && (script_operator_spacing || spaced_operands)
+                        || !(tight_after_opener && role == MathRole::Relation)
+                            && (normal_spacing
+                                || spacing == MathSpacing::Script
+                                    && (script_operator_spacing || spaced_operands))
                     {
                         // Space around a binary/relation operator (either side), or a
                         // collapsed authored gap between ordinary operands. Script-size
@@ -11714,11 +11723,24 @@ fn lower_math_seq_with_blocks(
                     prev_control_word_operator = atom.control_word_operator;
                     prev_ends_control_word = atom.ends_control_word;
                     prev_colon_relation_prefix = atom.colon_relation_prefix;
-                    prev_colon_needs_left_space = atom.colon_relation_prefix
+                    prev_colon_separator = None;
+                    if atom.colon_relation_prefix
                         && spacing == MathSpacing::Normal
                         && started
-                        && separator_start == out.len();
-                    prev_atom_ir_index = out.len();
+                        && !forced_break
+                    {
+                        // A following scripted equals can turn this colon into
+                        // a relation. Leave its preceding separator adjustable.
+                        if separator_start == out.len() {
+                            out.push(Ir::Nil);
+                        }
+                        let relation_separator = if tight_after_opener {
+                            Ir::Nil
+                        } else {
+                            Ir::verbatim(" ")
+                        };
+                        prev_colon_separator = Some((separator_start, relation_separator));
+                    }
                     out.push(atom.ir);
                     started = true;
                     pending_space = false;

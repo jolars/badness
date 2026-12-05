@@ -1,11 +1,11 @@
 {
   "manifest-version": 1,
-  "baseline-sha": "a4a6b742f0e6f7772c1859dcb47363445391636b",
+  "baseline-sha": "6db49a63a10dcd2866f711f261e3999bea196767",
   "release-targets": [
     {
       "path": ".",
-      "version": "0.32.0",
-      "tag": "v0.32.0",
+      "version": "0.32.1",
+      "tag": "v0.32.1",
       "dependencies": [
         "crates/badness-formatter",
         "crates/badness-parser"
@@ -13,21 +13,21 @@
     },
     {
       "path": "crates/badness-formatter",
-      "version": "0.15.0",
-      "tag": "badness-formatter-v0.15.0",
+      "version": "0.15.1",
+      "tag": "badness-formatter-v0.15.1",
       "dependencies": [
         "crates/badness-parser"
       ]
     },
     {
       "path": "crates/badness-parser",
-      "version": "0.15.0",
-      "tag": "badness-parser-v0.15.0"
+      "version": "0.15.1",
+      "tag": "badness-parser-v0.15.1"
     },
     {
       "path": "editors/code",
-      "version": "0.32.0",
-      "tag": "badness-code-v0.32.0",
+      "version": "0.32.1",
+      "tag": "badness-code-v0.32.1",
       "dependencies": [
         "."
       ]
@@ -36,8 +36,8 @@
   "pending-release-targets": [
     {
       "path": ".",
-      "version": "0.32.0",
-      "tag": "v0.32.0",
+      "version": "0.32.1",
+      "tag": "v0.32.1",
       "dependencies": [
         "crates/badness-formatter",
         "crates/badness-parser"
@@ -45,21 +45,21 @@
     },
     {
       "path": "crates/badness-formatter",
-      "version": "0.15.0",
-      "tag": "badness-formatter-v0.15.0",
+      "version": "0.15.1",
+      "tag": "badness-formatter-v0.15.1",
       "dependencies": [
         "crates/badness-parser"
       ]
     },
     {
       "path": "crates/badness-parser",
-      "version": "0.15.0",
-      "tag": "badness-parser-v0.15.0"
+      "version": "0.15.1",
+      "tag": "badness-parser-v0.15.1"
     },
     {
       "path": "editors/code",
-      "version": "0.32.0",
-      "tag": "badness-code-v0.32.0",
+      "version": "0.32.1",
+      "tag": "badness-code-v0.32.1",
       "dependencies": [
         "."
       ]

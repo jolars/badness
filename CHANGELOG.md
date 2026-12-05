@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.32.1](https://github.com/jolars/badness/compare/v0.32.0...v0.32.1) (2026-12-05)
+
+### Bug Fixes
+
+- **formatter:** keep relations tight after opening delimiters ([`25fc15b`](https://github.com/jolars/badness/commit/25fc15b025a32b092e8a83a2d0664ae49aab4206)), fixes [#282](https://github.com/jolars/badness/issues/282)
+- **deps:** replace yanked `pin-project-lite` version ([`07b87a8`](https://github.com/jolars/badness/commit/07b87a81ccf435fea2e11133958f091d595fdbc1)), fixes [#283](https://github.com/jolars/badness/issues/283)
+- **parser:** keep empty math inside bracket options ([`8f0d2e1`](https://github.com/jolars/badness/commit/8f0d2e1fff51fa6dd06ef1711b8adb2593d6efdb)), fixes [#272](https://github.com/jolars/badness/issues/272)
+
+### Performance Improvements
+
+- **lsp:** reduce rename latency ([`121cd7b`](https://github.com/jolars/badness/commit/121cd7b35adc4f06228c25b222b3fb282d5e9bda))
+
+### Dependencies
+
+- updated crates/badness-formatter to v0.15.1
+- updated crates/badness-parser to v0.15.1
+
 ## [0.32.0](https://github.com/jolars/badness/compare/v0.31.0...v0.32.0) (2026-12-03)
 
 ### Features

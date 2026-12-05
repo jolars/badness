@@ -18,3 +18,35 @@
     \draw (\x,0) -- (\x,1);%
   }%
 \end{tikzpicture}
+\begin{tikzpicture}
+  \draw (0,0) -- (1,0);%
+  % A comment
+  \foreach \y in {1,2}
+  {%
+    \draw (0,\y) -- (1,\y);%
+  }%
+\end{tikzpicture}
+\begin{tikzpicture}
+  \begin{axis}
+    \foreach \a in {1,2} {%
+      \addplot expression
+      {%
+        \a*x%
+      };%
+    }%
+  \end{axis}
+\end{tikzpicture}
+\foreach \x in {1,2}
+{%
+  \draw (0,\x) -- (1,\x);%
+}%
+\begin{tikzpicture}
+  \foreach \x in
+  {%
+    1,%
+    2%
+  }
+  {%
+    \draw (0,\x) -- (1,\x);%
+  }%
+\end{tikzpicture}

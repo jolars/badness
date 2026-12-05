@@ -16,7 +16,9 @@ use crate::parser::lexer::{ExplToggle, expl_toggle};
 use crate::parser::{LatexFlavor, parse_with_declarations, parse_with_flavor};
 use crate::semantic::expl3::{StatementMap, segment_expl_statements};
 use crate::semantic::signature::document_class_signatures;
-use crate::semantic::tikz::{pic_argument_head, standalone_prefix_end, statement_glue};
+use crate::semantic::tikz::{
+    BracedForeach, braced_foreach, pic_argument_head, standalone_prefix_end, statement_glue,
+};
 use crate::semantic::{
     ArgKind, ArgSpec, ArgumentDomain, CitationPlacement, ContentKind, DelimiterRole, MathClass,
     SignatureDb, Signatures, expl3, match_arg_slot, match_verbatim_arg_slot, math_atoms,
@@ -1346,11 +1348,6 @@ fn lower_node(node: &SyntaxNode, cx: LowerCtx<'_>) -> Ir {
                 {
                     return ir;
                 }
-                if is_foreach_body(node, cx)
-                    && let Some(ir) = lower_tikz_path_group(node, cx)
-                {
-                    return ir;
-                }
                 return lower_opaque_group(node, cx);
             }
             // Tier-2 residue (the non-`Reflow` modes and the margined-line
@@ -2230,6 +2227,15 @@ impl<'a> LineBuilder<'a> {
         }
     }
 
+    /// Resume the last segment when a fill atom is glued to its closing line.
+    fn resume_last_segment(&mut self) {
+        self.seal_last_line();
+        if let Some(segment) = self.lines.pop() {
+            self.pending_sep = self.seps.pop().expect("segment separator");
+            self.push_atom_piece(segment, "");
+        }
+    }
+
     /// End the current logical line: flush the atom and, when the run is non-empty,
     /// render it (a fill under reflow, sentences under sentence/semantic) and commit
     /// it. Under `.dtx` prose reflow (`margin` set) the segment is wrapped in an
@@ -2326,7 +2332,7 @@ fn reflow_elements_checked(
     elements: impl Iterator<Item = SyntaxElement>,
     cx: LowerCtx<'_>,
     kind: ReflowKind,
-    mut probed_child: Option<(SyntaxNode, Ir)>,
+    mut probed_child: Option<(&SyntaxNode, Ir)>,
 ) -> (Ir, bool) {
     // Collect the stream for lookahead across newlines. Flatten inline prose
     // commands so their bodies reflow with their surroundings. Keep
@@ -2359,8 +2365,19 @@ fn reflow_elements_checked(
     // *flattened* stream so the verdict indices match the loop's.
     let unit_glue: Option<Vec<bool>> =
         (kind == ReflowKind::StatementInterior).then(|| statement_glue(&elements));
-    let hug_statement_groups = (structural || kind == ReflowKind::StatementInterior)
-        && !run_carries_doc_margin(&elements, cx);
+    let carries_doc_margin = run_carries_doc_margin(&elements, cx);
+    let hug_statement_groups = kind == ReflowKind::StatementInterior && !carries_doc_margin;
+    let recognize_foreach = cx.wrap == WrapMode::Reflow
+        && !carries_doc_margin
+        && matches!(
+            kind,
+            ReflowKind::Prose | ReflowKind::Statement | ReflowKind::StatementInterior
+        );
+    let foreach_at = |index| {
+        recognize_foreach
+            .then(|| reflow_foreach(&elements[index..], cx))
+            .flatten()
+    };
 
     // Under `.dtx` prose reflow each segment is wrapped in a `% ` margin prefix and
     // the per-line `DOC_MARGIN` tokens are dropped; `None` otherwise.
@@ -2470,26 +2487,11 @@ fn reflow_elements_checked(
                             | ReflowKind::AlignmentBody
                     );
                     let prev_is_command = residue_applies && line_has_content && line_all_commands;
-                    let next_is_command =
-                        residue_applies && line_is_command_only(&elements, idx, cx);
-                    // A standalone braced loop can sit outside a STATEMENT.
-                    // Its body seam is width-owned even in the authored-line
-                    // fallback, so a break emitted there stays a soft gap.
-                    let before_loop_body = if structural
-                        && hug_statement_groups
-                        && let Some(node) = elements.get(idx).and_then(SyntaxElement::as_node)
-                        && is_foreach_body(node, cx)
-                        && !cx.suppressed(node.text_range())
-                        && !doc_margin_opens_line(node, cx)
-                    {
-                        let ir = lower_node(node, cx);
-                        let forced = ir.contains_forced_break();
-                        probed_child = Some((node.clone(), ir));
-                        forced
-                    } else {
-                        false
-                    };
-                    if (kind == ReflowKind::Statement && !before_loop_body)
+                    let next_is_command = residue_applies
+                        && line_is_command_only(&elements, idx, cx, |index| {
+                            foreach_at(index).is_some()
+                        });
+                    if kind == ReflowKind::Statement
                         || cx.wrap == WrapMode::Preserve
                         || cx.wrap == WrapMode::Semantic
                         || prev_is_command
@@ -2719,6 +2721,25 @@ fn reflow_elements_checked(
                 continue;
             }
             SyntaxElement::Node(child) => {
+                if let Some(parts) = foreach_at(idx) {
+                    let end = idx + parts.body;
+                    let loop_elements = &elements[idx..=end];
+                    let ir = lower_foreach(loop_elements, parts, cx);
+                    // Keep the loop in the fill so glued suffixes stay attached
+                    // and a gap after it remains a wrap opportunity.
+                    if statement_leading_comment(child, cx)
+                        .is_some_and(|comment| cx.omitted_leading_comment != Some(comment.text_range()))
+                    {
+                        b.end_line();
+                    } else if after_block && !after_block_closed && !after_block_gap {
+                        b.resume_last_segment();
+                    }
+                    b.push_atom_piece(ir, "");
+                    line_has_content = true;
+                    line_all_commands = false;
+                    idx = end + 1;
+                    continue;
+                }
                 let (ir, source) = if let Some(last) = super::beamer::wrapper_end(&elements, idx)
                     && !run_carries_doc_margin(&elements[idx..=last], cx)
                 {
@@ -2728,7 +2749,7 @@ fn reflow_elements_checked(
                     idx = last;
                     (ir, source)
                 } else {
-                    let ir = if probed_child.as_ref().is_some_and(|(node, _)| node == child) {
+                    let ir = if probed_child.as_ref().is_some_and(|(node, _)| *node == child) {
                         probed_child.take().expect("matched probed child").1
                     } else {
                         lower_node(child, cx)
@@ -2862,8 +2883,7 @@ fn reflow_elements_checked(
                         && child.last_token().is_some_and(|token| token.kind() == SyntaxKind::R_BRACE)
                         && (!b.atom.is_empty() || !b.run.is_empty())
                         && !cx.suppressed(child.text_range())
-                        && !doc_margin_opens_line(child, cx)
-                        && (kind == ReflowKind::StatementInterior || is_foreach_body(child, cx));
+                        && !doc_margin_opens_line(child, cx);
                     let rides_preceding_block = after_block
                         && !after_block_gap
                         && !after_block_closed
@@ -8072,7 +8092,7 @@ fn lower_bracketed(
     close: SyntaxKind,
     cx: LowerCtx<'_>,
     keyval: bool,
-    probed_child: Option<(SyntaxNode, Ir)>,
+    probed_child: Option<(&SyntaxNode, Ir)>,
     statement_body: Option<Ir>,
 ) -> Ir {
     let mut open_ir = Ir::Nil;
@@ -8393,10 +8413,10 @@ fn lower_opaque_group(node: &SyntaxNode, cx: LowerCtx<'_>) -> Ir {
                     // The block path lowers children in the same context.
                     // Reuse this IR so each enclosing group does not lower
                     // the entire forced-break subtree twice.
-                    return block(Some((child, ir)));
+                    return block(Some((&child, ir)));
                 }
                 if matches!(pending, Some((_, true))) {
-                    return block(Some((child, ir)));
+                    return block(Some((&child, ir)));
                 }
                 commit_gap(&mut atoms, &mut atom, &mut pending);
                 atom.push(ir);
@@ -9225,45 +9245,73 @@ fn command_is_block(command: &SyntaxNode, cx: LowerCtx<'_>) -> bool {
     })
 }
 
-/// Recognize the same literal loop header used for standalone TikZ statements.
-fn is_foreach_body(group: &SyntaxNode, cx: LowerCtx<'_>) -> bool {
-    if group.kind() != SyntaxKind::GROUP
-        || !group.parent().is_some_and(|parent| {
-            matches!(parent.kind(), SyntaxKind::PARAGRAPH | SyntaxKind::STATEMENT)
-        })
-        || !in_statement_body_env(group, cx)
+/// A literal header proves the loop shape even in an input file whose
+/// enclosing picture is in another document.
+fn reflow_foreach(elements: &[SyntaxElement], cx: LowerCtx<'_>) -> Option<BracedForeach> {
+    let parts = braced_foreach(elements)?;
+    let head = elements.first()?.as_node()?;
+    let range = head.text_range().cover(elements[parts.body].text_range());
+    if !head.parent().is_some_and(|parent| {
+        matches!(parent.kind(), SyntaxKind::PARAGRAPH | SyntaxKind::STATEMENT)
+    }) || cx.in_dtx_doc_region
+        || cx.preserve_dtx_nested_layout
+        || cx.signatures.overrides_command(head)
+        || cx.overlaps_expl3(range)
+        || cx.suppressed.iter().any(|r| r.intersect(range).is_some())
+        || doc_margin_opens_line(head, cx)
     {
-        return false;
+        return None;
+    }
+    Some(parts)
+}
+
+/// Lower a complete loop before the paragraph can commit its header or list as
+/// separate blocks.
+fn lower_foreach(elements: &[SyntaxElement], parts: BracedForeach, cx: LowerCtx<'_>) -> Ir {
+    let list = elements[parts.list].as_node().expect("foreach list group");
+    let body = elements[parts.body].as_node().expect("foreach body group");
+    let header = reflow_elements(
+        elements[..=parts.keyword].iter().cloned(),
+        cx,
+        ReflowKind::StatementInterior,
+    );
+    let list = lower_foreach_group(
+        &elements[parts.keyword + 1..parts.list],
+        list,
+        lower_node(list, cx),
+    );
+    let body = lower_foreach_group(
+        &elements[parts.list + 1..parts.body],
+        body,
+        lower_tikz_path_group(body, cx).unwrap_or_else(|| lower_node(body, cx)),
+    );
+    Ir::concat([header, list, body])
+}
+
+/// Fit each brace group from the column where the preceding part actually
+/// finishes. The list may span several lines and still have room beside its
+/// closing brace for the body opener. Preserve glued and blank boundaries.
+fn lower_foreach_group(gap: &[SyntaxElement], node: &SyntaxNode, group: Ir) -> Ir {
+    let group = Ir::AlignLine(Ir::group(group).into());
+    let mut gap = gap.iter().cloned().peekable();
+    let Some(first) = gap.next().and_then(SyntaxElement::into_token) else {
+        return group;
+    };
+    if consume_gap(&first, &mut gap) == Gap::Blank {
+        return Ir::concat([Ir::empty_line(), group]);
     }
 
-    let mut prefix = vec![SyntaxElement::Node(group.clone())];
-    let mut seen_list = false;
-    for element in group.siblings_with_tokens(rowan::Direction::Prev).skip(1) {
-        match element.kind() {
-            SyntaxKind::GROUP if !seen_list => seen_list = true,
-            SyntaxKind::COMMAND => {
-                let Some(head) = element.as_node() else {
-                    return false;
-                };
-                if command_name(head).as_deref() == Some("foreach") {
-                    if cx.signatures.overrides_command(head) {
-                        return false;
-                    }
-                    prefix.push(element);
-                    prefix.reverse();
-                    return standalone_prefix_end(&prefix) == Some(prefix.len() - 1);
-                }
-            }
-            SyntaxKind::WORD
-                if element
-                    .as_token()
-                    .is_some_and(|t| matches!(t.text(), "in" | "/")) => {}
-            kind if is_collapsible_trivia(kind) => {}
-            _ => break,
-        }
-        prefix.push(element);
+    // Allow a prefix fit when the opener can end its own line. With content
+    // glued to the brace, the first authored row can shrink on reformatting
+    // after a width wrap. Use the same full-group measurement on both passes.
+    let alongside = Ir::concat([Ir::line(), group]);
+    if node.children_with_tokens().nth(1).is_some_and(|element| {
+        is_collapsible_trivia_element(&element) || element.kind() == SyntaxKind::COMMENT
+    }) {
+        Ir::group_hug(alongside)
+    } else {
+        Ir::group(alongside)
     }
-    false
 }
 
 fn is_tikz_pic_definition(group: &SyntaxNode, cx: LowerCtx<'_>) -> bool {
@@ -9361,7 +9409,7 @@ fn is_pgf_handler_value(group: &SyntaxNode, suffix: &str) -> bool {
             })
 }
 
-/// Recognize direct, terminated path statements in a proven TikZ code group.
+/// Recognize direct, terminated picture statements in a proven TikZ code group.
 /// Other code keeps the usual opaque layout. The terminators and delimiters
 /// survive reflow, so the same path boundaries are recovered on the next pass.
 fn lower_tikz_path_group(group: &SyntaxNode, cx: LowerCtx<'_>) -> Option<Ir> {
@@ -9383,6 +9431,19 @@ fn lower_tikz_path_group(group: &SyntaxNode, cx: LowerCtx<'_>) -> Option<Ir> {
         return None;
     };
     if open.kind() != SyntaxKind::L_BRACE || close.kind() != SyntaxKind::R_BRACE {
+        return None;
+    }
+    // Bracketed layout replaces edge gaps with line breaks. The opaque flat
+    // candidate preserves padding, so decline when a break would change the
+    // next pass's flat width.
+    fn padded_edge(elements: impl Iterator<Item = SyntaxElement>) -> bool {
+        let mut elements = elements.peekable();
+        let Some(token) = elements.next().and_then(SyntaxElement::into_token) else {
+            return false;
+        };
+        is_collapsible_trivia(token.kind()) && consume_gap(&token, &mut elements).flat() != " "
+    }
+    if padded_edge(middle.iter().cloned()) || padded_edge(middle.iter().rev().cloned()) {
         return None;
     }
 
@@ -9461,12 +9522,14 @@ fn is_tikz_path_head(head: &SyntaxNode) -> bool {
                 | "node"
                 | "pic"
                 | "coordinate"
+                | "addplot"
+                | "addplot3"
         )
     )
 }
 
-/// A path ends at a literal semicolon outside options, coordinates and child
-/// nodes. Reject ambiguous terminators rather than reflowing across them.
+/// A picture statement ends at a literal semicolon outside options, coordinates
+/// and child nodes. Reject ambiguous terminators rather than reflowing across them.
 fn tikz_path_end(elements: &[SyntaxElement], cx: LowerCtx<'_>) -> Option<usize> {
     let head = elements.first()?.as_node()?;
     if cx.signatures.overrides_command(head) || !is_tikz_path_head(head) {
@@ -12145,16 +12208,22 @@ fn consume_widened_gap_slice(elements: &[SyntaxElement], i: &mut usize) -> usize
 /// Detect a physical line containing only non-inline commands. Curated
 /// block commands already get their own line through the signature
 /// rule. This check also preserves authored breaks around unknown
-/// commands and local definitions.
+/// commands and local definitions. A proven loop is a full construct even
+/// when its bare command is the only part on the current source line.
 ///
 /// The rule hardens an existing break. It stays hard on reparse if it
 /// still separates a command-only line. If the width fill first created
 /// that break, hardening it yields the same greedy layout on either side
 /// (`reflow_command_stranded_by_width`). This intentional newline read is
 /// reported by `--checks trivia-strict`.
-fn line_is_command_only(elements: &[SyntaxElement], start: usize, cx: LowerCtx<'_>) -> bool {
+fn line_is_command_only(
+    elements: &[SyntaxElement],
+    start: usize,
+    cx: LowerCtx<'_>,
+    is_foreach: impl Fn(usize) -> bool,
+) -> bool {
     let mut saw_command = false;
-    for element in &elements[start..] {
+    for (index, element) in elements.iter().enumerate().skip(start) {
         match element {
             SyntaxElement::Token(t) if t.kind() == SyntaxKind::NEWLINE => break,
             SyntaxElement::Token(t) if t.kind() == SyntaxKind::COMMENT => break,
@@ -12163,7 +12232,9 @@ fn line_is_command_only(elements: &[SyntaxElement], start: usize, cx: LowerCtx<'
             }
             SyntaxElement::Token(t) if t.kind() == SyntaxKind::WHITESPACE => continue,
             SyntaxElement::Node(n)
-                if n.kind() == SyntaxKind::COMMAND && !command_is_inline(n, cx) =>
+                if n.kind() == SyntaxKind::COMMAND
+                    && !is_foreach(index)
+                    && !command_is_inline(n, cx) =>
             {
                 saw_command = true
             }

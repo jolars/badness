@@ -2031,6 +2031,85 @@ fn tikz_group_opener_wraps_when_its_line_exceeds_the_width() {
 }
 
 #[test]
+fn tikz_foreach_groups_fit_from_the_preceding_parts_closing_line() {
+    let inline = concat!(
+        "\\begin{tikzpicture}\n",
+        "  % The list closes on its last item.\n",
+        "  \\foreach \\x in {%\n",
+        "    1234567890123} {%\n",
+        "      \\relax%\n",
+        "    }%\n",
+        "\\end{tikzpicture}\n",
+    );
+    let body_wrapped = inline.replace("} {%\n      \\relax%\n    }", "}\n  {%\n    \\relax%\n  }");
+    let both_wrapped = body_wrapped.replace("in {%", "in\n  {%");
+    for (line_width, expected) in [(21, inline), (20, &body_wrapped), (18, &both_wrapped)] {
+        let style = FormatStyle {
+            line_width,
+            ..FormatStyle::default()
+        };
+        for input in [inline, &body_wrapped, &both_wrapped] {
+            assert_eq!(format_with_style(input, style).unwrap(), expected);
+        }
+    }
+}
+
+#[test]
+fn tikz_foreach_in_prose_rejoins_a_split_header_in_one_pass() {
+    let split = "This yields\n\\foreach\n\\x\nin\n{1,2,...,6}\n{\\x, }\n";
+    let inline = "This yields \\foreach \\x in {1,2,...,6} {\\x, }\n";
+    assert_eq!(format(split).unwrap(), inline);
+    assert_format_invariants_with_style(inline, FormatStyle::default());
+}
+
+#[test]
+fn tikz_foreach_keeps_a_glued_control_space() {
+    let tail = "\\foreach \\x in {%\n1,2%\n} {\\x}\\\nafter\n";
+    for (prefix, expected_prefix) in [("", ""), ("{a%\n}", "{a%\n}")] {
+        let output = format(&format!("{prefix}{tail}")).unwrap();
+        assert!(output.starts_with(&format!("{expected_prefix}\\foreach")));
+        assert!(output.contains("{\\x}\\\nafter"), "{output}");
+        assert_eq!(format(&output).unwrap(), output);
+    }
+}
+
+#[test]
+fn tikz_foreach_wraps_following_prose() {
+    let input = "\\foreach \\x in {%\n1,2%\n} {\\x} one two three four five.\n";
+    let style = FormatStyle {
+        line_width: 20,
+        ..FormatStyle::default()
+    };
+    let output = format_with_style(input, style).unwrap();
+    for line in output.lines() {
+        assert!(line.len() <= style.line_width, "{output}");
+    }
+    assert_eq!(format_with_style(&output, style).unwrap(), output);
+}
+
+#[test]
+fn tikz_foreach_wrapped_opaque_body_opener_is_idempotent() {
+    let input = format!(
+        "\\foreach \\x in {{%\n1,2%\n}} {{{}%\n}}\n",
+        "alpha ".repeat(14).trim_end()
+    );
+    let output = format(&input).unwrap();
+    assert_eq!(format(&output).unwrap(), output);
+}
+
+#[test]
+fn tikz_foreach_plot_body_keeps_wide_brace_padding() {
+    let input = "\\begin{tikzpicture}\n\\begin{axis}\n\\foreach \\a in{1,2}{\\addplot expression {\\a*x};  }\n\\end{axis}\n\\end{tikzpicture}\n";
+    let style = FormatStyle {
+        line_width: 53,
+        ..FormatStyle::default()
+    };
+    let output = format_with_style(input, style).unwrap();
+    assert!(output.contains(";  }"), "{output}");
+    assert_eq!(format_with_style(&output, style).unwrap(), output);
+}
+
+#[test]
 fn tikz_setter_before_a_commented_command_wraps_consistently() {
     let style = FormatStyle {
         line_width: 25,

@@ -125,29 +125,51 @@ pub fn standalone_prefix_end(elements: &[SyntaxElement]) -> Option<usize> {
             }
             args.next().is_none().then_some(start)
         }
-        "foreach" if bare_control_word(head.syntax()) => {
-            let keyword = loop {
-                if !bare_control_word(parts.next()?.1.as_node()?) {
-                    return None;
-                }
-                let token = parts.next()?.1.as_token()?;
-                if token.kind() != SyntaxKind::WORD {
-                    return None;
-                }
-                if token.text() != "/" {
-                    break token;
-                }
-            };
-            let list = parts.next()?.1.as_node()?;
-            let (end, body) = parts.next()?;
-            if keyword.text() == "in" && closed_group(list) && closed_group(body.as_node()?) {
-                Some(end)
-            } else {
-                None
-            }
-        }
+        "foreach" => braced_foreach(elements).map(|groups| groups.body),
         _ => None,
     }
+}
+
+/// Positions of `in` and the two braced groups in a literal loop header.
+pub struct BracedForeach {
+    pub keyword: usize,
+    pub list: usize,
+    pub body: usize,
+}
+
+/// Recognize a literal `\foreach` with slash-separated variables, a braced
+/// list, and a braced body. Leave options, unbraced forms, and nonliteral
+/// operands to the caller's fallback.
+pub fn braced_foreach(elements: &[SyntaxElement]) -> Option<BracedForeach> {
+    let mut parts = elements
+        .iter()
+        .enumerate()
+        .filter(|(_, element)| !is_collapsible_trivia(element.kind()));
+    let head = parts.next()?.1.as_node()?;
+    if !bare_control_word(head) || command_name(head).as_deref() != Some("foreach") {
+        return None;
+    }
+    let keyword = loop {
+        if !bare_control_word(parts.next()?.1.as_node()?) {
+            return None;
+        }
+        let (index, element) = parts.next()?;
+        let token = element.as_token()?;
+        match (token.kind(), token.text()) {
+            (SyntaxKind::WORD, "/") => {}
+            (SyntaxKind::WORD, "in") => break index,
+            _ => return None,
+        }
+    };
+    let (list, list_group) = parts.next()?;
+    let (body, body_group) = parts.next()?;
+    (closed_group(list_group.as_node()?) && closed_group(body_group.as_node()?)).then_some(
+        BracedForeach {
+            keyword,
+            list,
+            body,
+        },
+    )
 }
 
 fn bare_control_word(node: &SyntaxNode) -> bool {

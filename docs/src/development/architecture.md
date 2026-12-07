@@ -58,9 +58,9 @@ documents.
 
 ## The crates
 
-The root package, `badness`, builds the executable and owns the
-CLI, linter, language server, configuration, and project discovery. It handles
-filesystem access and passes resolved inputs to the libraries.
+The root package, `badness`, builds the executable and owns the CLI, linter,
+language server, configuration, and project discovery. It handles filesystem
+access and passes resolved inputs to the libraries.
 
 `badness-parser` contains the LaTeX and BibTeX syntax trees, parsers, typed AST
 wrappers, and semantic models. Its `data/` directory holds signature data, which
@@ -777,11 +777,11 @@ a universal pass condition.
 
 ### Paragraph line breaks
 
-The CLI and LSP resolve a shared wrap preset and domain overrides before
-calling the formatter. Lowering selects prose, code, or math layout based on
-syntax and signature context. Width scopes in the IR let the printer measure a
-domain from the actual current column, including when a prose argument is nested
-inside code.
+The CLI and LSP resolve a shared wrap preset and domain overrides before calling
+the formatter. Lowering selects prose, code, or math layout based on syntax and
+signature context. Width scopes in the IR let the printer measure a domain from
+the actual current column, including when a prose argument is nested inside
+code.
 
 `WrapMode` determines how the printer handles paragraph breaks. The default,
 `Reflow`, fills lines to the configured width. `Stable` keeps acceptable

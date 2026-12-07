@@ -7,12 +7,12 @@ rules and parser features.
 
 ## Getting set up
 
-Badness is a Rust workspace (edition 2024). The root package, `badness`,
-ships the CLI, language server, and linter in one executable. The published
+Badness is a Rust workspace (edition 2024). The root package, `badness`, ships
+the CLI, language server, and linter in one executable. The published
 `badness-parser` and `badness-formatter` library crates live under `crates/`.
-The unpublished `badness-dev` crate gives integration tests, benchmarks, and
-the rule reference generator access to the binary's modules. The toolchain is
-pinned by `rust-toolchain.toml`, so a stable `rustup` install picks up the right
+The unpublished `badness-dev` crate gives integration tests, benchmarks, and the
+rule reference generator access to the binary's modules. The toolchain is pinned
+by `rust-toolchain.toml`, so a stable `rustup` install picks up the right
 version automatically. The published crates support Rust 1.89 and newer; CI
 checks that compatibility floor separately from the pinned development
 toolchain.

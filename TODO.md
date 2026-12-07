@@ -49,7 +49,7 @@ Status: `[ ]` todo · `[~]` in progress · `[x]` done
   accessors. Keep reparse tiers, `ReparseBase` internals, generated signature
   tables, and AST compatibility shims out of the stable interface where
   possible. Decide whether Rowan type identity is part of the embedding API.
-- [ ] **Return the replacement span and text from range formatting.** Let the
+- [x] **Return the replacement span and text from range formatting.** Let the
   formatter expand the selection. Move the LSP and dprint to the shared entry
   point so they apply the formatter's replacement span consistently.
 - [ ] **Check Rust API compatibility against each stable release.** Run

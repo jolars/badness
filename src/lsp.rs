@@ -95,7 +95,7 @@ use crate::file_discovery::{
 };
 use crate::formatter::sentence::{SentenceLanguage, resolve_owned};
 use crate::formatter::{
-    FormatStyle, SentenceOptions, WrapMode, declared_scope, expand_to_document_blocks,
+    FormatOptions, FormatStyle, SentenceOptions, declared_scope, expand_to_document_blocks,
     format_node_range_with_signatures_sentence, format_node_with_signatures_sentence,
     format_with_declarations_sentence,
 };
@@ -379,18 +379,10 @@ impl EditorSettings {
     }
 }
 
-/// A document's resolved configuration: the formatter [`FormatStyle`] (with `wrap`
-/// still a placeholder) plus the lint selection. Project configs win outright;
-/// global configs override editor widths only for keys they set. Cached per
-/// anchor dir in [`GlobalState::config_cache`].
+/// A document's resolved formatter and lint settings, cached by anchor directory.
 #[derive(Debug, Clone)]
 struct ResolvedSettings {
-    /// Width knobs and `math_wrap` set; `wrap` is the [`WrapMode::default`]
-    /// placeholder. `math_wrap` needs no per-file resolution here: its `Auto`
-    /// default resolves against the effective wrap inside the formatter.
-    style: FormatStyle,
-    /// When omitted, use the default for the file kind.
-    wrap_override: Option<WrapMode>,
+    style: FormatOptions,
     /// Use the request's tab size when no project config or explicit indent width applies.
     use_request_tab_size: bool,
     /// The `[lint]` rule selection (the default-enabled rules when
@@ -560,14 +552,14 @@ impl ResolvedSettings {
                 source,
                 ConfigSource::Explicit(_) | ConfigSource::Discovered(_)
             );
-            let mut style = FormatStyle::from(&config.format);
+            let mut style = config.format.format_options();
             if !project {
                 let editor_style = editor.to_format_style();
                 if config.format.line_width.is_none() {
-                    style.line_width = editor_style.line_width;
+                    style.style.line_width = editor_style.line_width;
                 }
                 if config.format.indent_width.is_none() {
-                    style.indent_width = editor_style.indent_width;
+                    style.style.indent_width = editor_style.indent_width;
                 }
             }
             let (sentence_lang, sentence_no_break) = resolve_owned(
@@ -576,7 +568,6 @@ impl ResolvedSettings {
             );
             Self {
                 style,
-                wrap_override: config.format.wrap.map(Into::into),
                 use_request_tab_size: !project
                     && config.format.indent_width.is_none()
                     && editor.indent_width.is_none(),
@@ -596,8 +587,7 @@ impl ResolvedSettings {
     /// configured wrap, the default-enabled rule set, and no exclude filter.
     fn from_editor(editor: &EditorSettings) -> Self {
         Self {
-            style: editor.to_format_style(),
-            wrap_override: None,
+            style: editor.to_format_style().into(),
             use_request_tab_size: editor.indent_width.is_none(),
             lint: LintConfig::default(),
             exclude: ExcludeFilter::none(),
@@ -610,12 +600,11 @@ impl ResolvedSettings {
 
     /// Apply request options after resolving widths so all formatting handlers
     /// honor the same precedence.
-    fn format_style(&self, options: &FormattingOptions) -> FormatStyle {
+    fn format_style(&self, options: &FormattingOptions) -> FormatOptions {
         let mut style = self.style;
         if self.use_request_tab_size && options.tab_size > 0 {
-            style.indent_width = options.tab_size as usize;
+            style.style.indent_width = options.tab_size as usize;
         }
-        style.wrap = self.wrap_override.unwrap_or_default();
         style
     }
 
@@ -836,7 +825,7 @@ enum WorkerJob {
         id: RequestId,
         path: PathBuf,
         text: Arc<TextBuffer>,
-        style: FormatStyle,
+        style: FormatOptions,
         kind: FileKind,
         /// The sentence segmentation language and merged no-break abbreviations,
         /// resolved from the document's config (see [`ResolvedSettings`]).
@@ -849,7 +838,7 @@ enum WorkerJob {
         id: RequestId,
         path: PathBuf,
         text: Arc<TextBuffer>,
-        style: FormatStyle,
+        style: FormatOptions,
         kind: FileKind,
         range: Range,
         sentence_lang: SentenceLanguage,
@@ -859,7 +848,7 @@ enum WorkerJob {
         id: RequestId,
         path: PathBuf,
         text: Arc<TextBuffer>,
-        style: FormatStyle,
+        style: FormatOptions,
         kind: FileKind,
         position: Position,
         sentence_lang: SentenceLanguage,
@@ -4035,7 +4024,7 @@ fn run_format(
     id: RequestId,
     path: &Path,
     text: &TextBuffer,
-    style: FormatStyle,
+    style: FormatOptions,
     kind: FileKind,
     sentence: SentenceOptions<'_>,
     out_tx: &WorkerSender,
@@ -4054,7 +4043,7 @@ fn compute_format(
     snapshot: &Analysis,
     path: &Path,
     text: &TextBuffer,
-    style: FormatStyle,
+    style: FormatOptions,
     kind: FileKind,
     sentence: SentenceOptions<'_>,
 ) -> Option<TextEdit> {
@@ -4088,7 +4077,7 @@ fn compute_format(
                     return Some(None);
                 }
                 let root = snapshot.parsed_bib_tree(file);
-                Some(bib_format_node(&root, style).ok())
+                Some(bib_format_node(&root, style.style).ok())
             }
         }
     }));
@@ -4109,7 +4098,7 @@ fn compute_format(
                 snapshot.declarations(),
             )
             .ok(),
-            FileKind::Bib => bib_format_with_style(text, style).ok(),
+            FileKind::Bib => bib_format_with_style(text, style.style).ok(),
         },
     }?;
 
@@ -4136,7 +4125,7 @@ fn run_range_format(
     id: RequestId,
     path: &Path,
     text: &TextBuffer,
-    style: FormatStyle,
+    style: FormatOptions,
     kind: FileKind,
     range: Range,
     sentence: SentenceOptions<'_>,
@@ -4163,7 +4152,7 @@ fn compute_range_format(
     snapshot: &Analysis,
     path: &Path,
     text: &TextBuffer,
-    style: FormatStyle,
+    style: FormatOptions,
     kind: FileKind,
     sel_range: Range,
     sentence: SentenceOptions<'_>,
@@ -4238,7 +4227,7 @@ fn range_edits_for_root(
     text: &str,
     idx: &LineIndex,
     sel: TextRange,
-    style: FormatStyle,
+    style: FormatOptions,
     external: &SignatureDb,
     sentence: SentenceOptions<'_>,
 ) -> Option<Vec<TextEdit>> {
@@ -4263,7 +4252,7 @@ fn run_on_type_format(
     id: RequestId,
     path: &Path,
     text: &TextBuffer,
-    style: FormatStyle,
+    style: FormatOptions,
     kind: FileKind,
     position: Position,
     sentence: SentenceOptions<'_>,
@@ -4292,7 +4281,7 @@ fn compute_on_type_format(
     snapshot: &Analysis,
     path: &Path,
     text: &TextBuffer,
-    style: FormatStyle,
+    style: FormatOptions,
     kind: FileKind,
     position: Position,
     sentence: SentenceOptions<'_>,
@@ -7381,6 +7370,7 @@ fn diff_to_edits(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::formatter::WrapMode;
 
     #[test]
     fn compiled_label_numbers_follow_the_document_scope() {
@@ -8028,8 +8018,8 @@ mod tests {
         });
         let resolved = state.resolve_settings(&file_uri_in(dir.path()));
         assert!(!resolved.use_request_tab_size);
-        assert_eq!(resolved.style.line_width, 100);
-        assert_eq!(resolved.style.indent_width, 8);
+        assert_eq!(resolved.style.style.line_width, 100);
+        assert_eq!(resolved.style.style.indent_width, 8);
     }
 
     #[test]
@@ -8042,13 +8032,13 @@ mod tests {
         });
         let resolved = state.resolve_settings(&file_uri_in(dir.path()));
         assert!(resolved.use_request_tab_size);
-        assert_eq!(resolved.style.line_width, 40);
+        assert_eq!(resolved.style.style.line_width, 40);
         // Unset editor knob keeps the built-in default.
         assert_eq!(
-            resolved.style.indent_width,
+            resolved.style.style.indent_width,
             FormatStyle::default().indent_width
         );
-        assert!(resolved.wrap_override.is_none());
+        assert_eq!(resolved.style.style.wrap, WrapMode::Reflow);
     }
 
     #[test]
@@ -8061,7 +8051,7 @@ mod tests {
         .expect("write config");
         let mut state = state_with_editor(EditorSettings::default());
         let resolved = state.resolve_settings(&file_uri_in(dir.path()));
-        assert_eq!(resolved.wrap_override, Some(WrapMode::Preserve));
+        assert_eq!(resolved.style.style.wrap, WrapMode::Preserve);
     }
 
     #[test]
@@ -8074,7 +8064,7 @@ mod tests {
         .expect("write config");
         let mut state = state_with_editor(EditorSettings::default());
         let resolved = state.resolve_settings(&file_uri_in(dir.path()));
-        assert_eq!(resolved.wrap_override, Some(WrapMode::Stable));
+        assert_eq!(resolved.style.style.wrap, WrapMode::Stable);
     }
 
     #[test]
@@ -8179,13 +8169,13 @@ mod tests {
             ..Default::default()
         });
         let uri = file_uri_in(dir.path());
-        assert_eq!(state.resolve_settings(&uri).style.line_width, 40);
+        assert_eq!(state.resolve_settings(&uri).style.style.line_width, 40);
         // A later editor change is masked by the cache until it is cleared (the
         // `didChangeConfiguration` handler clears it).
         state.editor_settings.line_width = Some(72);
-        assert_eq!(state.resolve_settings(&uri).style.line_width, 40);
+        assert_eq!(state.resolve_settings(&uri).style.style.line_width, 40);
         state.config_cache.clear();
-        assert_eq!(state.resolve_settings(&uri).style.line_width, 72);
+        assert_eq!(state.resolve_settings(&uri).style.style.line_width, 72);
     }
 
     #[test]
@@ -8202,14 +8192,14 @@ mod tests {
         let uri = file_uri_in(&nested);
         let mut state = state_with_editor(EditorSettings::default());
 
-        assert_eq!(state.resolve_settings(&uri).style.line_width, 60);
+        assert_eq!(state.resolve_settings(&uri).style.style.line_width, 60);
 
         let nearer = nested.join("badness.toml");
         std::fs::write(&nearer, "[format]\nline-width = 40\n").expect("write nearer config");
-        assert_eq!(state.resolve_settings(&uri).style.line_width, 40);
+        assert_eq!(state.resolve_settings(&uri).style.style.line_width, 40);
 
         std::fs::remove_file(nearer).expect("remove nearer config");
-        assert_eq!(state.resolve_settings(&uri).style.line_width, 60);
+        assert_eq!(state.resolve_settings(&uri).style.style.line_width, 60);
     }
 
     #[test]
@@ -8227,14 +8217,14 @@ mod tests {
             line_width: Some(40),
             ..Default::default()
         });
-        assert_eq!(state.resolve_settings(&uri).style.line_width, 60);
+        assert_eq!(state.resolve_settings(&uri).style.style.line_width, 60);
 
         // A worktree's `.git` file stops discovery just like a directory does.
         let boundary = nested.join(".git");
         std::fs::write(&boundary, "gitdir: elsewhere\n").unwrap();
-        assert_eq!(state.resolve_settings(&uri).style.line_width, 40);
+        assert_eq!(state.resolve_settings(&uri).style.style.line_width, 40);
         std::fs::remove_file(boundary).unwrap();
-        assert_eq!(state.resolve_settings(&uri).style.line_width, 60);
+        assert_eq!(state.resolve_settings(&uri).style.style.line_width, 60);
     }
 
     #[test]
@@ -8277,7 +8267,7 @@ mod tests {
         std::fs::write(dir.path().join("badness.toml"), "extend = 'shared.toml'\n").unwrap();
         let uri = file_uri_in(dir.path());
         let mut state = state_with_editor(EditorSettings::default());
-        assert_eq!(state.resolve_settings(&uri).style.line_width, 40);
+        assert_eq!(state.resolve_settings(&uri).style.style.line_width, 40);
 
         let modified = std::fs::metadata(&base).unwrap().modified().unwrap();
         std::fs::write(&base, "[format]\nline-width = 60\n").unwrap();
@@ -8287,7 +8277,7 @@ mod tests {
             .unwrap()
             .set_modified(modified + std::time::Duration::from_secs(2))
             .unwrap();
-        assert_eq!(state.resolve_settings(&uri).style.line_width, 60);
+        assert_eq!(state.resolve_settings(&uri).style.style.line_width, 60);
     }
 
     #[test]
@@ -8354,11 +8344,11 @@ mod tests {
         symlink(&first, &alias).unwrap();
         let uri = file_uri_in(&alias.join("chapters"));
         let mut state = state_with_editor(EditorSettings::default());
-        assert_eq!(state.resolve_settings(&uri).style.line_width, 40);
+        assert_eq!(state.resolve_settings(&uri).style.style.line_width, 40);
 
         std::fs::remove_file(&alias).unwrap();
         symlink(&second, &alias).unwrap();
-        assert_eq!(state.resolve_settings(&uri).style.line_width, 60);
+        assert_eq!(state.resolve_settings(&uri).style.style.line_width, 60);
     }
 
     #[test]
@@ -8383,16 +8373,16 @@ mod tests {
             line_width: Some(30),
             ..Default::default()
         });
-        assert_eq!(state.resolve_settings(&uri).style.line_width, 60);
+        assert_eq!(state.resolve_settings(&uri).style.style.line_width, 60);
 
         std::fs::write(&config_target, "[format]\nline-width = 40\n").unwrap();
-        assert_eq!(state.resolve_settings(&uri).style.line_width, 40);
+        assert_eq!(state.resolve_settings(&uri).style.style.line_width, 40);
         std::fs::remove_file(config_target).unwrap();
-        assert_eq!(state.resolve_settings(&uri).style.line_width, 60);
+        assert_eq!(state.resolve_settings(&uri).style.style.line_width, 60);
         std::fs::create_dir(&git_target).unwrap();
-        assert_eq!(state.resolve_settings(&uri).style.line_width, 30);
+        assert_eq!(state.resolve_settings(&uri).style.style.line_width, 30);
         std::fs::remove_dir(git_target).unwrap();
-        assert_eq!(state.resolve_settings(&uri).style.line_width, 60);
+        assert_eq!(state.resolve_settings(&uri).style.style.line_width, 60);
     }
 
     #[test]
@@ -8404,7 +8394,7 @@ mod tests {
         });
         let resolved = state.resolve_settings(&uri("untitled:Untitled-1"));
         assert!(resolved.use_request_tab_size);
-        assert_eq!(resolved.style.line_width, 55);
+        assert_eq!(resolved.style.style.line_width, 55);
         // A non-file buffer never joins the anchor-dir cache.
         assert!(state.config_cache.is_empty());
     }

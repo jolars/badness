@@ -164,6 +164,8 @@ pub(crate) enum Ir {
     /// short lines relative to `target`, changed authored breaks, displacement,
     /// raggedness, and line count. `preferred.len() == atoms.len() - 1`.
     PreferredFill(Rc<PreferredFill>),
+    /// Lay out the subtree against its domain's absolute column limit.
+    WithWidth(usize, Rc<Ir>),
     /// Re-emit `prefix` at column 0 on every line `inner` produces. While the
     /// printer lays out `inner`, each line break (and the first line) writes
     /// `prefix` flush at the left margin immediately after the newline, and
@@ -488,6 +490,20 @@ impl Ir {
         Ir::EmptyLine
     }
 
+    pub(crate) fn with_width(width: Option<usize>, inner: Ir) -> Ir {
+        match (width, inner) {
+            (Some(width), inner) if !matches!(inner, Ir::Nil) => {
+                let width = if width == 0 {
+                    super::style::UNLIMITED_LINE_WIDTH
+                } else {
+                    width
+                };
+                Ir::WithWidth(width, Rc::new(inner))
+            }
+            (_, inner) => inner,
+        }
+    }
+
     pub(crate) fn nil() -> Ir {
         Ir::Nil
     }
@@ -513,7 +529,8 @@ impl Ir {
             Ir::Indent(inner)
             | Ir::Align(_, inner)
             | Ir::AlignCurrent(inner)
-            | Ir::AlignLine(inner) => inner.contains_forced_break(),
+            | Ir::AlignLine(inner)
+            | Ir::WithWidth(_, inner) => inner.contains_forced_break(),
             // Flat mode always chooses the aligned branch, so only that branch
             // can force an enclosing group open. The fallback is selected only
             // after the enclosing layout is already in break mode.

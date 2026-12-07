@@ -3,12 +3,12 @@
 //! passes lean on.
 
 use super::sentence::SentenceOptions;
-use super::style::FormatStyle;
+use super::style::{FormatOptions, FormatStyle};
 
 #[allow(dead_code)]
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct FormatContext<'a> {
-    style: FormatStyle,
+    options: FormatOptions,
     /// Sentence segmentation options for the sentence and semantic wrap modes.
     /// Borrowing the merged abbreviations lets [`FormatStyle`] remain `Copy`.
     sentence: SentenceOptions<'a>,
@@ -18,7 +18,7 @@ pub(crate) struct FormatContext<'a> {
 impl FormatContext<'static> {
     pub(crate) fn new(style: FormatStyle) -> Self {
         Self {
-            style,
+            options: style.into(),
             sentence: SentenceOptions::default(),
         }
     }
@@ -26,12 +26,22 @@ impl FormatContext<'static> {
 
 #[allow(dead_code)]
 impl<'a> FormatContext<'a> {
-    pub(crate) fn with_sentence(style: FormatStyle, sentence: SentenceOptions<'a>) -> Self {
-        Self { style, sentence }
+    pub(crate) fn with_sentence(
+        options: impl Into<FormatOptions>,
+        sentence: SentenceOptions<'a>,
+    ) -> Self {
+        Self {
+            options: options.into(),
+            sentence,
+        }
     }
 
     pub(crate) fn style(self) -> FormatStyle {
-        self.style
+        self.options.style
+    }
+
+    pub(crate) fn options(self) -> FormatOptions {
+        self.options
     }
 
     pub(crate) fn sentence(self) -> SentenceOptions<'a> {
@@ -39,7 +49,7 @@ impl<'a> FormatContext<'a> {
     }
 
     pub(crate) fn indent_text(self, indent: usize) -> String {
-        " ".repeat(self.style.indent_width * indent)
+        " ".repeat(self.style().indent_width * indent)
     }
 
     pub(crate) fn fits_inline(self, indent: usize, text: &str) -> bool {
@@ -47,8 +57,9 @@ impl<'a> FormatContext<'a> {
     }
 
     fn max_inline_width(self, indent: usize) -> usize {
-        self.style
+        self.options
+            .style
             .effective_line_width()
-            .saturating_sub(self.style.indent_width * indent)
+            .saturating_sub(self.style().indent_width * indent)
     }
 }

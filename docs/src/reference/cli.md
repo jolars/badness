@@ -76,7 +76,7 @@ Supported extensions are `.tex`, `.sty`, `.cls`, `.dtx`, `.ins`, `.tikz`, `.pgf`
 
 - **`--wrap <WRAP>`**
 
-  How to lay out line breaks inside a paragraph
+  Wrapping preset for prose, code, and display math
 
   Possible values:
 

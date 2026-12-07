@@ -136,7 +136,12 @@ item-indent = "indent"
 
 ### `wrap`
 
-Controls line breaks within paragraphs.
+Selects a wrapping preset for prose, LaTeX code, and display math. The rows
+below describe the prose policy for each preset. `preserve` also preserves code
+and display-math breaks. The other presets reflow code and display math.
+
+Use `[format.prose]`, `[format.code]`, or `[format.math]` to override a single
+domain.
 
 | Mode            | Behavior                                                                                      |
 | --------------- | --------------------------------------------------------------------------------------------- |
@@ -167,14 +172,51 @@ to `wrap = "semantic-wrap"` to keep width-based wrapping.
 wrap = "stable"
 ```
 
+### Wrapping by domain
+
+Each table accepts `wrap` and `line-width`. An omitted policy comes from
+`[format].wrap`. An omitted width inherits `[format].line-width`. Set a domain
+width to `0` to disable width-based breaks in that domain.
+
+- `[format.prose]` accepts all the prose policies listed above. It covers
+  paragraphs, list-item prose, and recognized prose arguments.
+- `[format.code]` accepts `reflow` and `preserve`. Reflow uses the safe break
+  points of supported commands and code environments. Preserve keeps authored
+  code lines where possible. Structural layout and indentation still apply.
+- `[format.math]` accepts `reflow`, `preserve`, and `single-line` for single-formula
+  displays. Alignment grids and inline math retain their existing layouts.
+  `reflow` uses the same formula breaker as the flat `math-wrap = "break"`.
+  An explicit `[format.math].wrap` takes precedence over `[format].math-wrap`.
+
+```toml
+[format]
+line-width = 80
+wrap = "reflow"
+
+[format.prose]
+wrap = "semantic-wrap"
+line-width = 100
+
+[format.code]
+wrap = "preserve"
+
+[format.math]
+wrap = "reflow"
+line-width = 120
+```
+
+On the CLI, `--wrap` overrides the preset and the prose and code policies,
+`--math-wrap` overrides the math policy, and `--line-width` applies to every
+domain for that invocation.
+
 ### `math-wrap`
 
-Controls line breaks in single-formula displays such as `\[…\]`, `$$…$$`, and
+The flat math policy remains available. It controls line breaks in single-formula displays such as `\[…\]`, `$$…$$`, and
 `equation`.
 
   | Mode          | Behavior                                                                                     |
   | ------------- | -------------------------------------------------------------------------------------------- |
-  | `auto`        | Use `preserve` when [`wrap`](#wrap) is `preserve`. Use `break` for other wrap modes.         |
+  | `auto`        | Use `preserve` for the [`wrap`](#wrap) preset `preserve`. Use `break` for other presets.         |
   | `preserve`    | Keep the existing breaks.                                                                    |
   | `single-line` | Keep the formula on one line, even if it exceeds `line-width`.                               |
   | `break`       | Wrap long formulas before top-level relations and binary operators. Align chained relations. |

@@ -8,7 +8,7 @@
 //! never touches byte offsets. All real logic lives in plain-Rust helpers unit
 //! tested on the host target; the exported functions are glue.
 
-use badness_formatter::{FormatStyle, MathWrap, WrapMode};
+use badness_formatter::{FormatOptions, FormatStyle, MathWrap, WrapMode};
 use badness_parser::parser::{LatexFlavor, LexConfig};
 use wasm_bindgen::prelude::*;
 
@@ -170,13 +170,15 @@ fn format_impl(
 ) -> Result<String, String> {
     let file_type = parse_file_type(file_type)?;
     let style = build_style(line_width, indent_width, wrap, math_wrap)?;
+    let mut options = FormatOptions::from(style);
+    options.set_wrap_preset(style.wrap);
     match file_type {
         FileType::Bib => {
             badness_formatter::bib::format_with_style(input, style).map_err(|e| e.to_string())
         }
         _ => badness_formatter::formatter::format_with_style_flavored(
             input,
-            style,
+            options,
             lex_config(file_type),
         )
         .map_err(|e| e.to_string()),

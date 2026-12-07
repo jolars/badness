@@ -12,7 +12,9 @@ use crate::declarations::{
     CommandDecl, CommandDecls, DeclarationError, Declarations, EnvironmentDecl, EnvironmentDecls,
     ResolvedDeclarations,
 };
-use crate::formatter::{FormatStyle, ItemIndent, LineEnding, MathWrap, WrapMode};
+use crate::formatter::{
+    CodeWrap, FormatOptions, FormatStyle, ItemIndent, LineEnding, MathWrap, WrapMode,
+};
 
 pub const CONFIG_FILE_NAME: &str = "badness.toml";
 
@@ -131,10 +133,16 @@ pub struct FormatConfig {
     /// column. See [`ItemIndentConfig`].
     #[serde(default)]
     pub item_indent: ItemIndentConfig,
-    /// Paragraph line-break policy. Defaults to `reflow` for every file kind.
-    /// Reflow still preserves content when changing line breaks is unsafe.
+    /// Wrapping preset for prose, code, and display math. Defaults to `reflow`.
+    /// Individual domains can override the preset.
     #[serde(default)]
     pub wrap: Option<WrapModeConfig>,
+    /// Overrides for prose paragraphs and prose arguments.
+    pub prose: Option<DomainFormatConfig<WrapModeConfig>>,
+    /// Overrides for LaTeX code constructs.
+    pub code: Option<DomainFormatConfig<CodeWrapConfig>>,
+    /// Overrides for display math.
+    pub math: Option<DomainFormatConfig<DisplayWrapConfig>>,
     /// The display-math line-break policy. See [`MathWrapConfig`]. When omitted
     /// (or `auto`), it derives from the effective `wrap`: `preserve` keeps
     /// authored math breaks, every other wrap mode uses the amsmath-style
@@ -157,6 +165,51 @@ pub struct FormatConfig {
     /// not broken after it. Merged on top of the built-in per-language lists.
     #[serde(default)]
     pub no_break_abbreviations: BTreeMap<String, Vec<String>>,
+}
+
+/// Wrap and width overrides for one formatting domain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct DomainFormatConfig<W> {
+    /// Override this domain's wrap policy.
+    pub wrap: Option<W>,
+    /// Override the shared line width. Zero disables width-based wrapping.
+    #[schemars(with = "Option<u32>", range(min = 0, max = 1000))]
+    pub line_width: Option<u32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum CodeWrapConfig {
+    Reflow,
+    Preserve,
+}
+
+impl From<CodeWrapConfig> for CodeWrap {
+    fn from(value: CodeWrapConfig) -> Self {
+        match value {
+            CodeWrapConfig::Reflow => Self::Reflow,
+            CodeWrapConfig::Preserve => Self::Preserve,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum DisplayWrapConfig {
+    Reflow,
+    Preserve,
+    SingleLine,
+}
+
+impl From<DisplayWrapConfig> for MathWrap {
+    fn from(value: DisplayWrapConfig) -> Self {
+        match value {
+            DisplayWrapConfig::Reflow => Self::Break,
+            DisplayWrapConfig::Preserve => Self::Preserve,
+            DisplayWrapConfig::SingleLine => Self::SingleLine,
+        }
+    }
 }
 
 /// The `item-indent` key under `[format]`. A serde-named mirror of
@@ -282,6 +335,24 @@ impl FormatConfig {
         if let Some(width) = self.line_width {
             validate_width("line-width", width, 0, path)?;
         }
+        for (field, width) in [
+            (
+                "prose.line-width",
+                self.prose.and_then(|domain| domain.line_width),
+            ),
+            (
+                "code.line-width",
+                self.code.and_then(|domain| domain.line_width),
+            ),
+            (
+                "math.line-width",
+                self.math.and_then(|domain| domain.line_width),
+            ),
+        ] {
+            if let Some(width) = width {
+                validate_width(field, width, 0, path)?;
+            }
+        }
         if let Some(width) = self.indent_width {
             validate_width("indent-width", width, MIN_WIDTH, path)?;
         }
@@ -362,6 +433,35 @@ pub struct LintConfig {
     /// Rule IDs to disable, including those in `extend-select`.
     #[serde(default)]
     pub ignore: Vec<String>,
+}
+
+impl FormatConfig {
+    pub fn format_options(&self) -> FormatOptions {
+        let mut style = FormatStyle::from(self);
+        style.wrap = self.wrap.map_or_else(WrapMode::default, Into::into);
+        if let Some(wrap) = self.math.and_then(|domain| domain.wrap) {
+            style.math_wrap = wrap.into();
+        }
+        let mut options = FormatOptions::from(style);
+        options.set_wrap_preset(style.wrap);
+        options.prose_wrap = self.prose.and_then(|domain| domain.wrap).map(Into::into);
+        if let Some(wrap) = self.code.and_then(|domain| domain.wrap) {
+            options.code_wrap = Some(wrap.into());
+        }
+        options.prose_line_width = self
+            .prose
+            .and_then(|domain| domain.line_width)
+            .map(|w| w as usize);
+        options.code_line_width = self
+            .code
+            .and_then(|domain| domain.line_width)
+            .map(|w| w as usize);
+        options.math_line_width = self
+            .math
+            .and_then(|domain| domain.line_width)
+            .map(|w| w as usize);
+        options
+    }
 }
 
 impl From<&FormatConfig> for FormatStyle {

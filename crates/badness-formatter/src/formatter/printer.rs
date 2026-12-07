@@ -52,7 +52,7 @@ enum Mode {
 }
 
 /// Policy for the shared flat-measurement traversal ([`Printer::flat_end`]):
-/// one walker, three deliberate readings of the same subtree, kept as explicit
+/// one walker with explicit policies for the same subtree, rather than
 /// variants so the differences stay visible parameters instead of divergent
 /// copies that can drift apart.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -63,6 +63,8 @@ enum FlatMeasure {
     /// open only by one. Recursing into a group still exposes its hard lines.
     /// This is the fill layout's pair-fit width, measured by [`Printer::flat_width`].
     Footprint,
+    /// Fit a fill atom at its actual column, counting a trailing comment.
+    Fill,
     /// Can the subtree lie *fully flat* within the line width from the start
     /// column: any forced break (a comment included) fails, and the
     /// measurement fails as soon as the width is exceeded. The
@@ -111,6 +113,7 @@ struct ActivePrefix<'a> {
 /// [`Cmd::Fill`], while [`Ir::PreferredFill`] carries the globally selected break
 /// plan through [`Cmd::PreferredFill`].
 enum Cmd<'a> {
+    RestoreWidth(usize),
     Node {
         indent: usize,
         mode: Mode,
@@ -145,11 +148,13 @@ enum Cmd<'a> {
     },
 }
 
+#[derive(Clone, Copy)]
 pub(crate) struct Printer {
     line_width: usize,
     indent_unit: usize,
     // Lowering's flat probe keeps soft separators flat inside forced groups.
     expand_forced_groups: bool,
+    ignore_width_scopes: bool,
 }
 
 /// Accumulates output while deferring indentation until visible content is
@@ -281,6 +286,7 @@ impl Printer {
             line_width: style.effective_line_width(),
             indent_unit: style.indent_width,
             expand_forced_groups: true,
+            ignore_width_scopes: false,
         }
     }
 
@@ -321,6 +327,7 @@ impl Printer {
             line_width: UNLIMITED_LINE_WIDTH,
             indent_unit: self.indent_unit,
             expand_forced_groups: self.expand_forced_groups,
+            ignore_width_scopes: true,
         }
     }
 
@@ -349,8 +356,13 @@ impl Printer {
             node: ir,
             prefix: initial_prefix,
         }];
+        let mut printer = *self;
         while let Some(cmd) = stack.pop() {
             let (indent, mode, node, prefix) = match cmd {
+                Cmd::RestoreWidth(width) => {
+                    printer.line_width = width;
+                    continue;
+                }
                 Cmd::Node {
                     indent,
                     mode,
@@ -368,7 +380,7 @@ impl Printer {
                     hug,
                     broken,
                 } => {
-                    self.step_fill(
+                    printer.step_fill(
                         &w, indent, mode, parts, prefix, sticky, hug, broken, &mut stack,
                     );
                     continue;
@@ -412,6 +424,31 @@ impl Printer {
                 }
             };
             match node {
+                Ir::WithWidth(width, inner) => {
+                    let mode = if printer.ignore_width_scopes {
+                        mode
+                    } else {
+                        if printer.line_width != *width {
+                            stack.push(Cmd::RestoreWidth(printer.line_width));
+                            printer.line_width = *width;
+                        }
+                        if mode == Mode::Flat
+                            && printer
+                                .flat_end(w.current_col(), inner, FlatMeasure::Fill)
+                                .is_none()
+                        {
+                            Mode::Break
+                        } else {
+                            mode
+                        }
+                    };
+                    stack.push(Cmd::Node {
+                        indent,
+                        mode,
+                        node: inner,
+                        prefix,
+                    });
+                }
                 Ir::Nil => {}
                 Ir::Text(s) => w.write_text(s),
                 Ir::Verbatim { text, .. } => w.write_verbatim(text),
@@ -459,7 +496,7 @@ impl Printer {
                     let breaks = if mode != Mode::Break {
                         vec![false; atoms.len().saturating_sub(1)].into()
                     } else {
-                        self.stable_breaks(w.current_col(), indent, prefix, fill, &stack)
+                        printer.stable_breaks(w.current_col(), indent, prefix, fill, &stack)
                     };
                     stack.push(Cmd::PreferredFill {
                         indent,
@@ -472,7 +509,7 @@ impl Printer {
                 }
                 Ir::Indent(inner) => {
                     stack.push(Cmd::Node {
-                        indent: indent + self.indent_unit,
+                        indent: indent + printer.indent_unit,
                         mode,
                         node: inner,
                         prefix,
@@ -511,7 +548,7 @@ impl Printer {
                     check_first_line,
                 } => {
                     let node = if mode != Mode::Break
-                        || self.bounded_align_fits(
+                        || printer.bounded_align_fits(
                             w.current_col(),
                             indent,
                             aligned,
@@ -583,7 +620,7 @@ impl Printer {
                     // lets an overflowing flat layout be wrongly verified -
                     // an error the honest contract would then pin instead of
                     // letting nested re-decisions paper over it.
-                    let m = if self.expand_forced_groups && !*hug && *forced_break {
+                    let m = if printer.expand_forced_groups && !*hug && *forced_break {
                         Mode::Break
                     } else if mode == Mode::Flat {
                         // Honest contract: the producer verified the whole
@@ -597,12 +634,12 @@ impl Printer {
                         let measure = FlatMeasure::HugPrefix {
                             excuse_overflow: *hug_excuse_overflow,
                         };
-                        if self.flat_end(w.current_col(), inner, measure).is_some() {
+                        if printer.flat_end(w.current_col(), inner, measure).is_some() {
                             Mode::FlatPrefix
                         } else {
                             Mode::Break
                         }
-                    } else if self.group_fits(w.current_col(), inner, &stack) {
+                    } else if printer.group_fits(w.current_col(), inner, &stack) {
                         Mode::Flat
                     } else {
                         Mode::Break
@@ -622,7 +659,7 @@ impl Printer {
                     let (m, chosen) = if mode == Mode::Flat {
                         (Mode::Flat, &cands[0])
                     } else {
-                        self.pick_candidate(w.current_col(), cands)
+                        printer.pick_candidate(w.current_col(), cands)
                     };
                     stack.push(Cmd::Node {
                         indent,
@@ -639,7 +676,7 @@ impl Printer {
                     let (m, chosen) = if mode == Mode::Flat {
                         (Mode::Flat, &cands[0])
                     } else {
-                        self.pick_candidate_all_lines(w.current_col(), indent, cands)
+                        printer.pick_candidate_all_lines(w.current_col(), indent, cands)
                     };
                     stack.push(Cmd::Node {
                         indent,
@@ -936,7 +973,7 @@ impl Printer {
     /// comment (which `HugPrefix` rejects but a flat footprint counts) still
     /// shares its line.
     fn fill_atom_mode(&self, col: usize, atom: &Ir, hug: bool) -> Option<Mode> {
-        if matches!(self.flat_width(atom), Some(width) if col + width <= self.line_width) {
+        if self.flat_end(col, atom, FlatMeasure::Fill).is_some() {
             return Some(Mode::Flat);
         }
         let prefix_fits = hug
@@ -975,6 +1012,17 @@ impl Printer {
         let mut stack: Vec<&Ir> = vec![node];
         while let Some(node) = stack.pop() {
             match node {
+                Ir::WithWidth(width, inner) => {
+                    if self.ignore_width_scopes || measure == FlatMeasure::Footprint {
+                        stack.push(inner);
+                    } else {
+                        let scoped = Self {
+                            line_width: self.line_width.min(*width),
+                            ..*self
+                        };
+                        col = scoped.flat_end(col, inner, measure)?;
+                    }
+                }
                 Ir::Nil | Ir::SoftLine | Ir::ZeroWidth(_) => {}
                 Ir::Text(s) | Ir::ColumnZero(s) => {
                     match self.flat_atom(&mut col, s.chars().count(), measure) {
@@ -994,7 +1042,9 @@ impl Printer {
                     // after itself), and a comment in a hug prefix forbids
                     // the hug. Only the footprint counts it: the comment
                     // shares the line, breaking only *after*.
-                    if *force_break && measure != FlatMeasure::Footprint {
+                    if *force_break
+                        && !matches!(measure, FlatMeasure::Footprint | FlatMeasure::Fill)
+                    {
                         return None;
                     }
                     match self.flat_atom(&mut col, text.chars().count(), measure) {
@@ -1207,18 +1257,28 @@ impl Printer {
         // Read from the top of the printer stack in print order. Most pending
         // commands belong to later lines, so let line_fits pull only what it needs.
         // A queued Flat command has already been measured and pins nested groups.
-        let pending = rest.iter().rev().flat_map(|cmd| {
-            let (mode, nodes) = match cmd {
-                Cmd::Node { mode, node, .. } => (*mode, std::slice::from_ref(*node)),
-                Cmd::Fill { mode, parts, .. } => (*mode, *parts),
-                Cmd::PreferredFill {
-                    mode, atoms, index, ..
-                } => (*mode, std::slice::from_ref(&atoms[*index])),
-            };
-            nodes
-                .iter()
-                .map(move |node| (mode, mode == Mode::Flat, node))
-        });
+        let pending = rest
+            .iter()
+            .rev()
+            .scan(self.line_width, |width, cmd| {
+                let (mode, nodes) = match cmd {
+                    Cmd::RestoreWidth(previous) => {
+                        *width = *previous;
+                        (Mode::Break, &[][..])
+                    }
+                    Cmd::Node { mode, node, .. } => (*mode, std::slice::from_ref(*node)),
+                    Cmd::Fill { mode, parts, .. } => (*mode, *parts),
+                    Cmd::PreferredFill {
+                        mode, atoms, index, ..
+                    } => (*mode, std::slice::from_ref(&atoms[*index])),
+                };
+                Some((mode, nodes, *width))
+            })
+            .flat_map(|(mode, nodes, width)| {
+                nodes
+                    .iter()
+                    .map(move |node| (mode, mode == Mode::Flat, node, width))
+            });
         self.line_fits(start_col, pending, CommentFit::SharesLine)
     }
 
@@ -1235,7 +1295,7 @@ impl Printer {
     fn first_line_fits(&self, start_col: usize, node: &Ir) -> bool {
         self.line_fits(
             start_col,
-            std::iter::once((Mode::Flat, false, node)),
+            std::iter::once((Mode::Flat, false, node, self.line_width)),
             CommentFit::Fails,
         )
     }
@@ -1270,13 +1330,26 @@ impl Printer {
     fn line_fits<'a>(
         &self,
         start_col: usize,
-        mut pending: impl Iterator<Item = (Mode, bool, &'a Ir)>,
+        mut pending: impl Iterator<Item = (Mode, bool, &'a Ir, usize)>,
         comments: CommentFit,
     ) -> bool {
         let mut col = start_col;
         let mut work = Vec::new();
-        while let Some((mode, verified, node)) = work.pop().or_else(|| pending.next()) {
+        while let Some((mode, verified, node, width)) = work.pop().or_else(|| pending.next()) {
+            let scoped = Self {
+                line_width: self.line_width.min(width),
+                ..*self
+            };
+            let width = scoped.line_width;
             match node {
+                Ir::WithWidth(domain_width, inner) => {
+                    let width = if self.ignore_width_scopes {
+                        width
+                    } else {
+                        width.min(*domain_width)
+                    };
+                    work.push((mode, verified, inner, width));
+                }
                 Ir::Nil | Ir::ZeroWidth(_) => {}
                 Ir::SoftLine => {
                     if mode == Mode::Break {
@@ -1285,7 +1358,7 @@ impl Printer {
                 }
                 Ir::Text(s) | Ir::ColumnZero(s) => {
                     col += s.chars().count();
-                    if col > self.line_width {
+                    if col > width {
                         return false;
                     }
                 }
@@ -1294,13 +1367,13 @@ impl Printer {
                     // line: only its first segment is measured.
                     if let Some((first, _)) = text.split_once('\n') {
                         col += first.chars().count();
-                        return col <= self.line_width;
+                        return col <= width;
                     }
                     if *force_break && comments == CommentFit::Fails {
                         return false;
                     }
                     col += text.chars().count();
-                    if col > self.line_width {
+                    if col > width {
                         return false;
                     }
                 }
@@ -1308,7 +1381,7 @@ impl Printer {
                 Ir::Line | Ir::TightLine => match mode {
                     Mode::Flat | Mode::FlatPrefix => {
                         col += 1;
-                        if col > self.line_width {
+                        if col > width {
                             return false;
                         }
                     }
@@ -1316,14 +1389,14 @@ impl Printer {
                 },
                 Ir::Concat(items) => {
                     for item in items.iter().rev() {
-                        work.push((mode, verified, item));
+                        work.push((mode, verified, item, width));
                     }
                 }
                 Ir::Indent(inner)
                 | Ir::Align(_, inner)
                 | Ir::AlignCurrent(inner)
                 | Ir::AlignLine(inner) => {
-                    work.push((mode, verified, inner));
+                    work.push((mode, verified, inner, width));
                 }
                 Ir::BoundedAlign {
                     aligned,
@@ -1335,20 +1408,21 @@ impl Printer {
                     // ordinary break ends its query. Using `col` for both keeps
                     // this branch identical to the run loop at that boundary.
                     let chosen = if mode != Mode::Break
-                        || self.bounded_align_fits(col, col, aligned, *check_first_line, None)
+                        || scoped.bounded_align_fits(col, col, aligned, *check_first_line, None)
                     {
                         aligned
                     } else {
                         fallback
                     };
-                    work.push((mode, verified, chosen));
+                    work.push((mode, verified, chosen, width));
                 }
-                Ir::MarginPrefix(margin) => work.push((mode, verified, &margin.inner)),
+                Ir::MarginPrefix(margin) => work.push((mode, verified, &margin.inner, width)),
                 Ir::IfBreak { flat, broken } => {
                     work.push((
                         mode,
                         verified,
                         if mode == Mode::Break { broken } else { flat },
+                        width,
                     ));
                 }
                 Ir::Group {
@@ -1376,7 +1450,7 @@ impl Printer {
                         } else {
                             FlatMeasure::Fits
                         };
-                        if self.flat_end(col, inner, measure).is_none() {
+                        if scoped.flat_end(col, inner, measure).is_none() {
                             (Mode::Break, false)
                         } else if *hug {
                             (Mode::FlatPrefix, false)
@@ -1384,7 +1458,7 @@ impl Printer {
                             (Mode::Flat, true)
                         }
                     };
-                    work.push((m, v, inner));
+                    work.push((m, v, inner, width));
                 }
                 Ir::ConditionalGroup(cands) | Ir::ConditionalGroupAllLines(cands) => {
                     // Under a verified `Flat`, the flat-most candidate without
@@ -1392,13 +1466,13 @@ impl Printer {
                     let (m, chosen) = if verified && mode == Mode::Flat {
                         (Mode::Flat, &cands[0])
                     } else {
-                        self.pick_candidate(col, cands)
+                        scoped.pick_candidate(col, cands)
                     };
-                    work.push((m, m == Mode::Flat, chosen));
+                    work.push((m, m == Mode::Flat, chosen, width));
                 }
                 Ir::Fill(parts) | Ir::StickyFill(parts) | Ir::HugFill(parts) => {
                     for item in parts.iter().rev() {
-                        work.push((mode, verified, item));
+                        work.push((mode, verified, item, width));
                     }
                 }
                 Ir::PreferredFill(fill) => match mode {
@@ -1410,15 +1484,15 @@ impl Printer {
                     // mode the whole fill stays on the line.
                     Mode::Break => {
                         return fill.atoms.first().is_none_or(|atom| {
-                            self.line_fits(
+                            scoped.line_fits(
                                 col,
-                                std::iter::once((Mode::Flat, false, atom)),
+                                std::iter::once((Mode::Flat, false, atom, width)),
                                 comments,
                             )
                         });
                     }
                     Mode::Flat | Mode::FlatPrefix => {
-                        match self.preferred_fill_flat_end(col, &fill.atoms) {
+                        match scoped.preferred_fill_flat_end(col, &fill.atoms) {
                             Some(end) => col = end,
                             None => return false,
                         }

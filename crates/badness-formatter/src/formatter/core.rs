@@ -34,7 +34,8 @@ use super::ir::Ir;
 use super::printer::Printer;
 use super::sentence::{ResolvedProfile, SentenceOptions, is_sentence_boundary_text};
 use super::style::{
-    FormatStyle, ItemIndent, LineEnding, MathWrap, WrapMode, apply_line_ending, detect_line_ending,
+    FormatOptions, FormatStyle, ItemIndent, LineEnding, MathWrap, WrapMode, apply_line_ending,
+    detect_line_ending,
 };
 
 mod algorithmic;
@@ -90,7 +91,7 @@ pub fn format_with_style(input: &str, style: FormatStyle) -> Result<String, Form
 /// defaults to [`WrapMode::Reflow`] for every file kind.
 pub fn format_with_style_flavored(
     input: &str,
-    style: FormatStyle,
+    style: impl Into<FormatOptions>,
     config: impl Into<crate::parser::LexConfig>,
 ) -> Result<String, FormatError> {
     format_with_style_flavored_with_signatures(input, style, config, &SignatureDb::default())
@@ -122,7 +123,7 @@ pub fn format_with_style_flavored_sentence(
 /// lookup so these callers recognize the same declared constructs.
 pub fn format_with_declarations_sentence(
     input: &str,
-    style: FormatStyle,
+    style: impl Into<FormatOptions>,
     config: impl Into<crate::parser::LexConfig>,
     sentence: SentenceOptions<'_>,
     declared: &ResolvedDeclarations,
@@ -160,7 +161,7 @@ pub fn declared_scope(declared: &ResolvedDeclarations) -> SignatureDb {
 /// real file path; passing an empty DB recovers [`format_with_style_flavored`].
 pub fn format_with_style_flavored_with_signatures(
     input: &str,
-    style: FormatStyle,
+    style: impl Into<FormatOptions>,
     config: impl Into<crate::parser::LexConfig>,
     external: &SignatureDb,
 ) -> Result<String, FormatError> {
@@ -190,7 +191,7 @@ pub fn format_node(root: &SyntaxNode, style: FormatStyle) -> Result<String, Form
 /// definitions always win over `external`. An empty DB recovers [`format_node`].
 pub fn format_node_with_signatures(
     root: &SyntaxNode,
-    style: FormatStyle,
+    style: impl Into<FormatOptions>,
     external: &SignatureDb,
 ) -> Result<String, FormatError> {
     format_node_with_signatures_sentence(root, style, external, SentenceOptions::default())
@@ -201,7 +202,7 @@ pub fn format_node_with_signatures(
 /// sentence-based wrap modes.
 pub fn format_node_with_signatures_sentence(
     root: &SyntaxNode,
-    style: FormatStyle,
+    style: impl Into<FormatOptions>,
     external: &SignatureDb,
     sentence: SentenceOptions<'_>,
 ) -> Result<String, FormatError> {
@@ -216,7 +217,7 @@ pub fn format_node_with_signatures_sentence(
     if !formatted.is_empty() {
         formatted.push('\n');
     }
-    apply_line_ending(&mut formatted, resolve_line_ending(root, style));
+    apply_line_ending(&mut formatted, resolve_line_ending(root, ctx.style()));
     Ok(formatted)
 }
 
@@ -247,7 +248,7 @@ pub fn format_node_range_with_signatures(
 /// sentence-based wrap modes.
 pub fn format_node_range_with_signatures_sentence(
     root: &SyntaxNode,
-    style: FormatStyle,
+    style: impl Into<FormatOptions>,
     external: &SignatureDb,
     range: TextRange,
     sentence: SentenceOptions<'_>,
@@ -259,7 +260,7 @@ pub fn format_node_range_with_signatures_sentence(
     // Detected from the whole document, not the fragment: the replacement has to
     // match the endings of the text it splices into, and a block that happens to
     // hold no line break of its own would otherwise answer `Lf`.
-    apply_line_ending(&mut formatted, resolve_line_ending(root, style));
+    apply_line_ending(&mut formatted, resolve_line_ending(root, ctx.style()));
     Ok(formatted)
 }
 
@@ -366,20 +367,38 @@ fn format_root(
     let algorithm2e_cache = RefCell::new(HashMap::new());
     let algorithmic_overrides = OnceCell::new();
     let alignment_tab_cache = RefCell::new(HashMap::new());
-    let style = ctx.style();
-    let wrap = match (style.wrap, style.line_width) {
+    let options = ctx.options();
+    let style = options.style;
+    let prose_width = options.prose_line_width.unwrap_or(style.line_width);
+    let code_width = options.code_line_width.unwrap_or(style.line_width);
+    let math_width = options.math_line_width.unwrap_or(style.line_width);
+    let prose_wrap = options.prose_wrap.unwrap_or(style.wrap);
+    let wrap = match (prose_wrap, prose_width) {
         (WrapMode::SentenceWrap, 0) => WrapMode::Sentence,
         (WrapMode::SemanticWrap, 0) => WrapMode::Semantic,
         (wrap, _) => wrap,
     };
+    let code_wrap = options.code_wrap.map_or(wrap, |wrap| wrap.as_wrap_mode());
+    let code_width = if options.code_wrap == Some(super::style::CodeWrap::Preserve) {
+        0
+    } else {
+        code_width
+    };
     let cx = LowerCtx {
         wrap,
+        code_wrap,
+        prose_width: (prose_width != code_width).then_some(prose_width),
+        code_width: (prose_width != code_width || math_width != code_width).then_some(code_width),
+        math_width: (math_width != code_width || math_width != prose_width).then_some(math_width),
+        explicit_code_policy: options.code_wrap.is_some(),
         item_indent: style.item_indent,
         indent_width: style.indent_width,
-        // Resolved here (never `Auto` past this point), so library callers get the
-        // derivation from `wrap` for free.
-        math_wrap: style.math_wrap.resolve(wrap),
-        stable_target: style.stable_wrap_target(),
+        math_wrap: style.math_wrap.resolve(style.wrap),
+        stable_target: FormatStyle {
+            line_width: prose_width,
+            ..style
+        }
+        .stable_wrap_target(),
         signatures: Signatures::new(&user),
         expl3_regions: &regions,
         suppressed: suppressed.format_ranges(),
@@ -396,7 +415,10 @@ fn format_root(
         omitted_leading_comment: None,
         is_dtx,
     };
-    let printer = Printer::new(style);
+    let printer = Printer::new(FormatStyle {
+        line_width: code_width,
+        ..style
+    });
     if let Some(range) = range
         && root.kind() == SyntaxKind::ROOT
     {
@@ -787,6 +809,11 @@ fn subtract_holes(regions: Vec<TextRange>, holes: &[TextRange]) -> Vec<TextRange
 #[derive(Clone, Copy)]
 struct LowerCtx<'a> {
     wrap: WrapMode,
+    code_wrap: WrapMode,
+    prose_width: Option<usize>,
+    code_width: Option<usize>,
+    math_width: Option<usize>,
+    explicit_code_policy: bool,
     /// How far list-item continuation lines sit from the `\item` column.
     item_indent: ItemIndent,
     /// One structural indentation step, used by [`ItemIndent::Indent`].
@@ -876,6 +903,10 @@ impl<'a> LowerCtx<'a> {
     /// then decides how a completed run is rendered (width fill vs. sentences).
     fn wraps_prose(self) -> bool {
         self.wrap != WrapMode::Preserve
+    }
+
+    fn wraps_code(self) -> bool {
+        self.code_wrap != WrapMode::Preserve
     }
 
     /// Mark a body-final `\\<newline>` for absorption into its closing frame.
@@ -1014,6 +1045,20 @@ pub fn ambiguous_display_dollars(
 /// threaded through so it reaches every nested paragraph (including environment and
 /// group bodies).
 fn lower_node(node: &SyntaxNode, cx: LowerCtx<'_>) -> Ir {
+    let ir = lower_node_in_context(node, cx);
+    let width = match node.kind() {
+        SyntaxKind::COMMAND
+        | SyntaxKind::GROUP
+        | SyntaxKind::OPTIONAL
+        | SyntaxKind::CONDITIONAL
+        | SyntaxKind::STATEMENT
+        | SyntaxKind::ENVIRONMENT => cx.code_width,
+        _ => None,
+    };
+    Ir::with_width(width, ir)
+}
+
+fn lower_node_in_context(node: &SyntaxNode, cx: LowerCtx<'_>) -> Ir {
     // Check suppression before selecting layout. Descend through the root
     // even under `skip-file` because range formatting filters its children
     // when emitting the result.
@@ -1186,7 +1231,10 @@ fn lower_node(node: &SyntaxNode, cx: LowerCtx<'_>) -> Ir {
             return lower_dtx_doc_paragraph(node, cx);
         }
         SyntaxKind::PARAGRAPH
-            if cx.wraps_prose() || in_algorithm2e_env(node, cx) && !is_dtx_doc_paragraph(node) =>
+            if cx.wraps_prose()
+                || !is_dtx_doc_paragraph(node)
+                    && (in_algorithm2e_env(node, cx)
+                        || cx.wraps_code() && in_statement_body_env(node, cx)) =>
         {
             return lower_paragraph_reflow(node, cx);
         }
@@ -1300,7 +1348,7 @@ fn lower_node(node: &SyntaxNode, cx: LowerCtx<'_>) -> Ir {
             // stops being whitespace-only and pass 2 no longer parses. The generic
             // stream keeps the authored margins verbatim.
             if (command_has_math_arg(node, cx)
-                || (cx.wraps_prose() || in_algorithm2e_env(node, cx))
+                || (cx.wraps_prose() || cx.wraps_code() || in_algorithm2e_env(node, cx))
                     && command_has_managed_arg(node, cx))
                 && !contains_doc_margin(node, cx)
             {
@@ -1343,7 +1391,7 @@ fn lower_node(node: &SyntaxNode, cx: LowerCtx<'_>) -> Ir {
             // on* a doc-margined line holds no margin token of its own, so it
             // stays on the residue path below (a width break would land content
             // off its margin - the same gate `lower_optional` carries).
-            if matches!(cx.wrap, WrapMode::Reflow) && !doc_margin_opens_line(node, cx) {
+            if cx.code_wrap == WrapMode::Reflow && !doc_margin_opens_line(node, cx) {
                 if pic_argument_head(node).is_some_and(|head| {
                     !cx.signatures.overrides_command(&head) && in_statement_body_env(&head, cx)
                 }) && let Some(ir) =
@@ -2376,7 +2424,12 @@ fn reflow_elements_checked(
     // commands so their bodies reflow with their surroundings. Keep
     // `STATEMENT` nodes in statement bodies under reflow, where the nodes
     // determine logical line boundaries.
-    let structural = kind == ReflowKind::Statement && cx.wrap == WrapMode::Reflow;
+    let is_code = matches!(
+        kind,
+        ReflowKind::Statement | ReflowKind::StatementInterior | ReflowKind::Algorithm2e
+    );
+    let wrap = if is_code { cx.code_wrap } else { cx.wrap };
+    let structural = kind == ReflowKind::Statement && cx.code_wrap == WrapMode::Reflow;
     let elements: Vec<SyntaxElement> = elements.collect();
     let elements = if structural {
         elements
@@ -2405,7 +2458,7 @@ fn reflow_elements_checked(
         (kind == ReflowKind::StatementInterior).then(|| statement_glue(&elements));
     let carries_doc_margin = run_carries_doc_margin(&elements, cx);
     let hug_statement_groups = kind == ReflowKind::StatementInterior && !carries_doc_margin;
-    let recognize_foreach = cx.wrap == WrapMode::Reflow
+    let recognize_foreach = cx.code_wrap == WrapMode::Reflow
         && !carries_doc_margin
         && matches!(
             kind,
@@ -2423,8 +2476,8 @@ fn reflow_elements_checked(
 
     // Sentence/semantic segmentation applies to *prose* runs; a `Statement` run is
     // code (a `\newcommand` body), so it keeps the width fill regardless of mode.
-    let semantic = matches!(cx.wrap, WrapMode::Semantic | WrapMode::SemanticWrap);
-    let render = match cx.wrap {
+    let semantic = matches!(wrap, WrapMode::Semantic | WrapMode::SemanticWrap);
+    let render = match wrap {
         _ if kind == ReflowKind::Algorithm2e => RunRender::Fill,
         WrapMode::Stable if kind != ReflowKind::Statement => RunRender::Stable {
             target: cx.stable_target,
@@ -2437,7 +2490,7 @@ fn reflow_elements_checked(
         {
             RunRender::Sentences {
                 profile: cx.profile,
-                wrap_to_width: matches!(cx.wrap, WrapMode::SentenceWrap | WrapMode::SemanticWrap),
+                wrap_to_width: matches!(wrap, WrapMode::SentenceWrap | WrapMode::SemanticWrap),
                 semantic,
             }
         }
@@ -2541,7 +2594,7 @@ fn reflow_elements_checked(
                             foreach_at(index).is_some()
                         });
                     if kind == ReflowKind::Statement
-                        || cx.wrap == WrapMode::Preserve
+                        || wrap == WrapMode::Preserve
                         || semantic
                         || prev_is_command
                         || next_is_command
@@ -2747,6 +2800,7 @@ fn reflow_elements_checked(
             // closing brace share the final key's line with following prose.
             SyntaxElement::Node(child)
                 if matches!(cx.wrap, WrapMode::Reflow | WrapMode::Stable)
+                    && cx.wraps_code()
                     && margin.is_none()
                     && !after_block
                     && child.kind() == SyntaxKind::COMMAND
@@ -3056,7 +3110,12 @@ fn reflow_elements_checked(
         idx += 1;
     }
     let escaped = b.margin_escaped;
-    (b.finish(), escaped)
+    let width = if is_code {
+        cx.code_width
+    } else {
+        cx.prose_width
+    };
+    (Ir::with_width(width, b.finish()), escaped)
 }
 
 /// Collect the guard-led physical line starting at `elements[*idx]` (a `GUARD`,
@@ -5217,10 +5276,10 @@ fn split_conditional(node: &SyntaxNode) -> Option<ConditionalParts> {
 /// theirs to make.
 fn lower_conditional(node: &SyntaxNode, cx: LowerCtx<'_>) -> Ir {
     let generic = || Ir::concat(lower_element_stream(node.children_with_tokens(), cx));
-    if !cx.wraps_prose() {
+    if !cx.wraps_code() {
         return generic();
     }
-    if cx.wrap == WrapMode::Reflow
+    if cx.code_wrap == WrapMode::Reflow
         && node
             .parent()
             .is_some_and(|p| p.kind() == SyntaxKind::PARAGRAPH)
@@ -5258,7 +5317,7 @@ fn lower_conditional(node: &SyntaxNode, cx: LowerCtx<'_>) -> Ir {
     let closer_ir = lower_node(&closer, cx);
     let mut broken = Vec::with_capacity(split.len() * 2 + 1);
     for (elements, _) in &split {
-        broken.push(if reflow_interior {
+        broken.push(if reflow_interior && cx.wraps_prose() {
             reflow_elements(elements.iter().cloned(), cx, ReflowKind::Prose)
         } else {
             Ir::concat(lower_element_stream(elements.iter().cloned(), cx))
@@ -5895,7 +5954,7 @@ fn attached_arg_kind(element: &SyntaxElement) -> Option<ArgKind> {
 fn lower_header_argument(node: &SyntaxNode, content: Option<ContentKind>, cx: LowerCtx<'_>) -> Ir {
     if content == Some(ContentKind::Opaque)
         && node.kind() == SyntaxKind::GROUP
-        && matches!(cx.wrap, WrapMode::Reflow)
+        && matches!(cx.code_wrap, WrapMode::Reflow)
         && !cx.suppressed(node.text_range())
         && !cx.preserve_dtx_nested_layout
         && !contains_doc_margin(node, cx)
@@ -8234,7 +8293,8 @@ fn lower_bracketed(
             body_cx,
             lower_keyval_child,
         ))
-    } else if matches!(cx.wrap, WrapMode::Reflow | WrapMode::Stable) && open == SyntaxKind::L_BRACE
+    } else if matches!(cx.code_wrap, WrapMode::Reflow | WrapMode::Stable)
+        && open == SyntaxKind::L_BRACE
     {
         reflow_elements_checked(
             body_elements.into_iter(),
@@ -8523,6 +8583,7 @@ fn lower_opaque_group(node: &SyntaxNode, cx: LowerCtx<'_>) -> Ir {
 fn lower_beamer_body(node: &SyntaxNode, cx: LowerCtx<'_>) -> Ir {
     let cx = LowerCtx {
         wrap: WrapMode::Preserve,
+        code_wrap: WrapMode::Preserve,
         ..cx
     };
     let mut elements: Vec<_> = node.children_with_tokens().collect();
@@ -8647,7 +8708,7 @@ fn lower_optional(node: &SyntaxNode, cx: LowerCtx<'_>, keyval: bool) -> Option<I
 /// the generic group path in charge. The decision reads normalized [`Gap`]s, so a
 /// source space and source newline converge on the same width-driven shape.
 fn lower_column_spec_group(node: &SyntaxNode, cx: LowerCtx<'_>) -> Option<Ir> {
-    if !cx.wraps_prose()
+    if !cx.wraps_code()
         || (!cx.in_dtx_doc_region
             && (contains_doc_margin(node, cx) || doc_margin_opens_line(node, cx)))
     {
@@ -8786,7 +8847,7 @@ fn lower_segmented_group(
     // Preserve optional groups on .dtx documentation lines. A width break
     // could emit code outside the `%` margin even if the group itself
     // contains no margin token.
-    if !cx.wraps_prose()
+    if !cx.wraps_code()
         || (!cx.in_dtx_doc_region
             && (contains_doc_margin(node, cx) || doc_margin_opens_line(node, cx)))
     {
@@ -8868,7 +8929,7 @@ fn fill_comma_spaced_group(open: Ir, parts: Vec<Ir>, close: Ir, lead: Ir, trail:
 fn lower_keyval_child(child: &SyntaxNode, cx: LowerCtx<'_>) -> Ir {
     fn comma_layout(child: &SyntaxNode, cx: LowerCtx<'_>) -> Option<Ir> {
         if child.kind() != SyntaxKind::GROUP
-            || !matches!(cx.wrap, WrapMode::Reflow)
+            || !matches!(cx.code_wrap, WrapMode::Reflow)
             || cx.suppressed(child.text_range())
             || cx.overlaps_expl3(child.text_range())
             || cx.preserve_dtx_nested_layout
@@ -8911,7 +8972,7 @@ fn lower_keyval_child(child: &SyntaxNode, cx: LowerCtx<'_>) -> Ir {
     {
         return ir;
     }
-    if cx.wraps_prose()
+    if cx.wraps_code()
         && !cx.suppressed(child.text_range())
         && !cx.overlaps_expl3(child.text_range())
         && !cx.preserve_dtx_nested_layout
@@ -9463,7 +9524,7 @@ fn is_pgf_handler_value(group: &SyntaxNode, suffix: &str) -> bool {
 /// survive reflow, so the same path boundaries are recovered on the next pass.
 fn lower_tikz_path_group(group: &SyntaxNode, cx: LowerCtx<'_>) -> Option<Ir> {
     let range = group.text_range();
-    if cx.wrap != WrapMode::Reflow
+    if cx.code_wrap != WrapMode::Reflow
         || cx.preserve_dtx_nested_layout
         || cx.overlaps_expl3(range)
         || cx
@@ -10194,6 +10255,11 @@ fn lower_command_with_math_spacing(
                             ReflowKind::Algorithm2e,
                         ));
                     }
+                    Some(ContentKind::Prose) if cx.explicit_code_policy && !cx.wraps_prose() => {
+                        let mut elements = Vec::new();
+                        splice_prose_group(&child, open, close, cx, false, &mut elements);
+                        out.push(Ir::concat(lower_prose_stream(elements.into_iter(), cx)));
+                    }
                     Some(ContentKind::Prose) if sig.inline => {
                         out.push(lower_inline_prose_group(&child, open, close, cx));
                     }
@@ -10341,7 +10407,7 @@ fn lower_prose_group_kind(
     let body_cx = cx.absorbing_trailing_control_newline(&body_elements);
     let control_newline = body_cx.absorbed_control_newline != cx.absorbed_control_newline;
     let body = reflow_elements(body_elements.into_iter(), body_cx, kind);
-    if matches!(body, Ir::Nil) {
+    let ir = if matches!(body, Ir::Nil) {
         if has_leading_comment {
             // `\caption{%\n}`: the comment already rode the open delimiter, so
             // the close must still drop to its own line.
@@ -10369,7 +10435,13 @@ fn lower_prose_group_kind(
             },
             close_ir,
         ]))
-    }
+    };
+    let width = if kind == ReflowKind::Algorithm2e {
+        cx.code_width
+    } else {
+        cx.prose_width
+    };
+    Ir::with_width(width, ir)
 }
 
 /// Whether the last content token of `node`'s body - the `close` delimiter and
@@ -10791,11 +10863,8 @@ fn lower_display_formula_elements(elements: &[SyntaxElement], cx: LowerCtx<'_>) 
             lower_math_seq(remaining.iter().cloned(), cx, MathSpacing::Normal, true)
         }
     };
-    if parts.is_empty() {
-        return formula;
-    }
     parts.push(formula);
-    Ir::concat(parts)
+    Ir::with_width(cx.math_width, Ir::concat(parts))
 }
 
 /// Split a display-math body whose first non-trivia atom is a `\label{...}` into
@@ -12413,6 +12482,15 @@ fn peel_leading_break(ir: Ir) -> (bool, Ir) {
         return (matches!(ir, Ir::EmptyLine), Ir::Nil);
     }
     match ir {
+        Ir::WithWidth(width, inner) => {
+            let (blank, inner) = peel_leading_break(inner.as_ref().clone());
+            let ir = if matches!(inner, Ir::Nil) {
+                inner
+            } else {
+                Ir::WithWidth(width, std::rc::Rc::new(inner))
+            };
+            (blank, ir)
+        }
         Ir::Concat(items) => {
             let mut v: Vec<Ir> = items.iter().cloned().collect();
             let mut blank = false;
@@ -12437,6 +12515,15 @@ fn peel_trailing_break(ir: Ir) -> (bool, Ir) {
         return (matches!(ir, Ir::EmptyLine), Ir::Nil);
     }
     match ir {
+        Ir::WithWidth(width, inner) => {
+            let (blank, inner) = peel_trailing_break(inner.as_ref().clone());
+            let ir = if matches!(inner, Ir::Nil) {
+                inner
+            } else {
+                Ir::WithWidth(width, std::rc::Rc::new(inner))
+            };
+            (blank, ir)
+        }
         Ir::Concat(items) => {
             let mut v: Vec<Ir> = items.iter().cloned().collect();
             let mut blank = false;

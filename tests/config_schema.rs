@@ -113,6 +113,14 @@ fn validation_errors(source: &str) -> Vec<String> {
 }
 
 #[test]
+fn schema_validates_domain_wrap_and_width_overrides() {
+    let domains = "[format.prose]\nwrap = 'semantic-wrap'\nline-width = 0\n[format.code]\nwrap = 'preserve'\n[format.math]\nwrap = 'reflow'\nline-width = 120\n";
+    assert!(validation_errors(domains).is_empty());
+    assert!(!validation_errors("[format.code]\nwrap = 'sentence'\n").is_empty());
+    assert!(!validation_errors("[format.math]\nline-width = 1001\n").is_empty());
+}
+
+#[test]
 fn schema_is_in_sync_with_config_types() {
     let generated = write_pretty(&generate_schema_json());
     let path = schema_path();

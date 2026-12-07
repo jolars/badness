@@ -128,6 +128,56 @@ fn sentence_and_semantic_wrap_config_and_overrides() {
 }
 
 #[test]
+fn wrap_domains_can_set_different_policies_and_widths() {
+    let dir = repo_dir();
+    let config = dir.path().join("badness.toml");
+    let input = "\\tikzset{first=one, second=two, third=three, fourth=four}\n\nAlpha beta gamma delta epsilon. Next sentence.\n\n\\[\na + b + c + d + e + f + g = h + i + j + k + l + m + n\n\\]\n";
+    let preamble = "[format]\nline-width = 100\nwrap = 'preserve'\n[format.prose]\nwrap = 'sentence-wrap'\nline-width = 20\n[format.code]\nwrap = 'reflow'\nline-width = 28\n[format.math]\nwrap = 'reflow'\nline-width = 35\n";
+    std::fs::write(&config, preamble).unwrap();
+    let render = |args: &[&str], input: &str| {
+        let output = format_stdin(dir.path(), args, Some(input));
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+
+    let output = render(&[], input);
+    let blocks: Vec<_> = output.trim_end().split("\n\n").collect();
+    assert_eq!(blocks.len(), 3, "{output}");
+    assert!(blocks[0].starts_with("\\tikzset{\n"), "{output}");
+    assert_eq!(
+        blocks[1],
+        "Alpha beta gamma\ndelta epsilon.\nNext sentence."
+    );
+    assert!(blocks[2].lines().count() > 3, "{output}");
+    assert_eq!(render(&[], &output), output);
+
+    let wide = render(&["--line-width", "100"], input);
+    let blocks: Vec<_> = wide.trim_end().split("\n\n").collect();
+    assert_eq!(blocks[0].lines().count(), 1, "{wide}");
+    assert_eq!(blocks[1], "Alpha beta gamma delta epsilon.\nNext sentence.");
+    assert_eq!(blocks[2].lines().count(), 3, "{wide}");
+}
+
+#[test]
+fn sentence_preset_reflows_code_and_math() {
+    let dir = repo_dir();
+    let config = dir.path().join("badness.toml");
+    let input = "\\tikzset{first=one, second=two, third=three, fourth=four}\n\nFirst sentence. Second sentence.\n\n\\[\na + b + c + d + e + f = g + h + i + j + k + l\n\\]\n";
+    let render = |settings| {
+        std::fs::write(&config, settings).unwrap();
+        let output = format_stdin(dir.path(), &[], Some(input));
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let preset = render("[format]\nwrap = 'sentence'\nline-width = 30\n");
+    let explicit = render(
+        "[format]\nline-width = 30\n[format.prose]\nwrap = 'sentence'\n[format.code]\nwrap = 'reflow'\n[format.math]\nwrap = 'reflow'\n",
+    );
+    assert_eq!(preset, explicit);
+    assert!(preset.contains("First sentence.\nSecond sentence."));
+}
+
+#[test]
 fn item_indent_flag_overrides_config() {
     let dir = repo_dir();
     std::fs::write(

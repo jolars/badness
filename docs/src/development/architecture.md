@@ -777,6 +777,12 @@ a universal pass condition.
 
 ### Paragraph line breaks
 
+The CLI and LSP resolve a shared wrap preset and domain overrides before
+calling the formatter. Lowering selects prose, code, or math layout based on
+syntax and signature context. Width scopes in the IR let the printer measure a
+domain from the actual current column, including when a prose argument is nested
+inside code.
+
 `WrapMode` determines how the printer handles paragraph breaks. The default,
 `Reflow`, fills lines to the configured width. `Stable` keeps acceptable
 authored breaks while balancing overflow, changes, displacement, and raggedness.

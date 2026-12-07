@@ -22,7 +22,7 @@ use crate::formatter::perturb::{
     survey_trivia_invariance,
 };
 use crate::formatter::{
-    ChangedFile, FormatStyle, ItemIndent, LineEnding, MathWrap, SentenceOptions, WrapMode,
+    ChangedFile, FormatOptions, ItemIndent, LineEnding, MathWrap, SentenceOptions, WrapMode,
     check_paths_with_style, format_file_with_packages_sentence, format_with_declarations_sentence,
 };
 use crate::incremental::normalize_path;
@@ -169,7 +169,7 @@ fn main() -> ExitCode {
                     Err(code) => return code,
                 };
 
-            let (style, wrap_override) = resolve_style(
+            let style = resolve_style(
                 &config,
                 line_width,
                 indent_width,
@@ -192,7 +192,6 @@ fn main() -> ExitCode {
                 check,
                 stdin_filepath.as_deref(),
                 style,
-                wrap_override,
                 sentence,
                 &config.resolved_declarations(),
                 &exclude_filter,
@@ -305,8 +304,7 @@ fn main() -> ExitCode {
                         Ok(filter) => filter.with_force_exclude(force_exclude),
                         Err(code) => return code,
                     };
-                let (style, wrap_override) =
-                    resolve_style(&config, line_width, None, None, wrap, None, None);
+                let style = resolve_style(&config, line_width, None, None, wrap, None, None);
                 let mut abbrev_scratch = Vec::new();
                 let sentence = SentenceOptions::resolve(
                     config.format.lang.as_deref(),
@@ -320,7 +318,6 @@ fn main() -> ExitCode {
                     dump_dir.as_deref(),
                     dump_passes,
                     style,
-                    wrap_override,
                     sentence,
                     &config.resolved_declarations(),
                     &exclude_filter,
@@ -357,9 +354,7 @@ fn run_debug_echo_args(out: &Path, args: &[String]) -> ExitCode {
     }
 }
 
-/// CLI flags override configured style values. Keep wrap as an override
-/// so an omitted setting uses the formatter default. Automatic math
-/// wrapping follows the effective paragraph wrap policy.
+/// CLI flags override the corresponding configured policies and widths.
 fn resolve_style(
     config: &Config,
     line_width: Option<usize>,
@@ -368,27 +363,31 @@ fn resolve_style(
     wrap: Option<WrapArg>,
     math_wrap: Option<MathWrapArg>,
     line_ending: Option<LineEndingArg>,
-) -> (FormatStyle, Option<WrapMode>) {
-    let mut style = FormatStyle::from(&config.format);
+) -> FormatOptions {
+    let mut style = config.format.format_options();
     if let Some(w) = line_width {
-        style.line_width = w;
+        style.style.line_width = w;
+        style.prose_line_width = None;
+        style.code_line_width = None;
+        style.math_line_width = None;
     }
     if let Some(w) = indent_width {
-        style.indent_width = w;
+        style.style.indent_width = w;
     }
     if let Some(mode) = item_indent {
-        style.item_indent = item_indent_mode(mode);
+        style.style.item_indent = item_indent_mode(mode);
     }
-    let wrap_override: Option<WrapMode> =
-        wrap.map(wrap_mode).or(config.format.wrap.map(Into::into));
+    if let Some(preset) = wrap.map(wrap_mode) {
+        style.set_wrap_preset(preset);
+    }
     if let Some(mw) = math_wrap {
-        style.math_wrap = math_wrap_mode(mw);
+        style.style.math_wrap = math_wrap_mode(mw);
     }
     // Automatic line endings are inferred from the document in the formatter.
     if let Some(le) = line_ending {
-        style.line_ending = line_ending_mode(le);
+        style.style.line_ending = line_ending_mode(le);
     }
-    (style, wrap_override)
+    style
 }
 
 /// The directory to anchor config discovery and exclude-pattern roots at: the
@@ -448,14 +447,26 @@ const STARTER_CONFIG: &str = "\
 # line-width = 80  # 0 disables width-based wrapping
 # indent-width = 2
 # item-indent = \"hang\"  # hang | indent | none
-# wrap = \"reflow\"
-# Modes: reflow, stable, preserve, sentence, sentence-wrap, semantic, semantic-wrap
+# wrap = \"reflow\"  # preset for prose, code, and display math
+# Presets: reflow, stable, preserve, sentence, sentence-wrap, semantic, semantic-wrap
 # Both -wrap modes use the line width in prose. The semantic modes keep authored breaks.
 # math-wrap = \"auto\"  # auto | preserve | single-line | break
                         # display-math line breaking; auto derives from wrap
                         # (preserve -> preserve, else break)
 # line-ending = \"auto\"  # auto | lf | crlf | native
                           # auto keeps the endings each file was written with
+
+# Optional overrides. Omitted widths inherit [format].line-width.
+# [format.prose]
+# wrap = \"semantic-wrap\"
+# line-width = 100
+#
+# [format.code]
+# wrap = \"preserve\"
+#
+# [format.math]
+# wrap = \"reflow\"
+# line-width = 120
 
 [lint]
 # select = [\"...\"]  # replaces the default rule set
@@ -1573,8 +1584,7 @@ fn run_format(
     paths: &[PathBuf],
     check: bool,
     stdin_filepath: Option<&Path>,
-    style: FormatStyle,
-    wrap_override: Option<WrapMode>,
+    style: FormatOptions,
     sentence: SentenceOptions<'_>,
     declared: &ResolvedDeclarations,
     exclude: &ExcludeFilter,
@@ -1590,22 +1600,12 @@ fn run_format(
                 "`--check` reports on files and cannot read from stdin",
             );
         }
-        return run_check(
-            paths,
-            style,
-            wrap_override,
-            sentence,
-            declared,
-            exclude,
-            out,
-        );
+        return run_check(paths, style, sentence, declared, exclude, out);
     }
     match inputs_or_exit(paths, "format", FORMAT_MISSING_INPUT) {
         // Stdin has no directory to walk, so the exclude filter never applies.
-        Inputs::Stdin => run_format_stdin(stdin_filepath, style, wrap_override, sentence, declared),
-        Inputs::Paths(paths) => {
-            run_format_paths(paths, style, wrap_override, sentence, declared, exclude)
-        }
+        Inputs::Stdin => run_format_stdin(stdin_filepath, style, sentence, declared),
+        Inputs::Paths(paths) => run_format_paths(paths, style, sentence, declared, exclude),
     }
 }
 
@@ -1613,21 +1613,19 @@ fn run_format(
 /// the report. With `--quiet`, emit only the file list.
 fn run_check(
     paths: &[PathBuf],
-    style: FormatStyle,
-    wrap_override: Option<WrapMode>,
+    style: FormatOptions,
     sentence: SentenceOptions<'_>,
     declared: &ResolvedDeclarations,
     exclude: &ExcludeFilter,
     out: OutputOptions,
 ) -> ExitCode {
-    let result =
-        match check_paths_with_style(paths, style, wrap_override, sentence, declared, exclude) {
-            Ok(result) => result,
-            Err(err) => {
-                eprintln!("badness: {err}");
-                return exit_error();
-            }
-        };
+    let result = match check_paths_with_style(paths, style, sentence, declared, exclude) {
+        Ok(result) => result,
+        Err(err) => {
+            eprintln!("badness: {err}");
+            return exit_error();
+        }
+    };
     if result.changed_files.is_empty() {
         return ExitCode::SUCCESS;
     }
@@ -1714,8 +1712,7 @@ fn write_diff<W: Write>(out: &mut W, file: &ChangedFile, use_color: bool) -> std
 /// stdin stays LaTeX, the long-standing conservative default.
 fn run_format_stdin(
     stdin_filepath: Option<&Path>,
-    mut style: FormatStyle,
-    wrap_override: Option<WrapMode>,
+    style: FormatOptions,
     sentence: SentenceOptions<'_>,
     declared: &ResolvedDeclarations,
 ) -> ExitCode {
@@ -1725,7 +1722,6 @@ fn run_format_stdin(
         return exit_error();
     }
     let kind = stdin_filepath.map_or(FileKind::Tex, file_kind_or_tex);
-    style.wrap = wrap_override.unwrap_or_default();
     let formatted = match kind {
         FileKind::Tex
         | FileKind::CodeTex
@@ -1736,7 +1732,9 @@ fn run_format_stdin(
             format_with_declarations_sentence(&input, style, kind.lex_config(), sentence, declared)
                 .map_err(|e| e.to_string())
         }
-        FileKind::Bib => crate::bib::format_with_style(&input, style).map_err(|e| e.to_string()),
+        FileKind::Bib => {
+            crate::bib::format_with_style(&input, style.style).map_err(|e| e.to_string())
+        }
     };
     match formatted {
         Ok(formatted) => stdout_exit(write_stdout(formatted.as_bytes()), ExitCode::SUCCESS),
@@ -1770,8 +1768,7 @@ fn report_discovery_error(err: &FileDiscoveryError) {
 /// formatter by [`FileKind`].
 fn run_format_paths(
     paths: &[PathBuf],
-    style: FormatStyle,
-    wrap_override: Option<WrapMode>,
+    style: FormatOptions,
     sentence: SentenceOptions<'_>,
     declared: &ResolvedDeclarations,
     exclude: &ExcludeFilter,
@@ -1804,8 +1801,6 @@ fn run_format_paths(
                 Ok(content) => content,
                 Err(err) => return Some(format!("badness: cannot read {}: {err}", path.display())),
             };
-            let mut style = style;
-            style.wrap = wrap_override.unwrap_or_default();
             let formatted = match kind {
                 FileKind::Tex
                 | FileKind::CodeTex
@@ -1822,7 +1817,7 @@ fn run_format_paths(
                 )
                 .map_err(|e| e.to_string()),
                 FileKind::Bib => {
-                    crate::bib::format_with_style(&content, style).map_err(|e| e.to_string())
+                    crate::bib::format_with_style(&content, style.style).map_err(|e| e.to_string())
                 }
             };
             match formatted {
@@ -2140,8 +2135,7 @@ fn run_debug_checks_for_file(
     path: &Path,
     kind: FileKind,
     content: &str,
-    style: FormatStyle,
-    wrap_override: Option<WrapMode>,
+    style: FormatOptions,
     sentence: SentenceOptions<'_>,
     declared: &ResolvedDeclarations,
     checks: DebugChecksArg,
@@ -2167,10 +2161,10 @@ fn run_debug_checks_for_file(
     }
 
     if matches!(checks, DebugChecksArg::Idempotency | DebugChecksArg::All) {
-        let mut style = style;
-        style.wrap = wrap_override.unwrap_or_default();
         let fmt = |input: &str| match kind {
-            FileKind::Bib => crate::bib::format_with_style(input, style).map_err(|e| e.to_string()),
+            FileKind::Bib => {
+                crate::bib::format_with_style(input, style.style).map_err(|e| e.to_string())
+            }
             _ => format_file_with_packages_sentence(
                 input,
                 path,
@@ -2249,7 +2243,7 @@ fn run_debug_checks_for_file(
     // skip BibTeX because this check depends on the LaTeX CST.
     if checks == DebugChecksArg::Trivia && kind != FileKind::Bib {
         let mut style = style;
-        style.wrap = WrapMode::Reflow;
+        style.set_wrap_preset(WrapMode::Reflow);
         let fmt = |input: &str| {
             format_file_with_packages_sentence(
                 input,
@@ -2286,7 +2280,7 @@ fn run_debug_checks_for_file(
     // break even when both trivia variants are independently idempotent.
     if checks == DebugChecksArg::TriviaStrict && kind != FileKind::Bib {
         let mut style = style;
-        style.wrap = WrapMode::Reflow;
+        style.set_wrap_preset(WrapMode::Reflow);
         let fmt = |input: &str| {
             format_file_with_packages_sentence(
                 input,
@@ -2340,8 +2334,7 @@ fn run_debug_format(
     report: bool,
     dump_dir: Option<&Path>,
     dump_passes: bool,
-    style: FormatStyle,
-    wrap_override: Option<WrapMode>,
+    style: FormatOptions,
     sentence: SentenceOptions<'_>,
     declared: &ResolvedDeclarations,
     exclude: &ExcludeFilter,
@@ -2376,14 +2369,7 @@ fn run_debug_format(
             let label = path.display().to_string();
             let outcome = match std::fs::read_to_string(path) {
                 Ok(content) => Ok(run_debug_checks_for_file(
-                    path,
-                    *kind,
-                    &content,
-                    style,
-                    wrap_override,
-                    sentence,
-                    declared,
-                    checks,
+                    path, *kind, &content, style, sentence, declared, checks,
                 )),
                 Err(err) => Err(format!("badness: cannot read {label}: {err}")),
             };

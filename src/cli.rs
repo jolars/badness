@@ -156,7 +156,7 @@ pub enum Command {
         /// How to indent continuation lines in list items.
         #[arg(long, value_enum)]
         item_indent: Option<ItemIndentArg>,
-        /// How to lay out line breaks inside a paragraph.
+        /// Wrapping preset for prose, code, and display math.
         #[arg(long, value_enum)]
         wrap: Option<WrapArg>,
         /// How to lay out line breaks inside display math.
@@ -314,7 +314,7 @@ pub enum DebugCommand {
         /// width-based wrapping.
         #[arg(long)]
         line_width: Option<usize>,
-        /// How to lay out line breaks inside a paragraph (the trivia checks
+        /// Wrapping preset for prose, code, and display math (the trivia checks
         /// ignore this and pin `reflow`).
         #[arg(long, value_enum)]
         wrap: Option<WrapArg>,

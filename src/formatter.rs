@@ -44,7 +44,7 @@ pub fn format_file_with_packages(
 pub fn format_file_with_packages_sentence(
     content: &str,
     path: &std::path::Path,
-    style: FormatStyle,
+    style: impl Into<FormatOptions>,
     config: impl Into<LexConfig>,
     sentence: SentenceOptions<'_>,
     declared: &ResolvedDeclarations,

@@ -42,6 +42,13 @@
       },
       "type": "object"
     },
+    "CodeWrapConfig": {
+      "enum": [
+        "reflow",
+        "preserve"
+      ],
+      "type": "string"
+    },
     "CommandDecl": {
       "additionalProperties": false,
       "description": "One `[commands.<name>]` entry: the built-in reference or citation command\nwhose semantic behavior the project command copies.",
@@ -60,6 +67,95 @@
     "CommandName": {
       "description": "A control-word name as written in a declaration, stored **without** the\nleading backslash -- the spelling every signature and `ParseCtx` map is keyed\nby.\n\nUsers write `\\bea`, which in TOML wants a literal string (`'\\bea'`) to avoid\nescaping. Both spellings are accepted and normalize to the same value: a\ncontrol word can never itself contain a backslash, so there is nothing to\ndisambiguate. Normalization lives in the type rather than at one call site so\nevery front end gets it.",
       "type": "string"
+    },
+    "DisplayWrapConfig": {
+      "enum": [
+        "reflow",
+        "preserve",
+        "single-line"
+      ],
+      "type": "string"
+    },
+    "DomainFormatConfig": {
+      "additionalProperties": false,
+      "description": "Wrap and width overrides for one formatting domain.",
+      "properties": {
+        "line-width": {
+          "description": "Override the shared line width. Zero disables width-based wrapping.",
+          "maximum": 1000,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "wrap": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/WrapModeConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Override this domain's wrap policy."
+        }
+      },
+      "type": "object"
+    },
+    "DomainFormatConfig2": {
+      "additionalProperties": false,
+      "description": "Wrap and width overrides for one formatting domain.",
+      "properties": {
+        "line-width": {
+          "description": "Override the shared line width. Zero disables width-based wrapping.",
+          "maximum": 1000,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "wrap": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/CodeWrapConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Override this domain's wrap policy."
+        }
+      },
+      "type": "object"
+    },
+    "DomainFormatConfig3": {
+      "additionalProperties": false,
+      "description": "Wrap and width overrides for one formatting domain.",
+      "properties": {
+        "line-width": {
+          "description": "Override the shared line width. Zero disables width-based wrapping.",
+          "maximum": 1000,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "wrap": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/DisplayWrapConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Override this domain's wrap policy."
+        }
+      },
+      "type": "object"
     },
     "EnvironmentDecl": {
       "additionalProperties": false,
@@ -96,6 +192,17 @@
       "additionalProperties": false,
       "description": "The `[format]` section of `badness.toml`.",
       "properties": {
+        "code": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/DomainFormatConfig2"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Overrides for LaTeX code constructs."
+        },
         "indent-width": {
           "default": 2,
           "maximum": 1000,
@@ -136,6 +243,17 @@
           "minimum": 0,
           "type": "integer"
         },
+        "math": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/DomainFormatConfig3"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Overrides for display math."
+        },
         "math-wrap": {
           "anyOf": [
             {
@@ -158,6 +276,17 @@
           "description": "User-supplied no-break abbreviations for sentence-based wrap modes,\nkeyed by language code or the literal `default` bucket (applied to\nevery document). An abbreviation here never ends a sentence, so a line is\nnot broken after it. Merged on top of the built-in per-language lists.",
           "type": "object"
         },
+        "prose": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/DomainFormatConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Overrides for prose paragraphs and prose arguments."
+        },
         "wrap": {
           "anyOf": [
             {
@@ -167,7 +296,7 @@
               "type": "null"
             }
           ],
-          "description": "Paragraph line-break policy. Defaults to `reflow` for every file kind.\nReflow still preserves content when changing line breaks is unsafe."
+          "description": "Wrapping preset for prose, code, and display math. Defaults to `reflow`.\nIndividual domains can override the preset."
         }
       },
       "type": "object"

@@ -261,6 +261,64 @@ impl Default for FormatStyle {
     }
 }
 
+/// Line-break policy for recognized LaTeX code constructs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CodeWrap {
+    #[default]
+    Reflow,
+    Preserve,
+}
+
+impl CodeWrap {
+    /// Resolve the code policy of a flat wrapping preset.
+    pub fn from_preset(wrap: WrapMode) -> Self {
+        match wrap {
+            WrapMode::Preserve => Self::Preserve,
+            _ => Self::Reflow,
+        }
+    }
+
+    pub(crate) fn as_wrap_mode(self) -> WrapMode {
+        match self {
+            Self::Reflow => WrapMode::Reflow,
+            Self::Preserve => WrapMode::Preserve,
+        }
+    }
+}
+
+/// Domain-specific overrides for LaTeX formatting. The base style supplies
+/// the shared width and the preset for prose and automatic display math.
+#[derive(Debug, Clone, Copy, Default)]
+#[non_exhaustive]
+pub struct FormatOptions {
+    pub style: FormatStyle,
+    pub prose_wrap: Option<WrapMode>,
+    /// With no override, retain the layout policy of the supplied base style.
+    pub code_wrap: Option<CodeWrap>,
+    pub prose_line_width: Option<usize>,
+    pub code_line_width: Option<usize>,
+    pub math_line_width: Option<usize>,
+}
+
+impl FormatOptions {
+    /// Apply a preset to prose and code. Explicit display-math policy and
+    /// width overrides remain in effect.
+    pub fn set_wrap_preset(&mut self, wrap: WrapMode) {
+        self.style.wrap = wrap;
+        self.prose_wrap = None;
+        self.code_wrap = Some(CodeWrap::from_preset(wrap));
+    }
+}
+
+impl From<FormatStyle> for FormatOptions {
+    fn from(style: FormatStyle) -> Self {
+        Self {
+            style,
+            ..Self::default()
+        }
+    }
+}
+
 /// Columns below `line_width` that [`WrapMode::Stable`] aims for as its soft
 /// equilibrium target. A larger offset widens the acceptable band
 /// `[target, line_width]`, so more authored breaks fall inside it and survive

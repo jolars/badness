@@ -11,6 +11,61 @@ formatter is the primary tool for stress-testing the parser.
 
 Status: `[ ]` todo · `[~]` in progress · `[x]` done
 
+## 1.0.0
+
+### Before tagging Badness 1.0.0
+
+- [ ] **Make the root package binary-only.** Keep the CLI, LSP, and shared
+  implementation in the package, and adapt integration tests, benchmarks, and
+  documentation generation that currently import `badness::`. Point Rust
+  embedders at `badness-parser` and `badness-formatter`. A future in-process Rust
+  lint API can start with text, options, and owned diagnostics behind a small
+  interface. Scope Versionary's `allow-stable-major` to the root package so each
+  engine crate can reach 1.0 on its own schedule.
+- [ ] **Define CLI exit codes and fix JSON lint output.** Use `0` for clean runs,
+  `1` for lint findings or formatting differences, and `2` for failures to
+  complete the command. Keep the existing JSON array, byte offsets, and fix
+  fields used by Panache. Emit `[]` for successful all-excluded runs. Report
+  serialization errors, including unrepresentable filenames, as failures. Test
+  exit codes, stdout, and stderr together.
+- [ ] **Settle config discovery and validation.** Document and test one CLI
+  config per invocation, discovered from the working directory, and document
+  the LSP's per-document discovery. Keep valid declarations working when the
+  built-in catalog gains a command or environment. Define a general collision
+  policy that preserves structural safety and replaces the cleveref-specific
+  exceptions. Align explicit width bounds across the CLI, TOML, and editor
+  settings, and check the dprint integration against the same bounds.
+- [ ] **Document the compatibility promise and test it.** Cover command names,
+  flags, streams, exit codes, JSON fields, config keys and precedence, lint IDs
+  and suppression directives, and documented editor settings and custom LSP
+  requests such as `textDocument/forwardSearch`. State that formatter layout
+  and lint findings can evolve and that `badness parse` prints a debugging
+  view. Reuse the existing CLI, config schema, and LSP integration tests to
+  check these contracts.
+
+### Before the engine crates reach 1.0
+
+- [ ] **Make options and errors extensible.** Give `FormatStyle` and `LexConfig`
+  a default-based construction path that supports new fields. Add
+  `#[non_exhaustive]` to enums where new variants are likely, including
+  `WrapMode`, `MathWrap`, `ItemIndent`, `SentenceLanguage`, and both
+  `FormatError` enums. Preserve serde spellings and check dprint's migration
+  away from struct literals. Provide a formatter options type that can grow to
+  cover declarations, sentence settings, and signature scope.
+- [ ] **Define the supported parser API.** Make both `SyntaxKind` enums
+  non-exhaustive if the raw CST is part of the stable API. Allow raw kind
+  numbers and exact tree shapes to evolve. Give parse results and diagnostics
+  accessors. Keep reparse tiers, `ReparseBase` internals, generated signature
+  tables, and AST compatibility shims out of the stable interface where
+  possible. Decide whether Rowan type identity is part of the embedding API.
+- [ ] **Return the replacement span and text from range formatting.** Let the
+  formatter expand the selection. Move the LSP and dprint to the shared entry
+  point so they apply the formatter's replacement span consistently.
+- [ ] **Check Rust API compatibility against each stable release.** Run
+  `cargo-semver-checks` against the stable tags and exercise the published
+  `serde` and `schema` features. Keep the Rust 1.89 and Wasm checks in CI and
+  verify downstream builds against the release candidate.
+
 ## Parser
 
 ## Formatter

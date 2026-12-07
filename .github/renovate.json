@@ -68,15 +68,10 @@
       "groupName": "Documentation npm dependencies"
     },
     {
-      "matchUpdateTypes": ["minor", "patch"],
-      "matchIsBreaking": false,
+      "matchUpdateTypes": ["major", "minor", "patch"],
       "automerge": true,
       "assignees": ["jolars"],
       "assignAutomerge": false
-    },
-    {
-      "matchIsBreaking": true,
-      "dependencyDashboardApproval": true
     },
     {
       "description": "Keep the VS Code types aligned with the oldest supported VS Code API.",

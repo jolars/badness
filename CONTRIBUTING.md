@@ -1,9 +1,9 @@
 # Contributing to Badness
 
-Thanks for your interest in Badness, a formatter, linter, and language server
-for LaTeX. This guide covers everything you need to build the project, run the
-tests, and get a change merged. Contributions of all sizes are welcome, from
-typo fixes to new lint rules and parser features.
+Thanks for your interest in contributing to Badness! This guide covers
+everything you need to build the project, run the tests, and get a change
+merged. Contributions of all sizes are welcome, from typo fixes to new lint
+rules and parser features.
 
 ## Getting set up
 

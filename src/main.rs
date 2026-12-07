@@ -103,6 +103,28 @@ fn line_ending_mode(arg: LineEndingArg) -> LineEnding {
     }
 }
 
+const EXIT_FINDINGS: ExitCode = ExitCode::FAILURE;
+
+fn exit_error() -> ExitCode {
+    ExitCode::from(2)
+}
+
+fn write_stdout(bytes: &[u8]) -> std::io::Result<()> {
+    let mut stdout = std::io::stdout().lock();
+    stdout.write_all(bytes)?;
+    stdout.flush()
+}
+
+fn stdout_exit(result: std::io::Result<()>, code: ExitCode) -> ExitCode {
+    match result {
+        Ok(()) => code,
+        Err(err) => {
+            eprintln!("badness: cannot write stdout: {err}");
+            exit_error()
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let Cli {
         command,
@@ -328,7 +350,7 @@ fn run_debug_echo_args(out: &Path, args: &[String]) -> ExitCode {
         Err(err) => {
             let _ = std::fs::remove_file(&staging);
             eprintln!("badness: failed to write {}: {err}", out.display());
-            ExitCode::from(2)
+            exit_error()
         }
     }
 }
@@ -372,7 +394,7 @@ fn resolve_style(
 fn cwd_anchor() -> Result<PathBuf, ExitCode> {
     std::env::current_dir().map_err(|err| {
         eprintln!("badness: cannot determine the current directory: {err}");
-        ExitCode::from(2)
+        exit_error()
     })
 }
 
@@ -385,7 +407,7 @@ fn resolve_config(
 ) -> Result<(Config, ConfigSource), ExitCode> {
     Config::resolve(explicit, no_config, anchor).map_err(|err| {
         eprintln!("badness: {err}");
-        ExitCode::from(2)
+        exit_error()
     })
 }
 
@@ -403,7 +425,7 @@ fn build_exclude_filter(
     let patterns = config.exclude_patterns(cli_excludes);
     ExcludeFilter::new(root, &patterns).map_err(|err| {
         eprintln!("badness: {err}");
-        ExitCode::from(2)
+        exit_error()
     })
 }
 
@@ -464,7 +486,7 @@ fn run_inverse_search(
             "badness: pass --line (counting from 1, what most viewers emit) \
              or --line0 (counting from 0)"
         );
-        return ExitCode::from(2);
+        return exit_error();
     };
     let path = input.canonicalize().unwrap_or_else(|_| input.to_path_buf());
     let dir = ipc_dir
@@ -474,7 +496,7 @@ fn run_inverse_search(
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             eprintln!("badness: {err}");
-            ExitCode::from(2)
+            exit_error()
         }
     }
 }
@@ -491,16 +513,16 @@ fn run_init(force: bool) -> ExitCode {
             "badness: {} already exists; pass --force to overwrite",
             path.display()
         );
-        return ExitCode::from(2);
+        return exit_error();
     }
     match std::fs::write(&path, STARTER_CONFIG) {
-        Ok(()) => {
-            println!("Wrote {}", path.display());
-            ExitCode::SUCCESS
-        }
+        Ok(()) => stdout_exit(
+            writeln!(std::io::stdout().lock(), "Wrote {}", path.display()),
+            ExitCode::SUCCESS,
+        ),
         Err(err) => {
             eprintln!("badness: failed to write {}: {err}", path.display());
-            ExitCode::from(2)
+            exit_error()
         }
     }
 }
@@ -511,7 +533,7 @@ fn run_lsp() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             eprintln!("badness: language server error: {err}");
-            ExitCode::FAILURE
+            exit_error()
         }
     }
 }
@@ -528,10 +550,7 @@ fn run_explain(id: &str) -> ExitCode {
     let doc = crate::linter::docs::explain_rule(id)
         .or_else(|| crate::bib::linter::docs::explain_rule(id));
     match doc {
-        Some(doc) => {
-            print!("{doc}");
-            ExitCode::SUCCESS
-        }
+        Some(doc) => stdout_exit(write_stdout(doc.as_bytes()), ExitCode::SUCCESS),
         None => {
             eprintln!("badness: unknown lint rule `{id}`");
             eprintln!(
@@ -540,7 +559,7 @@ fn run_explain(id: &str) -> ExitCode {
                     .collect::<Vec<_>>()
                     .join(", ")
             );
-            ExitCode::from(2)
+            exit_error()
         }
     }
 }
@@ -800,19 +819,14 @@ fn run_lint(
             Ok(files) => files,
             Err(err) => {
                 report_discovery_error(&err);
-                return ExitCode::FAILURE;
+                return exit_error();
             }
         };
-        if files.is_empty() {
-            // Under `--force-exclude` an empty set is expected (a runner like
-            // pre-commit may pass only excluded files), so it is a clean no-op.
-            if exclude.force() {
-                return ExitCode::SUCCESS;
-            }
+        if files.is_empty() && !exclude.force() {
             eprintln!(
                 "badness: no {SUPPORTED_FILE_EXTENSIONS} files found under the provided input paths"
             );
-            return ExitCode::FAILURE;
+            return exit_error();
         }
         // Read every file in parallel (IO-bound; the OS serves many opens at once).
         // Order-preserving collect keeps `sources` in the discovered (sorted) order,
@@ -837,7 +851,7 @@ fn run_lint(
         let mut input = String::new();
         if let Err(err) = std::io::stdin().read_to_string(&mut input) {
             eprintln!("badness: cannot read stdin: {err}");
-            return ExitCode::FAILURE;
+            return exit_error();
         }
         let kind = stdin_filepath.map_or(FileKind::Tex, file_kind_or_tex);
         sources.push((PathBuf::from("<stdin>"), input, kind));
@@ -862,10 +876,17 @@ fn run_lint(
     });
 
     if mode == OutputMode::Json {
-        // JSON goes to stdout unconditionally (`[]` when clean) so consumers
-        // always receive a valid document. It serializes byte offsets and
-        // needs no source lookup, and never carries color.
-        println!("{}", render_findings(&diagnostics, mode, false, &|_| None));
+        let json = match render_findings(&diagnostics, mode, false, &|_| None) {
+            Ok(json) => json,
+            Err(err) => {
+                eprintln!("badness: cannot serialize lint findings: {err}");
+                return exit_error();
+            }
+        };
+        if let Err(err) = writeln!(std::io::stdout().lock(), "{json}") {
+            eprintln!("badness: cannot write stdout: {err}");
+            return exit_error();
+        }
     } else if !diagnostics.is_empty() {
         // Index sources by path so the renderer's per-file source lookup is O(1),
         // not a linear scan of every source (quadratic over a large project).
@@ -877,14 +898,21 @@ fn run_lint(
         // The text modes print to stderr, so that is the stream `--color auto`
         // has to test - a `2>log` run stays plain even with stdout on a tty.
         let use_color = color_enabled(color, std::io::stderr().is_terminal());
-        eprint!(
-            "{}",
-            render_findings(&diagnostics, mode, use_color, &source_for)
-        );
+        let rendered = render_findings(&diagnostics, mode, use_color, &source_for)
+            .expect("text rendering is infallible");
+        if std::io::stderr()
+            .lock()
+            .write_all(rendered.as_bytes())
+            .is_err()
+        {
+            return exit_error();
+        }
     }
 
-    if failed || !diagnostics.is_empty() {
-        ExitCode::FAILURE
+    if failed {
+        exit_error()
+    } else if !diagnostics.is_empty() {
+        EXIT_FINDINGS
     } else {
         ExitCode::SUCCESS
     }
@@ -1062,17 +1090,12 @@ fn apply_fixes_to_paths(
         Ok(files) => files,
         Err(err) => {
             report_discovery_error(&err);
-            return Some(ExitCode::FAILURE);
+            return Some(exit_error());
         }
     };
     if files.is_empty() {
-        if exclude.force() {
-            return Some(ExitCode::SUCCESS);
-        }
-        eprintln!(
-            "badness: no {SUPPORTED_FILE_EXTENSIONS} files found under the provided input paths"
-        );
-        return Some(ExitCode::FAILURE);
+        // Let the reporting pass handle the empty set, including JSON output.
+        return None;
     }
 
     // Fix each file in parallel: `fix_file` is a pure per-file fixpoint (read, lint,
@@ -1118,7 +1141,7 @@ fn apply_fixes_to_paths(
         failed = true;
     }
 
-    failed.then_some(ExitCode::FAILURE)
+    failed.then_some(exit_error())
 }
 
 /// Per-file result of the parallel autofix pass in [`apply_fixes_to_paths`],
@@ -1383,14 +1406,14 @@ fn run_parse(paths: &[PathBuf], declared: &ResolvedDeclarations) -> ExitCode {
             Ok(content) => content,
             Err(err) => {
                 eprintln!("badness: cannot read {}: {err}", path.display());
-                return ExitCode::FAILURE;
+                return exit_error();
             }
         },
         None => {
             let mut input = String::new();
             if let Err(err) = std::io::stdin().read_to_string(&mut input) {
                 eprintln!("badness: cannot read stdin: {err}");
-                return ExitCode::FAILURE;
+                return exit_error();
             }
             input
         }
@@ -1400,9 +1423,9 @@ fn run_parse(paths: &[PathBuf], declared: &ResolvedDeclarations) -> ExitCode {
     let parsed = parse_with_declarations(&input, config, declared);
     let mut out = String::new();
     render_cst(&parsed.syntax(), 0, &mut out);
-    if let Err(err) = std::io::stdout().write_all(out.as_bytes()) {
+    if let Err(err) = write_stdout(out.as_bytes()) {
         eprintln!("badness: cannot write stdout: {err}");
-        return ExitCode::FAILURE;
+        return exit_error();
     }
 
     if parsed.errors.is_empty() {
@@ -1411,7 +1434,7 @@ fn run_parse(paths: &[PathBuf], declared: &ResolvedDeclarations) -> ExitCode {
         for err in &parsed.errors {
             eprintln!("error @{}..{}: {}", err.start, err.end, err.message);
         }
-        ExitCode::FAILURE
+        EXIT_FINDINGS
     }
 }
 
@@ -1594,36 +1617,41 @@ fn run_check(
     exclude: &ExcludeFilter,
     out: OutputOptions,
 ) -> ExitCode {
-    match check_paths_with_style(paths, style, wrap_override, sentence, declared, exclude) {
-        Ok(result) => {
-            if result.changed_files.is_empty() {
-                return ExitCode::SUCCESS;
+    let result =
+        match check_paths_with_style(paths, style, wrap_override, sentence, declared, exclude) {
+            Ok(result) => result,
+            Err(err) => {
+                eprintln!("badness: {err}");
+                return exit_error();
             }
-            if out.quiet {
-                for path in result.changed_paths() {
-                    println!("would reformat {}", path.display());
-                }
-            } else {
-                let use_color = color_enabled(out.color, std::io::stdout().is_terminal());
-                for (idx, file) in result.changed_files.iter().enumerate() {
-                    if idx > 0 {
-                        println!();
-                    }
-                    print_diff(file, use_color);
-                }
-            }
-            println!(
-                "{} of {} file(s) would be reformatted",
-                result.changed_files.len(),
-                result.checked_files
-            );
-            ExitCode::FAILURE
-        }
-        Err(err) => {
-            eprintln!("badness: {err}");
-            ExitCode::FAILURE
-        }
+        };
+    if result.changed_files.is_empty() {
+        return ExitCode::SUCCESS;
     }
+    let use_color = color_enabled(out.color, std::io::stdout().is_terminal());
+    let mut stdout = BufWriter::new(std::io::stdout().lock());
+    let written = (|| {
+        if out.quiet {
+            for path in result.changed_paths() {
+                writeln!(stdout, "would reformat {}", path.display())?;
+            }
+        } else {
+            for (idx, file) in result.changed_files.iter().enumerate() {
+                if idx > 0 {
+                    writeln!(stdout)?;
+                }
+                write_diff(&mut stdout, file, use_color)?;
+            }
+        }
+        writeln!(
+            stdout,
+            "{} of {} file(s) would be reformatted",
+            result.changed_files.len(),
+            result.checked_files
+        )?;
+        stdout.flush()
+    })();
+    stdout_exit(written, EXIT_FINDINGS)
 }
 
 /// Histogram diff anchors on low-frequency lines and avoids an expensive
@@ -1638,15 +1666,6 @@ fn diff_lines<'a>(original: &'a str, formatted: &'a str) -> TextDiff<'a, 'a, str
 /// Print a unified-style, per-file diff of the formatting change (rustfmt-like:
 /// a `Diff in <path>:<line>:` header followed by context-grouped hunks), matching
 /// what arity and panache emit.
-fn print_diff(file: &ChangedFile, use_color: bool) {
-    let mut out = BufWriter::new(std::io::stdout().lock());
-    let _ = write_diff(&mut out, file, use_color);
-}
-
-/// The body of [`print_diff`], generic over the sink so it can be rendered to a
-/// buffer in tests. Writes through a single locked handle: stdout is a
-/// `LineWriter`, so a `println!` per line was a syscall per line - 37 761 of
-/// them on `phd_dissertation.tex`.
 fn write_diff<W: Write>(out: &mut W, file: &ChangedFile, use_color: bool) -> std::io::Result<()> {
     const RED: &str = "\x1b[31m";
     const GREEN: &str = "\x1b[32m";
@@ -1700,7 +1719,7 @@ fn run_format_stdin(
     let mut input = String::new();
     if let Err(err) = std::io::stdin().read_to_string(&mut input) {
         eprintln!("badness: cannot read stdin: {err}");
-        return ExitCode::FAILURE;
+        return exit_error();
     }
     let kind = stdin_filepath.map_or(FileKind::Tex, file_kind_or_tex);
     style.wrap = wrap_override.unwrap_or_default();
@@ -1717,16 +1736,10 @@ fn run_format_stdin(
         FileKind::Bib => crate::bib::format_with_style(&input, style).map_err(|e| e.to_string()),
     };
     match formatted {
-        Ok(formatted) => {
-            if let Err(err) = std::io::stdout().write_all(formatted.as_bytes()) {
-                eprintln!("badness: cannot write stdout: {err}");
-                return ExitCode::FAILURE;
-            }
-            ExitCode::SUCCESS
-        }
+        Ok(formatted) => stdout_exit(write_stdout(formatted.as_bytes()), ExitCode::SUCCESS),
         Err(msg) => {
             eprintln!("badness: {msg}");
-            ExitCode::FAILURE
+            exit_error()
         }
     }
 }
@@ -1764,7 +1777,7 @@ fn run_format_paths(
         Ok(files) => files,
         Err(err) => {
             report_discovery_error(&err);
-            return ExitCode::FAILURE;
+            return exit_error();
         }
     };
     if files.is_empty() {
@@ -1774,7 +1787,7 @@ fn run_format_paths(
         eprintln!(
             "badness: no {SUPPORTED_FILE_EXTENSIONS} files found under the provided input paths"
         );
-        return ExitCode::FAILURE;
+        return exit_error();
     }
 
     // Read, format, and write each file in parallel (formatting is a pure function
@@ -1829,7 +1842,7 @@ fn run_format_paths(
         failed = true;
     }
     if failed {
-        ExitCode::FAILURE
+        exit_error()
     } else {
         ExitCode::SUCCESS
     }
@@ -2332,13 +2345,13 @@ fn run_debug_format(
 ) -> ExitCode {
     if paths.is_empty() {
         eprintln!("badness: debug format requires at least one file or directory");
-        return ExitCode::from(2);
+        return exit_error();
     }
     let files = match collect_lint_files(paths, exclude) {
         Ok(files) => files,
         Err(err) => {
             report_discovery_error(&err);
-            return ExitCode::FAILURE;
+            return exit_error();
         }
     };
     if files.is_empty() {
@@ -2348,7 +2361,7 @@ fn run_debug_format(
         eprintln!(
             "badness: no {SUPPORTED_FILE_EXTENSIONS} files found under the provided input paths"
         );
-        return ExitCode::FAILURE;
+        return exit_error();
     }
 
     // Checks are pure functions of the file content, so they parallelize like
@@ -2430,29 +2443,40 @@ fn run_debug_format(
         }
     }
 
-    if report {
-        print!(
-            "{}",
-            build_debug_report(checks, files_checked, files_skipped, &collected)
-        );
+    let mut stdout = std::io::stdout().lock();
+    let written = if report {
+        stdout.write_all(
+            build_debug_report(checks, files_checked, files_skipped, &collected).as_bytes(),
+        )
     } else if collected.is_empty() && !io_failed {
         if files_skipped > 0 {
-            println!(
+            writeln!(
+                stdout,
                 "All checks passed (checks: {}, files: {files_checked}, skipped: {files_skipped})",
                 checks_label(checks)
-            );
+            )
         } else {
-            println!(
+            writeln!(
+                stdout,
                 "All checks passed (checks: {}, files: {files_checked})",
                 checks_label(checks)
-            );
+            )
         }
-    }
-    if collected.is_empty() && !io_failed {
+    } else {
+        Ok(())
+    };
+    let code = if io_failed
+        || collected
+            .iter()
+            .any(|(_, failure)| failure.kind == CheckKind::FormatError)
+    {
+        exit_error()
+    } else if collected.is_empty() {
         ExitCode::SUCCESS
     } else {
-        ExitCode::FAILURE
-    }
+        EXIT_FINDINGS
+    };
+    stdout_exit(written, code)
 }
 
 #[cfg(test)]

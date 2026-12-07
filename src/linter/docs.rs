@@ -188,7 +188,8 @@ pub(crate) fn render_rule_section(
         // ANSI escape would be literal text.
         let rendered = render_findings(&diagnostics, OutputMode::Pretty, false, &|path| {
             (path == section.example_path).then(|| source.clone())
-        });
+        })
+        .expect("pretty rendering is infallible");
         let _ = writeln!(out);
         fenced(&mut out, "text", &rendered);
 

@@ -388,14 +388,14 @@ fn format_error_never_reads_as_an_invariant_failure() {
 
     let output = badness(dir.path(), &["debug", "format", "bad.tex"]);
 
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(2));
     let log = stderr(&output).to_lowercase();
     assert!(log.contains("(format-error)"), "log: {log}");
     assert!(!log.contains("idempot"), "log: {log}");
     assert!(!log.contains("lossless"), "log: {log}");
 
     let output = badness(dir.path(), &["debug", "format", "--report", "bad.tex"]);
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(2));
     let report = stdout(&output);
     assert!(report.contains("### 1. `bad.tex` (format-error)"));
     assert!(report.contains("- Files checked: 1"));

@@ -146,7 +146,13 @@ fn generate_cli_markdown() -> std::io::Result<()> {
         .title("Command-line reference")
         .footer(false)
         .table_of_contents(false);
-    let markdown = clapdown::render(&cmd, &opts);
+    let mut markdown = clapdown::render(&cmd, &opts);
+    markdown.push_str(concat!(
+        "\n## Exit status\n\n",
+        "- `0` means the command completed successfully with no findings or formatting differences.\n",
+        "- `1` means lint reported findings, format check found differences, parse reported syntax errors, or a debug check found an invariant violation.\n",
+        "- `2` means the command could not complete, for example because of invalid arguments, invalid configuration, or an input, formatting, or output error. A failure takes precedence over findings.\n",
+    ));
 
     std::fs::write(docs_dir.join("cli.md"), &markdown)?;
 

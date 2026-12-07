@@ -50,7 +50,7 @@ Supported extensions are `.tex`, `.sty`, `.cls`, `.dtx`, `.ins`, `.tikz`, `.pgf`
 
 - **`--check`**
 
-  Report which files would change without writing them. Exits non-zero if any file is not already formatted. Requires path arguments: there is no file on disk to report on when reading stdin
+  Report which files would change without writing them. Exits with 1 if any file would change, or 2 if the check cannot complete. Requires path arguments: there is no file on disk to report on when reading stdin
 
 - **`--stdin-filepath <PATH>`**
 
@@ -120,7 +120,7 @@ Supported extensions are `.tex`, `.sty`, `.cls`, `.dtx`, `.ins`, `.tikz`, `.pgf`
 
 Lint LaTeX source, reporting parse diagnostics.
 
-With paths, lints each file. Reads stdin when given `-`, or when paths are omitted and stdin is not a terminal. Exits non-zero if any diagnostics are reported.
+With paths, lints each file. Reads stdin when given `-`, or when paths are omitted and stdin is not a terminal. Exits with 1 for findings or 2 if linting cannot complete.
 
 Supported extensions are `.tex`, `.sty`, `.cls`, `.dtx`, `.ins`, `.tikz`, `.pgf`, and `.bib`. Binary PGF images are skipped during directory scans.
 
@@ -180,7 +180,7 @@ Supported extensions are `.tex`, `.sty`, `.cls`, `.dtx`, `.ins`, `.tikz`, `.pgf`
 
   - `pretty`: Source-snippet output with caret spans, on stderr (default)
   - `concise`: One `path:line:col: severity [rule] message` line per finding, on stderr
-  - `json`: A machine-readable JSON array of findings on stdout (`[]` when clean), with byte-offset ranges and fix data
+  - `json`: A machine-readable JSON array of findings on stdout, with byte-offset ranges and fix data. Clean runs emit `[]`, including when all inputs are skipped under `--force-exclude`. Serialization errors go to stderr
 
 ## `badness parse`
 
@@ -247,3 +247,9 @@ Write a commented starter `badness.toml` to the current directory
 - **`--force`**
 
   Overwrite an existing `badness.toml`
+
+## Exit status
+
+- `0` means the command completed successfully with no findings or formatting differences.
+- `1` means lint reported findings, format check found differences, parse reported syntax errors, or a debug check found an invariant violation.
+- `2` means the command could not complete, for example because of invalid arguments, invalid configuration, or an input, formatting, or output error. A failure takes precedence over findings.

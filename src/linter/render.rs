@@ -35,18 +35,12 @@ pub fn render_findings(
     mode: OutputMode,
     use_color: bool,
     source_for: &dyn Fn(&Path) -> Option<String>,
-) -> String {
+) -> Result<String, serde_json::Error> {
     match mode {
-        OutputMode::Pretty => render_pretty(diagnostics, use_color, source_for),
-        OutputMode::Concise => render_concise(diagnostics, source_for),
-        OutputMode::Json => render_json(diagnostics),
+        OutputMode::Pretty => Ok(render_pretty(diagnostics, use_color, source_for)),
+        OutputMode::Concise => Ok(render_concise(diagnostics, source_for)),
+        OutputMode::Json => serde_json::to_string_pretty(diagnostics),
     }
-}
-
-/// Serialize the findings as a pretty-printed JSON array (no trailing newline).
-/// An empty slice renders as `[]`, so consumers always receive valid JSON.
-fn render_json(diagnostics: &[Diagnostic]) -> String {
-    serde_json::to_string_pretty(diagnostics).unwrap_or_else(|_| "[]".to_string())
 }
 
 /// Group diagnostics by path, preserving their original order within each file.
@@ -280,14 +274,15 @@ mod tests {
         let diags = [diag(9, 10, "expected '}'")];
         let rendered = render_findings(&diags, OutputMode::Concise, false, &|_| {
             Some(source.clone())
-        });
+        })
+        .unwrap();
         assert_eq!(rendered, "x.tex:2:5: error [parse] expected '}'\n");
     }
 
     #[test]
     fn concise_without_source_omits_location() {
         let diags = [diag(0, 1, "boom")];
-        let rendered = render_findings(&diags, OutputMode::Concise, false, &|_| None);
+        let rendered = render_findings(&diags, OutputMode::Concise, false, &|_| None).unwrap();
         assert_eq!(rendered, "x.tex: error [parse] boom\n");
     }
 
@@ -296,7 +291,7 @@ mod tests {
         let source = "\\foo{bar\n".to_owned();
         let diags = [diag(4, 5, "unclosed group")];
         let rendered =
-            render_findings(&diags, OutputMode::Pretty, false, &|_| Some(source.clone()));
+            render_findings(&diags, OutputMode::Pretty, false, &|_| Some(source.clone())).unwrap();
         assert!(rendered.contains("unclosed group"), "got: {rendered}");
         assert!(rendered.contains("x.tex"), "got: {rendered}");
     }
@@ -305,8 +300,10 @@ mod tests {
     fn pretty_styles_only_when_color_is_asked_for() {
         let source = "\\foo{bar\n".to_owned();
         let diags = [diag(4, 5, "unclosed group")];
-        let plain = render_findings(&diags, OutputMode::Pretty, false, &|_| Some(source.clone()));
-        let styled = render_findings(&diags, OutputMode::Pretty, true, &|_| Some(source.clone()));
+        let plain =
+            render_findings(&diags, OutputMode::Pretty, false, &|_| Some(source.clone())).unwrap();
+        let styled =
+            render_findings(&diags, OutputMode::Pretty, true, &|_| Some(source.clone())).unwrap();
         assert!(!plain.contains('\x1b'), "got: {plain:?}");
         assert!(styled.contains('\x1b'), "got: {styled:?}");
     }
@@ -317,9 +314,10 @@ mod tests {
         // inert for them.
         let source = "\\foo\n\\bar{".to_owned();
         let diags = [diag(9, 10, "expected '}'")];
-        let concise = render_findings(&diags, OutputMode::Concise, true, &|_| Some(source.clone()));
+        let concise =
+            render_findings(&diags, OutputMode::Concise, true, &|_| Some(source.clone())).unwrap();
         assert_eq!(concise, "x.tex:2:5: error [parse] expected '}'\n");
-        let json = render_findings(&diags, OutputMode::Json, true, &|_| None);
+        let json = render_findings(&diags, OutputMode::Json, true, &|_| None).unwrap();
         assert!(!json.contains('\x1b'), "got: {json:?}");
     }
 
@@ -335,7 +333,8 @@ mod tests {
             end: 8,
             message: "first definition of `a`".to_owned(),
         });
-        let rendered = render_findings(&[d], OutputMode::Pretty, false, &|_| Some(source.clone()));
+        let rendered =
+            render_findings(&[d], OutputMode::Pretty, false, &|_| Some(source.clone())).unwrap();
         assert!(
             rendered.contains("defined more than once"),
             "got: {rendered}"
@@ -355,7 +354,7 @@ mod tests {
         let at = source.find("three").unwrap();
         let diags = [diag(at, at + 5, "the third line")];
         let rendered =
-            render_findings(&diags, OutputMode::Pretty, false, &|_| Some(source.clone()));
+            render_findings(&diags, OutputMode::Pretty, false, &|_| Some(source.clone())).unwrap();
         assert!(rendered.contains("x.tex:3:6"), "got: {rendered}");
         assert!(rendered.contains("3 | line three"), "got: {rendered}");
         // Folding drops the padding lines the window carries, so no neighbour
@@ -380,7 +379,8 @@ mod tests {
             end: 9,
             message: "first definition of `a`".to_owned(),
         });
-        let rendered = render_findings(&[d], OutputMode::Pretty, false, &|_| Some(source.clone()));
+        let rendered =
+            render_findings(&[d], OutputMode::Pretty, false, &|_| Some(source.clone())).unwrap();
         assert!(rendered.contains("1 | \\label{a}"), "got: {rendered}");
         assert!(rendered.contains("52 | \\label{a}"), "got: {rendered}");
         assert!(
@@ -394,8 +394,10 @@ mod tests {
         let short = "\\foo{bar\n".to_owned();
         let long = format!("{short}{}", "padding line\n".repeat(2000));
         let diags = [diag(4, 5, "unclosed group")];
-        let a = render_findings(&diags, OutputMode::Pretty, false, &|_| Some(short.clone()));
-        let b = render_findings(&diags, OutputMode::Pretty, false, &|_| Some(long.clone()));
+        let a =
+            render_findings(&diags, OutputMode::Pretty, false, &|_| Some(short.clone())).unwrap();
+        let b =
+            render_findings(&diags, OutputMode::Pretty, false, &|_| Some(long.clone())).unwrap();
         assert_eq!(a, b);
     }
 
@@ -419,7 +421,7 @@ mod tests {
             message: "first definition of `x`".to_owned(),
         });
 
-        let rendered = render_findings(&[d], OutputMode::Json, false, &|_| None);
+        let rendered = render_findings(&[d], OutputMode::Json, false, &|_| None).unwrap();
         let value: serde_json::Value = serde_json::from_str(&rendered).unwrap();
         let diag = &value[0];
         assert_eq!(diag["rule"], "parse");
@@ -439,7 +441,7 @@ mod tests {
     #[test]
     fn json_omits_fix_when_none() {
         let d = diag(0, 1, "boom");
-        let rendered = render_findings(&[d], OutputMode::Json, false, &|_| None);
+        let rendered = render_findings(&[d], OutputMode::Json, false, &|_| None).unwrap();
         let value: serde_json::Value = serde_json::from_str(&rendered).unwrap();
         assert!(value[0].get("fix").is_none());
         assert_eq!(value[0]["related"], serde_json::json!([]));
@@ -447,7 +449,7 @@ mod tests {
 
     #[test]
     fn json_empty_input_is_empty_array() {
-        let rendered = render_findings(&[], OutputMode::Json, false, &|_| None);
+        let rendered = render_findings(&[], OutputMode::Json, false, &|_| None).unwrap();
         assert_eq!(rendered, "[]");
     }
 
@@ -469,7 +471,8 @@ mod tests {
             Some("main.tex") => Some(main.clone()),
             Some("chap.tex") => Some(chap.clone()),
             _ => None,
-        });
+        })
+        .unwrap();
         assert!(rendered.contains("main.tex"), "got: {rendered}");
         assert!(rendered.contains("chap.tex"), "got: {rendered}");
         assert!(

@@ -59,8 +59,9 @@ pub enum LintOutput {
     /// One `path:line:col: severity [rule] message` line per finding, on
     /// stderr.
     Concise,
-    /// A machine-readable JSON array of findings on stdout (`[]` when clean),
-    /// with byte-offset ranges and fix data.
+    /// A machine-readable JSON array of findings on stdout, with byte-offset
+    /// ranges and fix data. Clean runs emit `[]`, including when all inputs
+    /// are skipped under `--force-exclude`. Serialization errors go to stderr.
     Json,
 }
 
@@ -133,8 +134,8 @@ pub enum Command {
         /// Files or directories to format. Pass `-` for stdin, which is also
         /// read when paths are omitted and stdin is not a terminal.
         paths: Vec<PathBuf>,
-        /// Report which files would change without writing them. Exits non-zero
-        /// if any file is not already formatted. Requires path arguments: there
+        /// Report which files would change without writing them. Exits with 1
+        /// if any file would change, or 2 if the check cannot complete. Requires path arguments: there
         /// is no file on disk to report on when reading stdin.
         #[arg(long)]
         check: bool,
@@ -174,8 +175,8 @@ pub enum Command {
     /// Lint LaTeX source, reporting parse diagnostics.
     ///
     /// With paths, lints each file. Reads stdin when given `-`, or when paths
-    /// are omitted and stdin is not a terminal. Exits non-zero if any
-    /// diagnostics are reported.
+    /// are omitted and stdin is not a terminal. Exits with 1 for findings or 2
+    /// if linting cannot complete.
     ///
     /// Supported extensions are `.tex`, `.sty`, `.cls`, `.dtx`, `.ins`, `.tikz`,
     /// `.pgf`, and `.bib`. Binary PGF images are skipped during directory scans.

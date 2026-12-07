@@ -173,7 +173,7 @@ fn check_prints_a_diff_on_stdout() {
 
     let output = format(dir.path(), &["--check", "doc.tex"]);
 
-    assert!(!output.status.success(), "unformatted file should exit 1");
+    assert_eq!(output.status.code(), Some(1));
     let stdout = String::from_utf8(output.stdout).unwrap();
     // The rustfmt-style header names the file and the first changed line, then
     // the hunk shows both sides.
@@ -236,7 +236,7 @@ fn quiet_check_lists_files_without_the_diff() {
 
     let output = format(dir.path(), &["--check", "--quiet", "doc.tex"]);
 
-    assert!(!output.status.success(), "unformatted file should exit 1");
+    assert_eq!(output.status.code(), Some(1));
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert_eq!(
         stdout,
@@ -265,13 +265,34 @@ fn check_errors_go_to_stderr() {
 
     let output = format(dir.path(), &["--check", "missing.tex"]);
 
-    assert!(!output.status.success(), "a bad path should exit 1");
+    assert_eq!(output.status.code(), Some(2));
     assert_eq!(String::from_utf8(output.stdout).unwrap(), "");
     assert!(
         String::from_utf8(output.stderr)
             .unwrap()
             .contains("badness:"),
         "the error belongs on stderr"
+    );
+}
+
+#[test]
+fn format_errors_exit_two_for_files_and_stdin() {
+    let dir = repo_dir();
+    let invalid = "a{\n";
+    std::fs::write(dir.path().join("bad.tex"), invalid).unwrap();
+
+    for output in [
+        format(dir.path(), &["bad.tex"]),
+        format(dir.path(), &["--check", "bad.tex"]),
+        format_stdin(dir.path(), &["-"], Some(invalid)),
+    ] {
+        assert_eq!(output.status.code(), Some(2));
+        assert!(output.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("badness:"));
+    }
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("bad.tex")).unwrap(),
+        invalid
     );
 }
 

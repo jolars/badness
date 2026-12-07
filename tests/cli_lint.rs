@@ -433,7 +433,7 @@ fn json_reports_findings_with_fix_on_stdout() {
 
     let output = lint(dir.path(), &["--output=json", "doc.tex"], None);
 
-    assert!(!output.status.success(), "findings should exit non-zero");
+    assert_eq!(output.status.code(), Some(1));
     let stdout = String::from_utf8(output.stdout).unwrap();
     let value: serde_json::Value = serde_json::from_str(&stdout).expect("stdout is JSON");
     let findings = value.as_array().expect("top-level array");
@@ -448,12 +448,7 @@ fn json_reports_findings_with_fix_on_stdout() {
     assert_eq!(ellipsis["end"], 8);
     assert_eq!(ellipsis["fix"]["applicability"], "safe");
     assert_eq!(ellipsis["fix"]["edits"][0]["start"], 5);
-    // Findings must not leak into stderr in JSON mode.
-    let stderr = String::from_utf8(output.stderr).unwrap();
-    assert!(
-        !stderr.contains("ellipsis"),
-        "stderr should carry no findings, got: {stderr}"
-    );
+    assert!(output.stderr.is_empty());
 }
 
 #[test]
@@ -480,13 +475,64 @@ fn json_clean_file_emits_empty_array_and_exits_zero() {
 
     let output = lint(dir.path(), &["--output=json", "doc.tex"], None);
 
-    assert!(
-        output.status.success(),
-        "stderr: {}",
-        String::from_utf8_lossy(&output.stderr)
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.stdout, b"[]\n");
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn json_emits_empty_array_when_all_files_are_force_excluded() {
+    let dir = repo_dir();
+    std::fs::write(dir.path().join("doc.tex"), FIXABLE).unwrap();
+    for flags in [&[][..], &["--fix"][..]] {
+        let mut args = vec![
+            "--output=json",
+            "--force-exclude",
+            "--exclude",
+            "doc.tex",
+            "doc.tex",
+        ];
+        args.extend_from_slice(flags);
+        let output = lint(dir.path(), &args, None);
+
+        assert_eq!(output.status.code(), Some(0));
+        assert_eq!(output.stdout, b"[]\n");
+        assert!(output.stderr.is_empty());
+    }
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("doc.tex")).unwrap(),
+        FIXABLE
     );
-    let stdout = String::from_utf8(output.stdout).unwrap();
-    assert_eq!(stdout.trim(), "[]", "clean run still emits valid JSON");
+}
+
+#[test]
+fn json_read_failure_takes_precedence_over_findings() {
+    let dir = repo_dir();
+    std::fs::write(dir.path().join("doc.tex"), FIXABLE).unwrap();
+    std::fs::write(dir.path().join("unreadable.tex"), [0xff]).unwrap();
+
+    let output = lint(dir.path(), &["--output=json", "."], None);
+
+    assert_eq!(output.status.code(), Some(2));
+    let findings: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(findings[0]["rule"], "ellipsis");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("cannot read"));
+}
+
+#[test]
+#[cfg(unix)]
+fn json_rejects_unrepresentable_filenames() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let dir = repo_dir();
+    std::fs::write(dir.path().join(OsStr::from_bytes(b"bad-\xff.tex")), FIXABLE).unwrap();
+
+    let output = lint(dir.path(), &["--output=json", "."], None);
+
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("cannot serialize lint findings"));
 }
 
 #[test]

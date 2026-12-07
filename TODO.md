@@ -20,7 +20,7 @@ Status: `[ ]` todo · `[~]` in progress · `[x]` done
   tests, benchmarks, and rule reference generation. Rust embedders use
   `badness-parser` and `badness-formatter`. Versionary's `allow-stable-major`
   applies to the CLI and its companion VS Code extension.
-- [ ] **Define CLI exit codes and fix JSON lint output.** Use `0` for clean runs,
+- [x] **Define CLI exit codes and fix JSON lint output.** Use `0` for clean runs,
   `1` for lint findings or formatting differences, and `2` for failures to
   complete the command. Keep the existing JSON array, byte offsets, and fix
   fields used by Panache. Emit `[]` for successful all-excluded runs. Report

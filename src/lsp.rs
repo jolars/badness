@@ -38,7 +38,7 @@ use crossbeam_channel::{Receiver, Sender, never, select, unbounded};
 use lsp_server::{Connection, ErrorCode, Message, Notification, Request, RequestId, Response};
 use lsp_types::notification::{
     DidChangeConfiguration, DidChangeTextDocument, DidChangeWatchedFiles, DidCloseTextDocument,
-    DidOpenTextDocument, Notification as _, PublishDiagnostics,
+    DidOpenTextDocument, LogMessage, Notification as _, PublishDiagnostics,
 };
 use lsp_types::request::{
     ApplyWorkspaceEdit, CodeActionRequest, Completion, DocumentDiagnosticRequest,
@@ -256,6 +256,7 @@ struct Document {
 /// The main loop's state: open-document buffers and the client's editor settings.
 /// Holds no database -- the worker thread owns that.
 struct GlobalState {
+    config_log: Option<Sender<Message>>,
     documents: HashMap<Uri, Document>,
     editor_settings: EditorSettings,
     /// Per-document config resolutions, keyed by the document's **anchor directory**
@@ -647,6 +648,20 @@ impl GlobalState {
                 let present = source.path().is_some();
                 let mut resolved =
                     ResolvedSettings::from_config(&config, &source, &self.editor_settings);
+                if let (Some(sender), Some(path), Some(warning)) = (
+                    &self.config_log,
+                    source.path(),
+                    crate::config::prose_line_width_warning(resolved.style),
+                ) {
+                    let params = lsp_types::LogMessageParams {
+                        typ: lsp_types::MessageType::WARNING,
+                        message: format!("{}: {warning}", path.display()),
+                    };
+                    let _ = sender.send(Message::Notification(Notification::new(
+                        LogMessage::METHOD.to_owned(),
+                        params,
+                    )));
+                }
                 if present {
                     // Compile the sibling-discovery exclude filter, rooted at the
                     // config's directory -- or at the document's directory for the
@@ -1220,6 +1235,7 @@ fn main_loop(
         client_diagnostic_support(&init_params);
     let supports_dynamic_watchers = client_watched_files_support(&init_params);
     let mut state = GlobalState {
+        config_log: Some(connection.sender.clone()),
         documents: HashMap::new(),
         editor_settings,
         config_cache: HashMap::new(),
@@ -7980,6 +7996,7 @@ mod tests {
     /// exercising [`GlobalState::resolve_settings`].
     fn state_with_editor(editor: EditorSettings) -> GlobalState {
         GlobalState {
+            config_log: None,
             documents: HashMap::new(),
             editor_settings: editor,
             config_cache: HashMap::new(),
@@ -8001,6 +8018,34 @@ mod tests {
         // Go through `path_to_uri` so the URI is well-formed on Windows too,
         // where `dir.display()` yields `C:\...` (backslashes, no leading slash).
         path_to_uri(&dir.join("main.tex")).expect("file uri")
+    }
+
+    #[test]
+    fn resolve_settings_logs_ignored_prose_width_on_config_load() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("badness.toml"),
+            "[format.prose]\nwrap = 'semantic'\nline-width = 100\n",
+        )
+        .unwrap();
+        let (sender, receiver) = unbounded();
+        let mut state = state_with_editor(EditorSettings::default());
+        state.config_log = Some(sender);
+        let uri = file_uri_in(dir.path());
+
+        let settings = state.resolve_settings(&uri);
+        assert_eq!(settings.style.prose_wrap, Some(WrapMode::Semantic));
+        let Message::Notification(notification) = receiver.try_recv().unwrap() else {
+            panic!("expected an LSP log notification");
+        };
+        assert_eq!(notification.method, LogMessage::METHOD);
+        let params: lsp_types::LogMessageParams =
+            serde_json::from_value(notification.params).unwrap();
+        assert_eq!(params.typ, lsp_types::MessageType::WARNING);
+        assert!(params.message.contains("semantic-wrap"));
+
+        state.resolve_settings(&uri);
+        assert!(receiver.try_recv().is_err());
     }
 
     #[test]

@@ -143,15 +143,15 @@ and display-math breaks. The other presets reflow code and display math.
 Use `[format.prose]`, `[format.code]`, or `[format.math]` to override a single
 domain.
 
-| Mode            | Behavior                                                                                      |
-| --------------- | --------------------------------------------------------------------------------------------- |
-| `reflow`        | Fill each line up to `line-width`.                                                             |
-| `stable`        | Favor existing line breaks while fitting the text to `line-width`.                             |
-| `preserve`      | Keep existing line breaks.                                                                     |
-| `sentence`      | Put each sentence on one line, regardless of `line-width`.                                     |
-| `sentence-wrap` | Start each sentence on a new line and wrap long sentences at `line-width`.                      |
-| `semantic`      | Keep authored breaks and add sentence breaks, regardless of `line-width`.                      |
-| `semantic-wrap` | Keep authored breaks, start each sentence on a new line, and wrap long lines at `line-width`.   |
+  | Mode            | Behavior                                                                                      |
+  | --------------- | --------------------------------------------------------------------------------------------- |
+  | `reflow`        | Fill each line up to `line-width`.                                                            |
+  | `stable`        | Favor existing line breaks while fitting the text to `line-width`.                            |
+  | `preserve`      | Keep existing line breaks.                                                                    |
+  | `sentence`      | Put each sentence on one line, regardless of `line-width`.                                    |
+  | `sentence-wrap` | Start each sentence on a new line and wrap long sentences at `line-width`.                    |
+  | `semantic`      | Keep authored breaks and add sentence breaks, regardless of `line-width`.                     |
+  | `semantic-wrap` | Keep authored breaks, start each sentence on a new line, and wrap long lines at `line-width`. |
 
 With `line-width = 0`, `stable` keeps existing breaks, and `sentence-wrap` and
 `semantic-wrap` behave like `sentence` and `semantic`, respectively. For
@@ -179,14 +179,17 @@ Each table accepts `wrap` and `line-width`. An omitted policy comes from
 width to `0` to disable width-based breaks in that domain.
 
 - `[format.prose]` accepts all the prose policies listed above. It covers
-  paragraphs, list-item prose, and recognized prose arguments.
+  paragraphs, list-item prose, and recognized prose arguments. An explicit
+  positive prose width with `sentence` or `semantic` produces a warning. Use
+  `sentence-wrap` or `semantic-wrap` to wrap to that width.
 - `[format.code]` accepts `reflow` and `preserve`. Reflow uses the safe break
   points of supported commands and code environments. Preserve keeps authored
   code lines where possible. Structural layout and indentation still apply.
-- `[format.math]` accepts `reflow`, `preserve`, and `single-line` for single-formula
-  displays. Alignment grids and inline math retain their existing layouts.
-  `reflow` uses the same formula breaker as the flat `math-wrap = "break"`.
-  An explicit `[format.math].wrap` takes precedence over `[format].math-wrap`.
+- `[format.math]` accepts `reflow`, `preserve`, and `single-line` for
+  single-formula displays. Alignment grids and inline math retain their existing
+  layouts. `reflow` uses the same formula breaker as the flat
+  `math-wrap = "break"`. An explicit `[format.math].wrap` takes precedence over
+  `[format].math-wrap`.
 
 ```toml
 [format]
@@ -211,12 +214,12 @@ domain for that invocation.
 
 ### `math-wrap`
 
-The flat math policy remains available. It controls line breaks in single-formula displays such as `\[…\]`, `$$…$$`, and
-`equation`.
+The flat math policy remains available. It controls line breaks in
+single-formula displays such as `\[…\]`, `$$…$$`, and `equation`.
 
   | Mode          | Behavior                                                                                     |
   | ------------- | -------------------------------------------------------------------------------------------- |
-  | `auto`        | Use `preserve` for the [`wrap`](#wrap) preset `preserve`. Use `break` for other presets.         |
+  | `auto`        | Use `preserve` for the [`wrap`](#wrap) preset `preserve`. Use `break` for other presets.     |
   | `preserve`    | Keep the existing breaks.                                                                    |
   | `single-line` | Keep the formula on one line, even if it exceeds `line-width`.                               |
   | `break`       | Wrap long formulas before top-level relations and binary operators. Align chained relations. |
@@ -260,10 +263,10 @@ line-ending = "lf"
 
 ### `lang`
 
-Language code for detecting sentence breaks in the sentence and semantic wrap modes.
-Badness uses the first part of the code, such as `de` in `de-AT`. Built-in
-profiles cover Czech, English, French, German, and Spanish. Other languages use
-the English profile.
+Language code for detecting sentence breaks in the sentence and semantic wrap
+modes. Badness uses the first part of the code, such as `de` in `de-AT`.
+Built-in profiles cover Czech, English, French, German, and Spanish. Other
+languages use the English profile.
 
 **Default value**: unset (English)
 
@@ -278,9 +281,9 @@ lang = "de"
 
 ### `no-break-abbreviations`
 
-Extra abbreviations to skip when looking for sentence endings in the sentence and
-semantic wrap modes. Use a language code for a specific language or `default` for
-all languages.
+Extra abbreviations to skip when looking for sentence endings in the sentence
+and semantic wrap modes. Use a language code for a specific language or
+`default` for all languages.
 
 **Default value**: `{}`
 

@@ -1355,6 +1355,7 @@ mod tests {
 
     fn state() -> GlobalState {
         GlobalState {
+            config_log: None,
             documents: HashMap::new(),
             editor_settings: EditorSettings::default(),
             config_cache: HashMap::new(),

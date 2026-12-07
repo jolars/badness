@@ -464,6 +464,19 @@ impl FormatConfig {
     }
 }
 
+/// Warn about a width that the selected prose policy ignores.
+pub(crate) fn prose_line_width_warning(options: FormatOptions) -> Option<String> {
+    options.prose_line_width.filter(|&width| width > 0)?;
+    let (mode, wrapped) = match options.prose_wrap.unwrap_or(options.style.wrap) {
+        WrapMode::Sentence => ("sentence", "sentence-wrap"),
+        WrapMode::Semantic => ("semantic", "semantic-wrap"),
+        _ => return None,
+    };
+    Some(format!(
+        "`format.prose.line-width` has no effect on prose wrapping with `wrap = \"{mode}\"`. Use `wrap = \"{wrapped}\"` to wrap long lines."
+    ))
+}
+
 impl From<&FormatConfig> for FormatStyle {
     /// Leave paragraph wrap at its default here. Callers apply the effective
     /// setting after combining config and command-line or editor overrides.

@@ -387,6 +387,9 @@ fn resolve_style(
     if let Some(le) = line_ending {
         style.style.line_ending = line_ending_mode(le);
     }
+    if let Some(warning) = crate::config::prose_line_width_warning(style) {
+        eprintln!("badness: warning: {warning}");
+    }
     style
 }
 

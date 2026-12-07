@@ -178,6 +178,55 @@ fn sentence_preset_reflows_code_and_math() {
 }
 
 #[test]
+fn ignored_prose_width_warns_without_failing_formatting() {
+    let dir = repo_dir();
+    let config = dir.path().join("badness.toml");
+    let input = "This is a long sentence. Next.\n";
+    for (settings, replacement) in [
+        (
+            "[format.prose]\nwrap = 'sentence'\nline-width = 10\n",
+            Some("sentence-wrap"),
+        ),
+        (
+            "[format]\nwrap = 'semantic'\n[format.prose]\nline-width = 10\n",
+            Some("semantic-wrap"),
+        ),
+        (
+            "[format]\nline-width = 10\n[format.prose]\nwrap = 'sentence'\n",
+            None,
+        ),
+        ("[format.prose]\nwrap = 'semantic'\nline-width = 0\n", None),
+        (
+            "[format.prose]\nwrap = 'sentence-wrap'\nline-width = 10\n",
+            None,
+        ),
+    ] {
+        std::fs::write(&config, settings).unwrap();
+        let output = format_stdin(dir.path(), &[], Some(input));
+        assert!(output.status.success(), "{output:?}");
+        let warning = String::from_utf8(output.stderr).unwrap();
+        if let Some(replacement) = replacement {
+            assert!(warning.contains("`format.prose.line-width` has no effect"));
+            assert!(warning.contains(&format!("wrap = \"{replacement}\"")));
+            assert_eq!(output.stdout, b"This is a long sentence.\nNext.\n");
+        } else {
+            assert!(warning.is_empty(), "{warning}");
+        }
+    }
+
+    std::fs::write(
+        &config,
+        "[format.prose]\nwrap = 'sentence'\nline-width = 10\n",
+    )
+    .unwrap();
+    for args in [["--wrap", "sentence-wrap"], ["--line-width", "10"]] {
+        let output = format_stdin(dir.path(), &args, Some(input));
+        assert!(output.status.success(), "{output:?}");
+        assert!(output.stderr.is_empty(), "{output:?}");
+    }
+}
+
+#[test]
 fn item_indent_flag_overrides_config() {
     let dir = repo_dir();
     std::fs::write(

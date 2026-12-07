@@ -143,12 +143,11 @@ Controls line breaks within paragraphs.
   | `reflow`   | Fill each line up to `line-width`.                                                            |
   | `stable`   | Favor existing line breaks while fitting the text to `line-width`.                            |
   | `preserve` | Keep existing line breaks.                                                                    |
-  | `sentence` | Start each sentence on a new line and wrap long sentences at `line-width`.                   |
+  | `sentence` | Put each sentence on one line, even if it exceeds `line-width`.                               |
   | `semantic` | Keep existing breaks, start each sentence on a new line, and wrap long lines at `line-width`. |
 
-With `line-width = 0`, `stable` keeps existing breaks and `sentence` puts each
-sentence on one line. `semantic` keeps existing breaks and adds sentence breaks.
-For sentence detection, see [`lang`](#lang) and
+With `line-width = 0`, `stable` keeps existing breaks and `semantic` adds only
+sentence breaks. For sentence detection, see [`lang`](#lang) and
 [`no-break-abbreviations`](#no-break-abbreviations).
 
 **Default value**: unset (`reflow`)

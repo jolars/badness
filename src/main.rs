@@ -447,8 +447,7 @@ const STARTER_CONFIG: &str = "\
 # indent-width = 2
 # item-indent = \"hang\"  # hang | indent | none
 # wrap = \"reflow\"  # reflow | stable | sentence | semantic | preserve
-                     # sentence and semantic start each sentence on a new line
-                     # and wrap it to width. semantic also keeps authored breaks
+                     # semantic keeps authored and sentence breaks, then wraps to width
 # math-wrap = \"auto\"  # auto | preserve | single-line | break
                         # display-math line breaking; auto derives from wrap
                         # (preserve -> preserve, else break)

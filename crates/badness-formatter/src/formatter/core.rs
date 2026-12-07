@@ -1935,29 +1935,22 @@ enum RunRender<'a> {
     Fill,
     /// Source-break-aware optimal fill used by [`WrapMode::Stable`].
     Stable { target: usize },
-    /// Break after each sentence and fill overlong sentences to width.
+    /// One sentence per line, regardless of width.
     Sentence(ResolvedProfile<'a>),
     /// Sentence boundaries remain hard breaks while each sentence fills to width.
     Semantic(ResolvedProfile<'a>),
 }
 
-/// Split a logical-line run into sentences and fill each to width.
+/// Split a logical-line run into sentences, optionally filling each to width.
 /// Adjacent atoms within a run are always whitespace-separated (a glued
 /// no-whitespace span is a single atom), so either a space or a width-driven
 /// line break preserves the token boundaries. The boundary detector always
 /// sees `has_whitespace_after = true`; the final atom closes the last sentence
 /// regardless.
-fn render_sentences(run: Vec<RunAtom>, profile: ResolvedProfile<'_>, sentence_break: Ir) -> Ir {
-    #[derive(Clone, Copy)]
-    enum GapAfter {
-        Wrap,
-        Keep,
-        EndSentence,
-    }
-
+fn render_sentences(run: Vec<RunAtom>, profile: ResolvedProfile<'_>, fill: bool) -> Ir {
     let n = run.len();
     // Break decisions for the n-1 internal gaps, read before the run is consumed.
-    let mut gaps = vec![GapAfter::Wrap; n];
+    let mut break_after = vec![false; n];
     for i in 0..n.saturating_sub(1) {
         let boundary_at_end = is_sentence_boundary_text(
             &run[i].text,
@@ -1992,50 +1985,49 @@ fn render_sentences(run: Vec<RunAtom>, profile: ResolvedProfile<'_>, sentence_br
         // citations follow the authored boundary. Textual citations stay with
         // the following sentence and have no suffix marker.
         let mut sentence_end = i;
-        while let Some(atom) = run.get(sentence_end + 1)
-            && let Some(CitationSuffix {
-                start: 0,
-                placement,
-            }) = atom.trailing_citation
-        {
-            match placement {
-                CitationPlacement::Postpositive => {}
-                CitationPlacement::Ambiguous if !atom.preferred_break_before => {
-                    // Reparse would treat a width break here as the author's
-                    // choice to start the next sentence with this citation.
-                    gaps[sentence_end] = GapAfter::Keep;
-                }
-                CitationPlacement::Textual | CitationPlacement::Ambiguous => break,
-            }
+        while run.get(sentence_end + 1).is_some_and(|atom| {
+            atom.trailing_citation.is_some_and(|suffix| {
+                suffix.start == 0
+                    && match suffix.placement {
+                        CitationPlacement::Postpositive => true,
+                        CitationPlacement::Ambiguous => !atom.preferred_break_before,
+                        CitationPlacement::Textual => false,
+                    }
+            })
+        }) {
             sentence_end += 1;
         }
-        if sentence_end + 1 < n {
-            gaps[sentence_end] = GapAfter::EndSentence;
-        }
+        break_after[sentence_end] = sentence_end + 1 < n;
     }
 
     let mut sentences: Vec<Ir> = Vec::new();
     let mut current: Vec<Ir> = Vec::new();
-    let mut glued: Vec<Ir> = Vec::new();
-    for (atom, gap) in run.into_iter().zip(gaps) {
-        if matches!(gap, GapAfter::Keep) {
-            glued.push(atom.ir);
-            continue;
-        }
-        if glued.is_empty() {
-            current.push(atom.ir);
+    let render_sentence = |atoms: Vec<Ir>| {
+        if fill {
+            Ir::fill(atoms)
         } else {
-            glued.push(atom.ir);
-            current.push(Ir::join(Ir::text(" "), glued.drain(..)));
+            Ir::join(Ir::text(" "), atoms)
         }
-        if matches!(gap, GapAfter::EndSentence) {
-            sentences.push(Ir::fill(std::mem::take(&mut current)));
+    };
+    for (i, atom) in run.into_iter().enumerate() {
+        current.push(atom.ir);
+        if break_after[i] {
+            sentences.push(render_sentence(std::mem::take(&mut current)));
         }
     }
     if !current.is_empty() {
-        sentences.push(Ir::fill(current));
+        sentences.push(render_sentence(current));
     }
-    Ir::join(sentence_break, sentences)
+    // Semantic sentence boundaries reparse as authored newlines, so both
+    // passes must preserve them without promoting the run to a block.
+    Ir::join(
+        if fill {
+            Ir::preserved_line()
+        } else {
+            Ir::hard_line()
+        },
+        sentences,
+    )
 }
 
 /// Accumulator for [`reflow_elements`]: glues atom pieces, collects them into the
@@ -2304,10 +2296,8 @@ impl<'a> LineBuilder<'a> {
                     .collect();
                 Ir::preferred_fill(run.into_iter().map(|a| a.ir), preferred, target)
             }
-            RunRender::Sentence(profile) => render_sentences(run, profile, Ir::hard_line()),
-            // These boundaries reparse as authored newlines. Both passes
-            // preserve them without promoting the run to a block.
-            RunRender::Semantic(profile) => render_sentences(run, profile, Ir::preserved_line()),
+            RunRender::Sentence(profile) => render_sentences(run, profile, false),
+            RunRender::Semantic(profile) => render_sentences(run, profile, true),
         }
     }
 

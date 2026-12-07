@@ -82,7 +82,7 @@ Supported extensions are `.tex`, `.sty`, `.cls`, `.dtx`, `.ins`, `.tikz`, `.pgf`
 
   - `reflow`: Greedy fill: wrap words to the line width (default)
   - `stable`: Preserve acceptable authored breaks and rebalance only nearby text (revision-stable wrapping)
-  - `sentence`: One sentence per line (line width ignored)
+  - `sentence`: Start each sentence on a new line and wrap long sentences to the line width
   - `semantic`: Semantic line breaks (sembr.org): keep authored breaks, add sentence breaks, and wrap overlong lines to the line width
   - `preserve`: Leave authored line breaks untouched
 

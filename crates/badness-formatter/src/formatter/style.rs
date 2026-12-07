@@ -30,8 +30,8 @@ pub enum WrapMode {
     /// target ([`FormatStyle::stable_wrap_target`]). Aimed at keeping revision
     /// diffs small: a small prose edit perturbs the smallest possible region.
     Stable,
-    /// Wrap after each sentence (one sentence per line). Line width is ignored - a
-    /// long sentence stays on one line.
+    /// Start each sentence on a new line and wrap it to `line_width`. A zero
+    /// width keeps each sentence on one line.
     Sentence,
     /// Semantic line breaks (<https://sembr.org/>): keep the author's soft line
     /// breaks, add a break after each sentence, and fill overlong lines to

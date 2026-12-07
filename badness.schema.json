@@ -291,7 +291,7 @@
         },
         {
           "const": "sentence",
-          "description": "One sentence per line (width ignored).",
+          "description": "Start each sentence on a new line and wrap long sentences to the line width.",
           "type": "string"
         },
         {

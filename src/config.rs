@@ -193,7 +193,7 @@ pub enum WrapModeConfig {
     /// Prefer acceptable authored breaks, changing the smallest possible region
     /// (revision-stable wrapping).
     Stable,
-    /// One sentence per line (width ignored).
+    /// Start each sentence on a new line and wrap long sentences to the line width.
     Sentence,
     /// Semantic line breaks (sembr.org): keep authored breaks, add sentence
     /// breaks, and wrap overlong lines to the line width.

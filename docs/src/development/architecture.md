@@ -780,13 +780,12 @@ a universal pass condition.
 `WrapMode` determines how the printer handles paragraph breaks. The default,
 `Reflow`, fills lines to the configured width. `Stable` keeps acceptable
 authored breaks while balancing overflow, changes, displacement, and raggedness.
-`Preserve` keeps authored breaks. `Sentence` places one sentence on each line
-regardless of width. `Semantic` keeps authored breaks and sentence boundaries,
-then fills each remaining run to the configured width. `Sentence` and `Semantic`
-share sentence detection and citation handling, using language-specific
-abbreviation profiles resolved from the format configuration. Width decisions
-stay in the printer so indentation and documentation margins count toward the
-limit.
+`Preserve` keeps authored breaks. `Sentence` starts each sentence on a new line
+and fills it to the configured width. `Semantic` also keeps authored breaks and
+fills each remaining run to width. `Sentence` and `Semantic` share sentence
+detection and citation handling, using language-specific abbreviation profiles
+resolved from the format configuration. Width decisions stay in the printer so
+indentation and documentation margins count toward the limit.
 
 Semantic wrapping preserves the breaks it inserts on subsequent passes. Each
 width-broken run already fits at the same indentation, and sentence breaks and

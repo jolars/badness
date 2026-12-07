@@ -40,7 +40,7 @@ pub fn format_file_with_packages(
 }
 
 /// Like [`format_file_with_packages`] but with explicit [`SentenceOptions`]
-/// for the `sentence`/`semantic` wrap modes.
+/// for the sentence-based wrap modes.
 pub fn format_file_with_packages_sentence(
     content: &str,
     path: &std::path::Path,

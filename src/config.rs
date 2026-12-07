@@ -146,13 +146,13 @@ pub struct FormatConfig {
     #[serde(default)]
     pub line_ending: Option<LineEndingConfig>,
     /// Document language (a BCP-47-style code, e.g. `en`, `de`, `pt-BR`), used by
-    /// the `sentence`/`semantic` wrap modes to pick the sentence-boundary
+    /// the sentence-based wrap modes to pick the sentence-boundary
     /// abbreviation profile. Unknown or absent languages fall back to English.
     /// (Auto-detection from babel/polyglossia is not yet implemented.)
     #[serde(default)]
     pub lang: Option<String>,
-    /// User-supplied no-break abbreviations for the `sentence`/`semantic` wrap
-    /// modes, keyed by language code or the literal `default` bucket (applied to
+    /// User-supplied no-break abbreviations for sentence-based wrap modes,
+    /// keyed by language code or the literal `default` bucket (applied to
     /// every document). An abbreviation here never ends a sentence, so a line is
     /// not broken after it. Merged on top of the built-in per-language lists.
     #[serde(default)]
@@ -193,11 +193,14 @@ pub enum WrapModeConfig {
     /// Prefer acceptable authored breaks, changing the smallest possible region
     /// (revision-stable wrapping).
     Stable,
-    /// One sentence per line (width ignored).
+    /// Put each sentence on one line, regardless of width.
     Sentence,
-    /// Semantic line breaks (sembr.org): keep authored breaks, add sentence
-    /// breaks, and wrap overlong lines to the line width.
+    /// Start each sentence on a new line and wrap long sentences to the line width.
+    SentenceWrap,
+    /// Keep authored breaks and add sentence breaks, regardless of width.
     Semantic,
+    /// Keep authored and sentence breaks, and wrap overlong lines to the line width.
+    SemanticWrap,
     /// Leave authored line breaks untouched.
     Preserve,
 }
@@ -208,7 +211,9 @@ impl From<WrapModeConfig> for WrapMode {
             WrapModeConfig::Reflow => WrapMode::Reflow,
             WrapModeConfig::Stable => WrapMode::Stable,
             WrapModeConfig::Sentence => WrapMode::Sentence,
+            WrapModeConfig::SentenceWrap => WrapMode::SentenceWrap,
             WrapModeConfig::Semantic => WrapMode::Semantic,
+            WrapModeConfig::SemanticWrap => WrapMode::SemanticWrap,
             WrapModeConfig::Preserve => WrapMode::Preserve,
         }
     }
@@ -1044,7 +1049,9 @@ mod tests {
             ("reflow", WrapModeConfig::Reflow),
             ("stable", WrapModeConfig::Stable),
             ("sentence", WrapModeConfig::Sentence),
+            ("sentence-wrap", WrapModeConfig::SentenceWrap),
             ("semantic", WrapModeConfig::Semantic),
+            ("semantic-wrap", WrapModeConfig::SemanticWrap),
             ("preserve", WrapModeConfig::Preserve),
         ] {
             let text = format!("[format]\nwrap = \"{key}\"\n");
@@ -1059,7 +1066,9 @@ mod tests {
             "reflow" => WrapMode::Reflow,
             "stable" => WrapMode::Stable,
             "sentence" => WrapMode::Sentence,
+            "sentence-wrap" => WrapMode::SentenceWrap,
             "semantic" => WrapMode::Semantic,
+            "semantic-wrap" => WrapMode::SemanticWrap,
             "preserve" => WrapMode::Preserve,
             other => panic!("unexpected {other}"),
         }

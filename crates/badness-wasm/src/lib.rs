@@ -37,7 +37,7 @@ pub fn check(input: &str, file_type: &str) -> Result<Vec<Diagnostic>, JsError> {
 /// Format `input` and return the formatted text.
 ///
 /// `file_type` is one of `"tex"`, `"sty-cls"`, `"dtx"`, `"bib"`. `wrap`
-/// (`"reflow" | "stable" | "sentence" | "semantic" | "preserve"`) and
+/// (`"reflow" | "stable" | "sentence" | "sentence-wrap" | "semantic" | "semantic-wrap" | "preserve"`) and
 /// `math_wrap` (`"auto" | "preserve" | "single-line" | "break"`) apply to the
 /// LaTeX kinds only and are ignored for `"bib"`. An omitted `wrap` means
 /// `reflow`, the default for every file type, matching the CLI.
@@ -88,7 +88,9 @@ fn parse_wrap(s: &str) -> Result<WrapMode, String> {
         "reflow" => Ok(WrapMode::Reflow),
         "stable" => Ok(WrapMode::Stable),
         "sentence" => Ok(WrapMode::Sentence),
+        "sentence-wrap" => Ok(WrapMode::SentenceWrap),
         "semantic" => Ok(WrapMode::Semantic),
+        "semantic-wrap" => Ok(WrapMode::SemanticWrap),
         "preserve" => Ok(WrapMode::Preserve),
         other => Err(format!("unsupported wrap mode: {other:?}")),
     }
@@ -279,7 +281,9 @@ mod tests {
         assert_eq!(parse_wrap("reflow"), Ok(WrapMode::Reflow));
         assert_eq!(parse_wrap("stable"), Ok(WrapMode::Stable));
         assert_eq!(parse_wrap("sentence"), Ok(WrapMode::Sentence));
+        assert_eq!(parse_wrap("sentence-wrap"), Ok(WrapMode::SentenceWrap));
         assert_eq!(parse_wrap("semantic"), Ok(WrapMode::Semantic));
+        assert_eq!(parse_wrap("semantic-wrap"), Ok(WrapMode::SemanticWrap));
         assert_eq!(parse_wrap("preserve"), Ok(WrapMode::Preserve));
         assert!(parse_wrap("Reflow").is_err());
         assert_eq!(parse_math_wrap("auto"), Ok(MathWrap::Auto));
@@ -388,14 +392,32 @@ mod tests {
     }
 
     #[test]
-    fn semantic_line_width_and_unlimited_width() {
+    fn sentence_modes_and_line_width() {
         let input = "Alpha beta gamma delta epsilon. Next sentence.\n";
-        for (width, expected) in [
-            (20, "Alpha beta gamma\ndelta epsilon.\nNext sentence.\n"),
-            (0, "Alpha beta gamma delta epsilon.\nNext sentence.\n"),
+        for (wrap, width, expected) in [
+            (
+                "sentence-wrap",
+                20,
+                "Alpha beta gamma\ndelta epsilon.\nNext sentence.\n",
+            ),
+            (
+                "semantic-wrap",
+                20,
+                "Alpha beta gamma\ndelta epsilon.\nNext sentence.\n",
+            ),
+            (
+                "semantic",
+                20,
+                "Alpha beta gamma delta epsilon.\nNext sentence.\n",
+            ),
+            (
+                "semantic-wrap",
+                0,
+                "Alpha beta gamma delta epsilon.\nNext sentence.\n",
+            ),
         ] {
             assert_eq!(
-                format_impl(input, "tex", Some(width), None, Some("semantic"), None).unwrap(),
+                format_impl(input, "tex", Some(width), None, Some(wrap), None).unwrap(),
                 expected,
             );
         }

@@ -1995,7 +1995,7 @@ fn line_width_from_initialization_options() {
 }
 
 #[test]
-fn formatting_honors_semantic_and_unlimited_line_width() {
+fn formatting_honors_semantic_wrap_and_unlimited_line_width() {
     for (width, expected) in [
         (20, "Alpha beta gamma\ndelta epsilon.\nNext sentence.\n"),
         (0, "Alpha beta gamma delta epsilon.\nNext sentence.\n"),
@@ -2003,7 +2003,7 @@ fn formatting_honors_semantic_and_unlimited_line_width() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(
             dir.path().join("badness.toml"),
-            format!("[format]\nwrap = \"semantic\"\nline-width = {width}\n"),
+            format!("[format]\nwrap = \"semantic-wrap\"\nline-width = {width}\n"),
         )
         .unwrap();
         let uri = path_to_file_uri(&dir.path().join("main.tex"));

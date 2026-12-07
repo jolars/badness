@@ -68,7 +68,9 @@ onBeforeUnmount(() => {
           <option value="reflow" selected>reflow (default)</option>
           <option value="stable">stable</option>
           <option value="sentence">sentence</option>
+          <option value="sentence-wrap">sentence-wrap</option>
           <option value="semantic">semantic</option>
+          <option value="semantic-wrap">semantic-wrap</option>
           <option value="preserve">preserve</option>
         </select>
       </label>

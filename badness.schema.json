@@ -112,7 +112,7 @@
         },
         "lang": {
           "default": null,
-          "description": "Document language (a BCP-47-style code, e.g. `en`, `de`, `pt-BR`), used by\nthe `sentence`/`semantic` wrap modes to pick the sentence-boundary\nabbreviation profile. Unknown or absent languages fall back to English.\n(Auto-detection from babel/polyglossia is not yet implemented.)",
+          "description": "Document language (a BCP-47-style code, e.g. `en`, `de`, `pt-BR`), used by\nthe sentence-based wrap modes to pick the sentence-boundary\nabbreviation profile. Unknown or absent languages fall back to English.\n(Auto-detection from babel/polyglossia is not yet implemented.)",
           "type": [
             "string",
             "null"
@@ -155,7 +155,7 @@
             "type": "array"
           },
           "default": {},
-          "description": "User-supplied no-break abbreviations for the `sentence`/`semantic` wrap\nmodes, keyed by language code or the literal `default` bucket (applied to\nevery document). An abbreviation here never ends a sentence, so a line is\nnot broken after it. Merged on top of the built-in per-language lists.",
+          "description": "User-supplied no-break abbreviations for sentence-based wrap modes,\nkeyed by language code or the literal `default` bucket (applied to\nevery document). An abbreviation here never ends a sentence, so a line is\nnot broken after it. Merged on top of the built-in per-language lists.",
           "type": "object"
         },
         "wrap": {
@@ -291,12 +291,22 @@
         },
         {
           "const": "sentence",
-          "description": "One sentence per line (width ignored).",
+          "description": "Put each sentence on one line, regardless of width.",
+          "type": "string"
+        },
+        {
+          "const": "sentence-wrap",
+          "description": "Start each sentence on a new line and wrap long sentences to the line width.",
           "type": "string"
         },
         {
           "const": "semantic",
-          "description": "Semantic line breaks (sembr.org): keep authored breaks, add sentence\nbreaks, and wrap overlong lines to the line width.",
+          "description": "Keep authored breaks and add sentence breaks, regardless of width.",
+          "type": "string"
+        },
+        {
+          "const": "semantic-wrap",
+          "description": "Keep authored and sentence breaks, and wrap overlong lines to the line width.",
           "type": "string"
         },
         {

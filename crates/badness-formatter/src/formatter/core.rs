@@ -98,7 +98,7 @@ pub fn format_with_style_flavored(
 
 /// Like [`format_with_style_flavored`] but with explicit
 /// [`SentenceOptions`] for the
-/// `sentence`/`semantic` wrap modes (the document language and user no-break
+/// sentence-based wrap modes (the document language and user no-break
 /// abbreviations). The CLI resolves these from `badness.toml`; other wrap modes
 /// ignore them.
 pub fn format_with_style_flavored_sentence(
@@ -198,7 +198,7 @@ pub fn format_node_with_signatures(
 
 /// Like [`format_node_with_signatures`] but with explicit
 /// [`SentenceOptions`] for the
-/// `sentence`/`semantic` wrap modes.
+/// sentence-based wrap modes.
 pub fn format_node_with_signatures_sentence(
     root: &SyntaxNode,
     style: FormatStyle,
@@ -244,7 +244,7 @@ pub fn format_node_range_with_signatures(
 
 /// Like [`format_node_range_with_signatures`] but with explicit
 /// [`SentenceOptions`] for the
-/// `sentence`/`semantic` wrap modes.
+/// sentence-based wrap modes.
 pub fn format_node_range_with_signatures_sentence(
     root: &SyntaxNode,
     style: FormatStyle,
@@ -355,7 +355,7 @@ fn format_root(
     // tree, held by value for the whole lowering like `regions`. Empty for the
     // overwhelming majority of documents, in which case every query is free.
     let suppressed = directives::Suppressions::build(root);
-    // The sentence-boundary profile for the `sentence`/`semantic` wrap modes,
+    // The sentence-boundary profile for the sentence-based wrap modes,
     // resolved from the run's [`SentenceOptions`]. `Copy`, borrowing the merged
     // no-break slice `ctx` still owns for the whole call, so it rides `LowerCtx`
     // like the bare `wrap` mode. Never consulted under `reflow`/`preserve`.
@@ -366,14 +366,20 @@ fn format_root(
     let algorithm2e_cache = RefCell::new(HashMap::new());
     let algorithmic_overrides = OnceCell::new();
     let alignment_tab_cache = RefCell::new(HashMap::new());
+    let style = ctx.style();
+    let wrap = match (style.wrap, style.line_width) {
+        (WrapMode::SentenceWrap, 0) => WrapMode::Sentence,
+        (WrapMode::SemanticWrap, 0) => WrapMode::Semantic,
+        (wrap, _) => wrap,
+    };
     let cx = LowerCtx {
-        wrap: ctx.style().wrap,
-        item_indent: ctx.style().item_indent,
-        indent_width: ctx.style().indent_width,
+        wrap,
+        item_indent: style.item_indent,
+        indent_width: style.indent_width,
         // Resolved here (never `Auto` past this point), so library callers get the
         // derivation from `wrap` for free.
-        math_wrap: ctx.style().math_wrap.resolve(ctx.style().wrap),
-        stable_target: ctx.style().stable_wrap_target(),
+        math_wrap: style.math_wrap.resolve(wrap),
+        stable_target: style.stable_wrap_target(),
         signatures: Signatures::new(&user),
         expl3_regions: &regions,
         suppressed: suppressed.format_ranges(),
@@ -390,7 +396,7 @@ fn format_root(
         omitted_leading_comment: None,
         is_dtx,
     };
-    let printer = Printer::new(ctx.style());
+    let printer = Printer::new(style);
     if let Some(range) = range
         && root.kind() == SyntaxKind::ROOT
     {
@@ -805,7 +811,7 @@ struct LowerCtx<'a> {
     /// by [`format_root`], exactly like `expl3_regions`.
     suppressed: &'a [TextRange],
     /// The sentence-boundary profile (built-in language plus user no-break
-    /// abbreviations) for the [`WrapMode::Sentence`]/[`WrapMode::Semantic`] modes.
+    /// abbreviations) for sentence-based wrap modes.
     /// `Copy`, borrowing the merged slice owned by [`format_root`]. Never consulted
     /// under [`WrapMode::Reflow`]/[`WrapMode::Stable`]/[`WrapMode::Preserve`], so an
     /// English default (see [`SentenceOptions::default`]) is harmless there.
@@ -869,10 +875,7 @@ impl<'a> LowerCtx<'a> {
     /// sentence, and semantic all route prose through [`reflow_elements`]; the mode
     /// then decides how a completed run is rendered (width fill vs. sentences).
     fn wraps_prose(self) -> bool {
-        matches!(
-            self.wrap,
-            WrapMode::Reflow | WrapMode::Stable | WrapMode::Sentence | WrapMode::Semantic
-        )
+        self.wrap != WrapMode::Preserve
     }
 
     /// Mark a body-final `\\<newline>` for absorption into its closing frame.
@@ -1905,8 +1908,7 @@ enum ReflowKind {
 const DTX_DOC_MARGIN: &str = "% ";
 
 /// One committed atom of a logical-line run: the printed [`Ir`] plus the atom's
-/// source `text`, retained so the [`WrapMode::Sentence`]/[`WrapMode::Semantic`]
-/// renderer can run sentence-boundary detection over the words. Under
+/// source `text`, retained for sentence-boundary detection. Under
 /// [`WrapMode::Reflow`]/[`WrapMode::Stable`] only the layout fields are used.
 #[derive(Clone, Copy)]
 struct CitationSuffix {
@@ -1935,10 +1937,12 @@ enum RunRender<'a> {
     Fill,
     /// Source-break-aware optimal fill used by [`WrapMode::Stable`].
     Stable { target: usize },
-    /// One sentence per line, regardless of width.
-    Sentence(ResolvedProfile<'a>),
-    /// Sentence boundaries remain hard breaks while each sentence fills to width.
-    Semantic(ResolvedProfile<'a>),
+    /// Sentence breaks, with optional width-based filling within each sentence.
+    Sentences {
+        profile: ResolvedProfile<'a>,
+        wrap_to_width: bool,
+        semantic: bool,
+    },
 }
 
 /// Split a logical-line run into sentences, optionally filling each to width.
@@ -1947,10 +1951,22 @@ enum RunRender<'a> {
 /// line break preserves the token boundaries. The boundary detector always
 /// sees `has_whitespace_after = true`; the final atom closes the last sentence
 /// regardless.
-fn render_sentences(run: Vec<RunAtom>, profile: ResolvedProfile<'_>, fill: bool) -> Ir {
+fn render_sentences(
+    run: Vec<RunAtom>,
+    profile: ResolvedProfile<'_>,
+    wrap_to_width: bool,
+    sentence_break: Ir,
+) -> Ir {
+    #[derive(Clone, Copy)]
+    enum GapAfter {
+        Wrap,
+        Space,
+        EndSentence,
+    }
+
     let n = run.len();
     // Break decisions for the n-1 internal gaps, read before the run is consumed.
-    let mut break_after = vec![false; n];
+    let mut gaps = vec![GapAfter::Wrap; n];
     for i in 0..n.saturating_sub(1) {
         let boundary_at_end = is_sentence_boundary_text(
             &run[i].text,
@@ -1985,49 +2001,59 @@ fn render_sentences(run: Vec<RunAtom>, profile: ResolvedProfile<'_>, fill: bool)
         // citations follow the authored boundary. Textual citations stay with
         // the following sentence and have no suffix marker.
         let mut sentence_end = i;
-        while run.get(sentence_end + 1).is_some_and(|atom| {
-            atom.trailing_citation.is_some_and(|suffix| {
-                suffix.start == 0
-                    && match suffix.placement {
-                        CitationPlacement::Postpositive => true,
-                        CitationPlacement::Ambiguous => !atom.preferred_break_before,
-                        CitationPlacement::Textual => false,
+        while let Some(atom) = run.get(sentence_end + 1)
+            && let Some(CitationSuffix {
+                start: 0,
+                placement,
+            }) = atom.trailing_citation
+        {
+            match placement {
+                CitationPlacement::Postpositive => {}
+                CitationPlacement::Ambiguous if !atom.preferred_break_before => {
+                    // Reparse would treat a width break here as the author's
+                    // choice to start the next sentence with this citation.
+                    if wrap_to_width {
+                        gaps[sentence_end] = GapAfter::Space;
                     }
-            })
-        }) {
+                }
+                CitationPlacement::Textual | CitationPlacement::Ambiguous => break,
+            }
             sentence_end += 1;
         }
-        break_after[sentence_end] = sentence_end + 1 < n;
+        if sentence_end + 1 < n {
+            gaps[sentence_end] = GapAfter::EndSentence;
+        }
     }
 
     let mut sentences: Vec<Ir> = Vec::new();
     let mut current: Vec<Ir> = Vec::new();
-    let render_sentence = |atoms: Vec<Ir>| {
-        if fill {
+    let mut glued: Vec<Ir> = Vec::new();
+    let render_sentence = |atoms| {
+        if wrap_to_width {
             Ir::fill(atoms)
         } else {
             Ir::join(Ir::text(" "), atoms)
         }
     };
-    for (i, atom) in run.into_iter().enumerate() {
-        current.push(atom.ir);
-        if break_after[i] {
+    for (atom, gap) in run.into_iter().zip(gaps) {
+        if matches!(gap, GapAfter::Space) {
+            glued.push(atom.ir);
+            continue;
+        }
+        if glued.is_empty() {
+            current.push(atom.ir);
+        } else {
+            glued.push(atom.ir);
+            current.push(Ir::join(Ir::text(" "), glued.drain(..)));
+        }
+        if matches!(gap, GapAfter::EndSentence) {
             sentences.push(render_sentence(std::mem::take(&mut current)));
         }
     }
     if !current.is_empty() {
         sentences.push(render_sentence(current));
     }
-    // Semantic sentence boundaries reparse as authored newlines, so both
-    // passes must preserve them without promoting the run to a block.
-    Ir::join(
-        if fill {
-            Ir::preserved_line()
-        } else {
-            Ir::hard_line()
-        },
-        sentences,
-    )
+    Ir::join(sentence_break, sentences)
 }
 
 /// Accumulator for [`reflow_elements`]: glues atom pieces, collects them into the
@@ -2296,8 +2322,20 @@ impl<'a> LineBuilder<'a> {
                     .collect();
                 Ir::preferred_fill(run.into_iter().map(|a| a.ir), preferred, target)
             }
-            RunRender::Sentence(profile) => render_sentences(run, profile, false),
-            RunRender::Semantic(profile) => render_sentences(run, profile, true),
+            RunRender::Sentences {
+                profile,
+                wrap_to_width,
+                semantic,
+            } => {
+                // In semantic modes sentence boundaries reparse as authored
+                // newlines. Preserve them without promoting the run to a block.
+                let sentence_break = if semantic {
+                    Ir::preserved_line()
+                } else {
+                    Ir::hard_line()
+                };
+                render_sentences(run, profile, wrap_to_width, sentence_break)
+            }
         }
     }
 
@@ -2385,13 +2423,24 @@ fn reflow_elements_checked(
 
     // Sentence/semantic segmentation applies to *prose* runs; a `Statement` run is
     // code (a `\newcommand` body), so it keeps the width fill regardless of mode.
+    let semantic = matches!(cx.wrap, WrapMode::Semantic | WrapMode::SemanticWrap);
     let render = match cx.wrap {
         _ if kind == ReflowKind::Algorithm2e => RunRender::Fill,
         WrapMode::Stable if kind != ReflowKind::Statement => RunRender::Stable {
             target: cx.stable_target,
         },
-        WrapMode::Sentence if kind != ReflowKind::Statement => RunRender::Sentence(cx.profile),
-        WrapMode::Semantic if kind != ReflowKind::Statement => RunRender::Semantic(cx.profile),
+        WrapMode::Sentence
+        | WrapMode::SentenceWrap
+        | WrapMode::Semantic
+        | WrapMode::SemanticWrap
+            if kind != ReflowKind::Statement =>
+        {
+            RunRender::Sentences {
+                profile: cx.profile,
+                wrap_to_width: matches!(cx.wrap, WrapMode::SentenceWrap | WrapMode::SemanticWrap),
+                semantic,
+            }
+        }
         _ => RunRender::Fill,
     };
 
@@ -2493,12 +2542,12 @@ fn reflow_elements_checked(
                         });
                     if kind == ReflowKind::Statement
                         || cx.wrap == WrapMode::Preserve
-                        || cx.wrap == WrapMode::Semantic
+                        || semantic
                         || prev_is_command
                         || next_is_command
                     {
                         b.end_line();
-                        if cx.wrap == WrapMode::Semantic
+                        if semantic
                             && kind != ReflowKind::Statement
                             && line_has_content
                         {

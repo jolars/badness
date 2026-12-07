@@ -9,9 +9,8 @@ use super::style::FormatStyle;
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct FormatContext<'a> {
     style: FormatStyle,
-    /// Sentence segmentation options for the [`Sentence`](super::WrapMode::Sentence)
-    /// and [`Semantic`](super::WrapMode::Semantic) wrap modes. Borrowing the merged
-    /// abbreviations lets [`FormatStyle`] remain `Copy`.
+    /// Sentence segmentation options for the sentence and semantic wrap modes.
+    /// Borrowing the merged abbreviations lets [`FormatStyle`] remain `Copy`.
     sentence: SentenceOptions<'a>,
 }
 

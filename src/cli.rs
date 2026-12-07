@@ -17,11 +17,14 @@ pub enum WrapArg {
     /// Preserve acceptable authored breaks and rebalance only nearby text
     /// (revision-stable wrapping).
     Stable,
-    /// One sentence per line (line width ignored).
+    /// Put each sentence on one line, regardless of width.
     Sentence,
-    /// Semantic line breaks (sembr.org): keep authored breaks, add sentence
-    /// breaks, and wrap overlong lines to the line width.
+    /// Start each sentence on a new line and wrap long sentences to the line width.
+    SentenceWrap,
+    /// Keep authored breaks and add sentence breaks, regardless of width.
     Semantic,
+    /// Keep authored and sentence breaks, and wrap overlong lines to the line width.
+    SemanticWrap,
     /// Leave authored line breaks untouched.
     Preserve,
 }

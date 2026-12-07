@@ -1,5 +1,4 @@
-//! Sentence segmentation for [`Sentence`](super::WrapMode::Sentence) and
-//! [`Semantic`](super::WrapMode::Semantic) wrapping. Match punctuation
+//! Sentence segmentation for the sentence and semantic wrap modes. Match punctuation
 //! and abbreviations against the configured language profile.
 
 use std::collections::BTreeMap;

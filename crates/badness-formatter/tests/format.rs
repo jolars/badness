@@ -3641,7 +3641,7 @@ fn math_expression_alignment_keeps_flat_spacing() {
 #[test]
 fn semantic_wrap_respects_line_width() {
     let style = FormatStyle {
-        wrap: WrapMode::Semantic,
+        wrap: WrapMode::SemanticWrap,
         line_width: 20,
         ..FormatStyle::default()
     };
@@ -3666,6 +3666,75 @@ fn semantic_wrap_respects_line_width() {
     ] {
         assert_eq!(format_with_style(input, style).unwrap(), expected);
         check_format_invariants(input, style, LexConfig::default()).unwrap();
+    }
+}
+
+#[test]
+fn sentence_and_semantic_modes_separate_width_from_authored_breaks() {
+    let input = "Alpha beta\ngamma delta epsilon zeta eta. Next.\n";
+    for (mode, at_width, unlimited) in [
+        (
+            WrapMode::Sentence,
+            "Alpha beta gamma delta epsilon zeta eta.\nNext.\n",
+            "Alpha beta gamma delta epsilon zeta eta.\nNext.\n",
+        ),
+        (
+            WrapMode::SentenceWrap,
+            "Alpha beta gamma\ndelta epsilon zeta\neta.\nNext.\n",
+            "Alpha beta gamma delta epsilon zeta eta.\nNext.\n",
+        ),
+        (
+            WrapMode::Semantic,
+            "Alpha beta\ngamma delta epsilon zeta eta.\nNext.\n",
+            "Alpha beta\ngamma delta epsilon zeta eta.\nNext.\n",
+        ),
+        (
+            WrapMode::SemanticWrap,
+            "Alpha beta\ngamma delta epsilon\nzeta eta.\nNext.\n",
+            "Alpha beta\ngamma delta epsilon zeta eta.\nNext.\n",
+        ),
+    ] {
+        for (line_width, expected) in [(20, at_width), (0, unlimited)] {
+            let style = FormatStyle {
+                wrap: mode,
+                line_width,
+                ..FormatStyle::default()
+            };
+            assert_eq!(
+                format_with_style(input, style).unwrap(),
+                expected,
+                "{mode:?}"
+            );
+            check_format_invariants(input, style, LexConfig::default()).unwrap();
+        }
+    }
+}
+
+#[test]
+fn sentence_and_semantic_wrap_with_zero_width_use_unwrapped_prose_layout() {
+    let input =
+        fs::read_to_string(fixture_path("prose_arg_in_group_refills", "input.tex")).unwrap();
+    for (plain, wrapped) in [
+        (WrapMode::Sentence, WrapMode::SentenceWrap),
+        (WrapMode::Semantic, WrapMode::SemanticWrap),
+    ] {
+        let style = FormatStyle {
+            wrap: plain,
+            line_width: 0,
+            ..FormatStyle::default()
+        };
+        assert_eq!(
+            format_with_style(
+                &input,
+                FormatStyle {
+                    wrap: wrapped,
+                    ..style
+                }
+            )
+            .unwrap(),
+            format_with_style(&input, style).unwrap(),
+            "{wrapped:?}",
+        );
     }
 }
 
@@ -3762,7 +3831,7 @@ fn inline_prose_in_opaque_groups_preserves_comments_and_content() {
 }
 
 #[test]
-fn semantic_wrap_nested_arguments_are_idempotent() {
+fn sentence_and_semantic_wrap_nested_arguments_are_idempotent() {
     for input in [
         "\\section[\\emph{alpha beta gamma delta epsilon}]{Title}\n",
         "\\section[\\emph{alpha beta\ngamma delta epsilon}]{Title}\n",
@@ -3779,19 +3848,21 @@ fn semantic_wrap_nested_arguments_are_idempotent() {
         "Before.\n\\section[\\emph{alpha beta gamma delta epsilon}]{Title}\nAfter.\n",
     ] {
         for line_width in [0, 20, 30, 80] {
-            let style = FormatStyle {
-                wrap: WrapMode::Semantic,
-                line_width,
-                ..FormatStyle::default()
-            };
-            check_format_invariants(input, style, LexConfig::default())
-                .unwrap_or_else(|e| panic!("{input:?}, width {line_width}: {e}"));
+            for wrap in [WrapMode::SentenceWrap, WrapMode::SemanticWrap] {
+                let style = FormatStyle {
+                    wrap,
+                    line_width,
+                    ..FormatStyle::default()
+                };
+                check_format_invariants(input, style, LexConfig::default())
+                    .unwrap_or_else(|e| panic!("{input:?}, {wrap:?}, width {line_width}: {e}"));
+            }
         }
     }
 }
 
 #[test]
-fn semantic_wrap_width_preserves_sentence_and_content_invariants() {
+fn sentence_and_semantic_wrap_width_preserves_sentence_and_content_invariants() {
     for name in [
         "sentence_abbreviations",
         "sentence_ellipsis",
@@ -3802,13 +3873,15 @@ fn semantic_wrap_width_preserves_sentence_and_content_invariants() {
     ] {
         let input = fs::read_to_string(fixture_path(name, "input.tex")).unwrap();
         for line_width in [0, 20, 80] {
-            let style = FormatStyle {
-                wrap: WrapMode::Semantic,
-                line_width,
-                ..FormatStyle::default()
-            };
-            check_format_invariants(&input, style, LexConfig::default())
-                .unwrap_or_else(|e| panic!("{name}, width {line_width}: {e}"));
+            for wrap in [WrapMode::SentenceWrap, WrapMode::SemanticWrap] {
+                let style = FormatStyle {
+                    wrap,
+                    line_width,
+                    ..FormatStyle::default()
+                };
+                check_format_invariants(&input, style, LexConfig::default())
+                    .unwrap_or_else(|e| panic!("{name}, {wrap:?}, width {line_width}: {e}"));
+            }
         }
     }
 }
@@ -3821,7 +3894,7 @@ fn semantic_wrap_counts_dtx_margins() {
         ..LexConfig::default()
     };
     let style = FormatStyle {
-        wrap: WrapMode::Semantic,
+        wrap: WrapMode::SemanticWrap,
         line_width: 20,
         ..FormatStyle::default()
     };
@@ -3847,7 +3920,7 @@ fn semantic_wrap_table_cells_preserve_dtx_margins() {
             format!("% \\begin{{tabular}}{{ll}}\n% {cell} & Title \\\\\n% \\end{{tabular}}\n");
         for line_width in [0, 20, 80] {
             let style = FormatStyle {
-                wrap: WrapMode::Semantic,
+                wrap: WrapMode::SemanticWrap,
                 line_width,
                 ..FormatStyle::default()
             };
@@ -3866,7 +3939,7 @@ fn semantic_wrap_table_cells_preserve_dtx_margins() {
 fn unlimited_line_width_keeps_semantic_and_authored_breaks() {
     let input = "Alpha beta\ngamma delta epsilon zeta eta theta. Next sentence.\n";
     let style = FormatStyle {
-        wrap: WrapMode::Semantic,
+        wrap: WrapMode::SemanticWrap,
         line_width: 0,
         ..FormatStyle::default()
     };

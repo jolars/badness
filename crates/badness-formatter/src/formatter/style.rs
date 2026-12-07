@@ -8,8 +8,7 @@
 
 /// How the formatter lays out line breaks inside a paragraph.
 ///
-/// The sentence-boundary detection behind [`WrapMode::Sentence`] and
-/// [`WrapMode::Semantic`] is a per-language abbreviation profile
+/// Sentence-based modes detect boundaries using a per-language abbreviation profile
 /// (`formatter::sentence`); the language and any user no-break abbreviations are
 /// resolved from config into the [`SentenceOptions`](super::SentenceOptions)
 /// threaded through the lowering.
@@ -30,14 +29,16 @@ pub enum WrapMode {
     /// target ([`FormatStyle::stable_wrap_target`]). Aimed at keeping revision
     /// diffs small: a small prose edit perturbs the smallest possible region.
     Stable,
-    /// Wrap after each sentence (one sentence per line). Line width is ignored - a
-    /// long sentence stays on one line.
+    /// Put each sentence on one line, regardless of `line_width`.
     Sentence,
-    /// Semantic line breaks (<https://sembr.org/>): keep the author's soft line
-    /// breaks, add a break after each sentence, and fill overlong lines to
-    /// `line_width`. Clause boundaries survive only where the author placed a
-    /// break (no comma/colon detection). A zero width disables width-based breaks.
+    /// Start each sentence on a new line and wrap it to `line_width`.
+    SentenceWrap,
+    /// Keep authored soft breaks and add a break after each sentence
+    /// (<https://sembr.org/>), regardless of `line_width`.
     Semantic,
+    /// Keep authored soft breaks and sentence breaks, then wrap overlong lines
+    /// to `line_width`.
+    SemanticWrap,
     /// Leave paragraph line breaks exactly as authored (only collapse trailing
     /// whitespace and blank-line runs, as before reflow existed).
     Preserve,
@@ -307,7 +308,9 @@ mod serde_tests {
             WrapMode::Reflow => "reflow",
             WrapMode::Stable => "stable",
             WrapMode::Sentence => "sentence",
+            WrapMode::SentenceWrap => "sentence-wrap",
             WrapMode::Semantic => "semantic",
+            WrapMode::SemanticWrap => "semantic-wrap",
             WrapMode::Preserve => "preserve",
         }
     }
@@ -354,7 +357,9 @@ mod serde_tests {
             WrapMode::Reflow,
             WrapMode::Stable,
             WrapMode::Sentence,
+            WrapMode::SentenceWrap,
             WrapMode::Semantic,
+            WrapMode::SemanticWrap,
             WrapMode::Preserve,
         ] {
             round_trip(mode, wrap_wire(mode));
@@ -451,7 +456,15 @@ mod schema_tests {
     fn enums_advertise_their_wire_values() {
         assert_eq!(
             variants(schemars::schema_for!(WrapMode)),
-            ["preserve", "reflow", "semantic", "sentence", "stable"]
+            [
+                "preserve",
+                "reflow",
+                "semantic",
+                "semantic-wrap",
+                "sentence",
+                "sentence-wrap",
+                "stable"
+            ]
         );
         assert_eq!(
             variants(schemars::schema_for!(MathWrap)),

@@ -838,7 +838,7 @@ enum WorkerJob {
         text: Arc<TextBuffer>,
         style: FormatStyle,
         kind: FileKind,
-        /// The `sentence`/`semantic` language and merged no-break abbreviations,
+        /// The sentence segmentation language and merged no-break abbreviations,
         /// resolved from the document's config (see [`ResolvedSettings`]).
         sentence_lang: SentenceLanguage,
         sentence_no_break: Vec<String>,

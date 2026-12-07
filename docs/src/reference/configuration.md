@@ -138,21 +138,27 @@ item-indent = "indent"
 
 Controls line breaks within paragraphs.
 
-  | Mode       | Behavior                                                                                      |
-  | ---------- | --------------------------------------------------------------------------------------------- |
-  | `reflow`   | Fill each line up to `line-width`.                                                            |
-  | `stable`   | Favor existing line breaks while fitting the text to `line-width`.                            |
-  | `preserve` | Keep existing line breaks.                                                                    |
-  | `sentence` | Put each sentence on one line, even if it exceeds `line-width`.                               |
-  | `semantic` | Keep existing breaks, start each sentence on a new line, and wrap long lines at `line-width`. |
+| Mode            | Behavior                                                                                      |
+| --------------- | --------------------------------------------------------------------------------------------- |
+| `reflow`        | Fill each line up to `line-width`.                                                             |
+| `stable`        | Favor existing line breaks while fitting the text to `line-width`.                             |
+| `preserve`      | Keep existing line breaks.                                                                     |
+| `sentence`      | Put each sentence on one line, regardless of `line-width`.                                     |
+| `sentence-wrap` | Start each sentence on a new line and wrap long sentences at `line-width`.                      |
+| `semantic`      | Keep authored breaks and add sentence breaks, regardless of `line-width`.                      |
+| `semantic-wrap` | Keep authored breaks, start each sentence on a new line, and wrap long lines at `line-width`.   |
 
-With `line-width = 0`, `stable` keeps existing breaks and `semantic` adds only
-sentence breaks. For sentence detection, see [`lang`](#lang) and
+With `line-width = 0`, `stable` keeps existing breaks, and `sentence-wrap` and
+`semantic-wrap` behave like `sentence` and `semantic`, respectively. For
+sentence detection, see [`lang`](#lang) and
 [`no-break-abbreviations`](#no-break-abbreviations).
+
+If you previously used `wrap = "semantic"` with a positive `line-width`, switch
+to `wrap = "semantic-wrap"` to keep width-based wrapping.
 
 **Default value**: unset (`reflow`)
 
-**Type**: `"reflow" | "stable" | "sentence" | "semantic" | "preserve"`
+**Type**: string
 
 **Example**:
 
@@ -212,7 +218,7 @@ line-ending = "lf"
 
 ### `lang`
 
-Language code for detecting sentence breaks in `sentence` and `semantic` modes.
+Language code for detecting sentence breaks in the sentence and semantic wrap modes.
 Badness uses the first part of the code, such as `de` in `de-AT`. Built-in
 profiles cover Czech, English, French, German, and Spanish. Other languages use
 the English profile.
@@ -230,8 +236,8 @@ lang = "de"
 
 ### `no-break-abbreviations`
 
-Extra abbreviations to skip when looking for sentence endings in `sentence` and
-`semantic` modes. Use a language code for a specific language or `default` for
+Extra abbreviations to skip when looking for sentence endings in the sentence and
+semantic wrap modes. Use a language code for a specific language or `default` for
 all languages.
 
 **Default value**: `{}`

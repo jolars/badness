@@ -96,30 +96,33 @@ fn formatting_does_not_create_label_diagnostics() {
 }
 
 #[test]
-fn semantic_line_width_config_and_overrides() {
+fn sentence_and_semantic_wrap_config_and_overrides() {
     let dir = repo_dir();
     let input = "Alpha beta gamma delta epsilon. Next sentence.\n";
     let narrow = "Alpha beta gamma\ndelta epsilon.\nNext sentence.\n";
     let unlimited = "Alpha beta gamma delta epsilon.\nNext sentence.\n";
-    for (width, expected, override_width, overridden) in
-        [(20, narrow, "0", unlimited), (0, unlimited, "20", narrow)]
-    {
-        std::fs::write(
-            dir.path().join("badness.toml"),
-            format!("[format]\nwrap = \"semantic\"\nline-width = {width}\n"),
-        )
-        .unwrap();
-        for (args, expected) in [
-            (vec![], expected),
-            (vec!["--line-width", override_width], overridden),
-        ] {
-            let output = format_stdin(dir.path(), &args, Some(input));
-            assert!(
-                output.status.success(),
-                "{}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-            assert_eq!(String::from_utf8(output.stdout).unwrap(), expected);
+    for wrap in ["sentence-wrap", "semantic-wrap"] {
+        for (width, expected, override_width, overridden) in
+            [(20, narrow, "0", unlimited), (0, unlimited, "20", narrow)]
+        {
+            std::fs::write(
+                dir.path().join("badness.toml"),
+                format!("[format]\nwrap = \"{wrap}\"\nline-width = {width}\n"),
+            )
+            .unwrap();
+            for (args, expected) in [
+                (vec![], expected),
+                (vec!["--line-width", override_width], overridden),
+                (vec!["--wrap", wrap.trim_end_matches("-wrap")], unlimited),
+            ] {
+                let output = format_stdin(dir.path(), &args, Some(input));
+                assert!(
+                    output.status.success(),
+                    "{}",
+                    String::from_utf8_lossy(&output.stderr)
+                );
+                assert_eq!(String::from_utf8(output.stdout).unwrap(), expected);
+            }
         }
     }
 }

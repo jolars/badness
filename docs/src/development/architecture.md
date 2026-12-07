@@ -781,24 +781,20 @@ a universal pass condition.
 `Reflow`, fills lines to the configured width. `Stable` keeps acceptable
 authored breaks while balancing overflow, changes, displacement, and raggedness.
 `Preserve` keeps authored breaks. `Sentence` places one sentence on each line
-regardless of width. `Semantic` keeps authored breaks and sentence boundaries,
-then fills each remaining run to the configured width. `Sentence` and `Semantic`
+regardless of width. `Semantic` also keeps authored breaks. `SentenceWrap` and
+`SemanticWrap` fill each remaining run to the configured width. All four modes
 share sentence detection and citation handling, using language-specific
-abbreviation profiles resolved from the format configuration. Width decisions
-stay in the printer so indentation and documentation margins count toward the
-limit.
+abbreviation profiles resolved from the format configuration. The printer
+accounts for indentation and documentation margins when measuring width.
 
-Semantic wrapping preserves the breaks it inserts on subsequent passes. Each
+`SemanticWrap` preserves the breaks it inserts on subsequent passes. Each
 width-broken run already fits at the same indentation, and sentence breaks and
-authored breaks remain hard boundaries. These boundaries use
-`Ir::PreservedLine`: the printer rejects a flat layout containing one, but
-lowering does not treat it as a structural block break. Otherwise, reparsing a
-width break inside a nested prose argument could select a different enclosing
-optional or group layout and change its indentation. Sentence boundaries use the
-same representation because they become authored breaks on the next pass.
-Increasing the width therefore does not join previously formatted lines. The
-fixture invariants exercise this fixed point, including nested arguments and
-documentation margins.
+authored breaks remain hard boundaries. Both semantic modes use
+`Ir::PreservedLine` for these boundaries. The printer rejects a flat layout
+containing one, but lowering treats it as an inline break. This preserves
+enclosing optional and group layouts when a width break becomes an authored
+break on the next pass. Increasing the width therefore keeps the breaks from
+previous formatting passes.
 
 A zero `line_width` disables width-driven breaking throughout the formatter,
 including BibTeX and display math. The shared width helpers resolve zero to the

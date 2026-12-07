@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use crate::ast::environment_name;
 use crate::linter::diagnostic::{Diagnostic, Severity};
 use crate::project::labels::EquationRangeFacts;
+use crate::semantic::LabelSource;
 use crate::syntax::SyntaxKind;
 
 use super::{Example, Rule, RuleContext};
@@ -121,7 +122,8 @@ fn referenced_subequation_labels(ctx: &RuleContext<'_>) -> HashSet<usize> {
             .filter(|node| node.kind() == SyntaxKind::ENVIRONMENT && *node != group)
             .collect();
         let parent_referenced = ctx.model.labels().iter().any(|label| {
-            group.text_range().contains_range(label.range)
+            label.source == LabelSource::Explicit
+                && group.text_range().contains_range(label.range)
                 && !nested
                     .iter()
                     .any(|environment| environment.text_range().contains_range(label.range))
@@ -147,12 +149,10 @@ fn referenced_subequation_labels(ctx: &RuleContext<'_>) -> HashSet<usize> {
             else {
                 continue;
             };
-            for label in ctx
-                .model
-                .labels()
-                .iter()
-                .filter(|label| math.text_range().contains_range(label.range))
-            {
+            for label in ctx.model.labels().iter().filter(|label| {
+                label.source == LabelSource::Explicit
+                    && math.text_range().contains_range(label.range)
+            }) {
                 grouped.insert(usize::from(label.range.start()));
             }
         }

@@ -1222,6 +1222,25 @@ fn unreferenced_label_accepts_referenced_subequations_group() {
 }
 
 #[test]
+fn unreferenced_label_does_not_treat_a_listing_as_a_subequations_group() {
+    let findings = lint_project(&[(
+        "main.tex",
+        r"\documentclass{article}
+\usepackage{amsmath,listings}
+\begin{document}
+\begin{subequations}
+\begin{equation}a=1\label{eq:a}\end{equation}
+\lstinputlisting[caption={Example},label={lst:a}]{test.py}
+\end{subequations}
+See~\ref{lst:a}.
+\end{document}
+",
+    )]);
+    assert_eq!(rules_only(&findings), vec!["unreferenced-label"]);
+    assert!(findings[0].2.contains("eq:a"));
+}
+
+#[test]
 fn unreferenced_label_keeps_subequations_warnings_without_a_parent_reference() {
     let findings = lint_project(&[(
         "main.tex",

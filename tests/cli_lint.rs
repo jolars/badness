@@ -708,6 +708,29 @@ fn fix_honors_declared_environments() {
 }
 
 #[test]
+fn lint_resolves_lstinputlisting_label() {
+    let dir = repo_dir();
+    let doc = r"\documentclass{article}
+\usepackage{listings}
+\begin{document}
+\lstinputlisting[label={lst:a}]{test.py}
+\ref{lst:a}
+\end{document}
+";
+    std::fs::write(dir.path().join("doc.tex"), doc).unwrap();
+    std::fs::write(dir.path().join("test.py"), "print(1)\n").unwrap();
+
+    let output = lint(dir.path(), &["--no-config", "--output=json", "."], None);
+    assert_eq!(
+        output.stdout,
+        b"[]\n",
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    assert!(output.status.success());
+}
+
+#[test]
 fn lint_recognizes_cleveref_label_and_page_references() {
     let dir = repo_dir();
     for name in ["labelcref", "Cpageref", "labelcpageref"] {

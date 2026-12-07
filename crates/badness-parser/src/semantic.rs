@@ -24,7 +24,7 @@ pub use define::{DefSite, DefSiteKind, scan_definition_sites, scan_definitions};
 pub use doc::{DocAssociation, DocKind, doc_associations};
 pub use label::{
     CitationRef, ColorDef, ColorDefKind, GlossaryDef, GlossaryDefKind, LabelDef, LabelId, LabelRef,
-    RefCommand, RefId,
+    LabelSource, RefCommand, RefId,
 };
 pub use math::{
     DelimiterRole, MathAtom, MathAtomInfo, MathAtoms, MathClass, NAMED_MATH_OPERATORS, math_atoms,

@@ -1,11 +1,9 @@
 //! Build the per-file label/reference model from the CST.
 //!
 //! A single whole-tree walk (mirror of `project::collect_include_edges`)
-//! collects `\label{...}` definitions, literal `label` options from curated
-//! environments, and the reference-command family, then a flat `resolve` pass
-//! matches refs to defs by name. Labels live in one document-global namespace,
-//! so there is no scope walk -- resolution is a flat name match, not a scope-chain
-//! resolution.
+//! collects `\label{...}` definitions, literal `label` options from recognized
+//! commands and environments, and the reference-command family. The `resolve`
+//! pass matches refs to defs by name in a single document-global namespace.
 
 use std::collections::HashSet;
 
@@ -19,7 +17,7 @@ use crate::ast::{
 use crate::declarations::ResolvedDeclarations;
 use crate::semantic::label::{
     CitationRef, ColorDef, ColorDefKind, GlossaryDef, GlossaryDefKind, LabelDef, LabelRef,
-    RefCommand,
+    LabelSource, RefCommand,
 };
 use crate::semantic::pkgmeta;
 use crate::semantic::{SemanticModel, Signatures};
@@ -42,7 +40,7 @@ pub fn build_with_declarations(
             if let Some(sig) = signatures.environment_at(&node)
                 && sig.label_key
                 && let Some(optional) = child::<Optional>(&node)
-                && let Some(label) = option_label(&optional)
+                && let Some(label) = option_label(&optional, LabelSource::EnvironmentOption)
             {
                 model.labels.push(label);
             }
@@ -69,6 +67,12 @@ pub fn build_with_declarations(
 
         if collect_key_command(&mut model, &command, &name, semantic_name) {
             continue;
+        } else if name == "lstinputlisting"
+            && !stringified(&command)
+            && let Some(optional) = leading_optional(&command)
+            && let Some(label) = option_label(&optional, LabelSource::ListingOption)
+        {
+            model.labels.push(label);
         } else if pkgmeta::provides_kind(&name).is_some() {
             // Package/class self-identification -- first `\Provides...` wins (a file
             // identifies itself once).
@@ -134,13 +138,9 @@ fn collect_key_command(
     let inner = match kind {
         // Only the leading bracket selects hyperref's label form. The braced
         // form takes an external target and can have greedily attached brackets.
-        KeyCommand::Reference(RefCommand::Hyperref) => command
-            .children_with_tokens()
-            .skip(1)
-            .find(|element| !is_trivia(element.kind()))
-            .and_then(NodeOrToken::into_node)
-            .and_then(Optional::cast)
-            .and_then(|optional| optional.inner()),
+        KeyCommand::Reference(RefCommand::Hyperref) => {
+            leading_optional(command).and_then(|optional| optional.inner())
+        }
         _ => nth_group_inner(command, 0),
     };
     let Some((inner_range, inner)) = inner else {
@@ -161,6 +161,7 @@ fn collect_key_command(
         match kind {
             KeyCommand::Label => model.labels.push(LabelDef {
                 name: key,
+                source: LabelSource::Explicit,
                 range: first_group_range(command),
                 key_range,
                 referenced: false,
@@ -195,23 +196,56 @@ fn collect_key_command(
     true
 }
 
-/// The final top-level `label` entry in an environment options bracket, when its
-/// value is a flat literal. Key-value processors apply repeated keys in order, so
+fn leading_optional(command: &SyntaxNode) -> Option<Optional> {
+    command
+        .children_with_tokens()
+        .skip_while(|element| element.kind() != SyntaxKind::CONTROL_WORD)
+        .skip(1)
+        .find(|element| !is_trivia(element.kind()))
+        .and_then(NodeOrToken::into_node)
+        .and_then(Optional::cast)
+}
+
+/// Each bare `\string` consumes the next token, which can itself be another
+/// `\string`. Work within the paragraph so a blank line ends the sequence.
+fn stringified(command: &SyntaxNode) -> bool {
+    let strings = std::iter::successors(command.prev_sibling_or_token(), |element| match element {
+        NodeOrToken::Node(node) => node.prev_sibling_or_token(),
+        NodeOrToken::Token(token) => token.prev_sibling_or_token(),
+    })
+    .filter(|element| !is_trivia(element.kind()))
+    .take_while(|element| {
+        element
+            .as_node()
+            .filter(|node| node.kind() == SyntaxKind::COMMAND)
+            .and_then(SyntaxNode::last_token)
+            .is_some_and(|token| {
+                token.kind() == SyntaxKind::CONTROL_WORD && token.text() == "\\string"
+            })
+    })
+    .count();
+    strings % 2 == 1
+}
+
+/// The final top-level `label` entry in an options bracket, when its value is
+/// a flat literal. Key-value processors apply repeated keys in order, so
 /// a later dynamic or empty `label` must also clear an earlier literal rather than
 /// leave a definition the source no longer proves.
-fn option_label(optional: &Optional) -> Option<LabelDef> {
+fn option_label(optional: &Optional, label_source: LabelSource) -> Option<LabelDef> {
     let syntax = optional.syntax();
     let base = usize::from(syntax.text_range().start());
     let source = syntax.text().to_string();
-    let mut entry_start = base;
+    let mut elements = syntax.children_with_tokens();
+    let open = elements.next()?.into_token()?;
+    if open.kind() != SyntaxKind::L_BRACKET {
+        return None;
+    }
+    let mut entry_start = usize::from(open.text_range().end());
     let mut close = None;
     let mut boundaries = Vec::new();
 
-    for element in syntax.children_with_tokens() {
+    for element in elements {
         match element {
-            NodeOrToken::Token(token) if token.kind() == SyntaxKind::L_BRACKET => {
-                entry_start = usize::from(token.text_range().end());
-            }
             NodeOrToken::Token(token) if token.kind() == SyntaxKind::R_BRACKET => {
                 close = Some(usize::from(token.text_range().start()));
                 break;
@@ -234,7 +268,7 @@ fn option_label(optional: &Optional) -> Option<LabelDef> {
     let close = close?;
     let mut label = None;
     for entry_end in boundaries.into_iter().chain(std::iter::once(close)) {
-        match option_label_entry(syntax, &source, base, entry_start, entry_end) {
+        match option_label_entry(syntax, &source, base, entry_start, entry_end, label_source) {
             LabelEntry::Other => {}
             LabelEntry::Unknown => label = None,
             LabelEntry::Literal(found) => label = Some(found),
@@ -260,8 +294,11 @@ fn option_label_entry(
     base: usize,
     start: usize,
     end: usize,
+    label_source: LabelSource,
 ) -> LabelEntry {
-    let Some((entry, entry_start, entry_end)) = trimmed_source(source, base, start, end) else {
+    let Some((entry, entry_start, entry_end)) =
+        trimmed_option_source(optional, source, base, start, end)
+    else {
         return LabelEntry::Other;
     };
     let equals = optional
@@ -283,10 +320,13 @@ fn option_label_entry(
             LabelEntry::Other
         };
     };
-    if source_slice(source, base, entry_start, equals).trim() != "label" {
+    if !trimmed_option_source(optional, source, base, entry_start, equals)
+        .is_some_and(|(key, _, _)| key == "label")
+    {
         return LabelEntry::Other;
     }
-    let Some((_, value_start, value_end)) = trimmed_source(source, base, equals + 1, entry_end)
+    let Some((_, value_start, value_end)) =
+        trimmed_option_source(optional, source, base, equals + 1, entry_end)
     else {
         return LabelEntry::Unknown;
     };
@@ -335,6 +375,7 @@ fn option_label_entry(
 
     LabelEntry::Literal(LabelDef {
         name,
+        source: label_source,
         range: TextRange::new(
             TextSize::from(entry_start as u32),
             TextSize::from(entry_end as u32),
@@ -348,13 +389,26 @@ fn source_slice(source: &str, base: usize, start: usize, end: usize) -> &str {
     &source[start - base..end - base]
 }
 
-/// Trim a source subrange and return its text plus absolute byte bounds.
-fn trimmed_source(
-    source: &str,
+/// Trim edge trivia while keeping the result a contiguous source span.
+fn trimmed_option_source<'a>(
+    optional: &SyntaxNode,
+    source: &'a str,
     base: usize,
     start: usize,
     end: usize,
-) -> Option<(&str, usize, usize)> {
+) -> Option<(&'a str, usize, usize)> {
+    if start >= end {
+        return None;
+    }
+    let mut content = optional
+        .children_with_tokens()
+        .filter(|element| !is_trivia(element.kind()) && element.kind() != SyntaxKind::DOC_COMMENT)
+        .map(|element| element.text_range())
+        .filter(|range| usize::from(range.start()) < end && start < usize::from(range.end()));
+    let first = content.next()?;
+    let last = content.last().unwrap_or(first);
+    let start = start.max(usize::from(first.start()));
+    let end = end.min(usize::from(last.end()));
     let segment = source_slice(source, base, start, end);
     let (trimmed, lo, hi) = trimmed_span(segment)?;
     Some((trimmed, start + lo, start + hi))
@@ -605,6 +659,42 @@ mod tests {
     }
 
     #[test]
+    fn listing_label_after_literal_opening_bracket() {
+        let src = r"\lstinputlisting[language=Python,title=Opening [,label={lst:a}]{test.py}";
+        let model = model(src);
+        assert_eq!(model.labels().len(), 1);
+        assert_eq!(&src[model.labels()[0].key_range], "lst:a");
+    }
+
+    #[test]
+    fn listing_label_after_bound_comment() {
+        let src = "% Listing for the tutorial\n\\lstinputlisting[label=lst:a]{test.py}";
+        let model = model(src);
+        assert_eq!(model.labels().len(), 1);
+        assert_eq!(&src[model.labels()[0].key_range], "lst:a");
+    }
+
+    #[test]
+    fn commented_listing_options_use_the_last_label() {
+        let src = "\\lstinputlisting[label={lst:old}, % use the new key\n\
+                   label={lst:new} % trailing comment\n\
+                   ]{test.py}";
+        let model = model(src);
+        assert_eq!(model.labels().len(), 1);
+        assert_eq!(model.labels()[0].name, "lst:new");
+        assert_eq!(&src[model.labels()[0].range], "label={lst:new}");
+    }
+
+    #[test]
+    fn stringified_listing_does_not_define_a_label() {
+        let src = r"\typeout{Use \string\lstinputlisting[label={lst:demo}]{test.py}}
+\string\string\lstinputlisting[label={lst:real}]{test.py}";
+        let model = model(src);
+        assert_eq!(model.labels().len(), 1);
+        assert_eq!(model.labels()[0].name, "lst:real");
+    }
+
+    #[test]
     fn curated_environment_options_create_labels() {
         let src = "\\begin{lstlisting}[caption={A, B}, label = { lst:one }]\n\
                    x\n\
@@ -636,7 +726,9 @@ mod tests {
              \\end{lstlisting}\n\
              \\begin{lstlisting}[label={#1}]\n\
              x\n\
-             \\end{lstlisting}\n",
+             \\end{lstlisting}\n\
+             \\lstinputlisting{test.py}[label={trailing}]\n\
+             \\lstinputlisting[other={label={nested}},label=\\dynamic]{test.py}\n",
         );
         assert!(model.labels().is_empty());
     }

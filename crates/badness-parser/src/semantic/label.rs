@@ -24,16 +24,23 @@ impl RefId {
     }
 }
 
-/// A label definition site: either `\label{key}` or a curated environment's
-/// `label=key` option.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LabelSource {
+    Explicit,
+    EnvironmentOption,
+    ListingOption,
+}
+
+/// A label definition site in a `\label{key}` command or a `label=key` option.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LabelDef {
     pub name: SmolStr,
+    pub source: LabelSource,
     /// Range of the definition for diagnostics and go-to-definition. For
     /// `\label`, this spans the control word through its key group and excludes
     /// any *second* group the greedy parser may have over-attached (`\label`'s
     /// arity is unknown at parse time; see `builder::label_range`). For an
-    /// environment option, it spans the complete `label=value` entry.
+    /// option, it spans the `label=value` entry.
     pub range: TextRange,
     /// Range of just the trimmed key text (`sec:intro` in either
     /// `\label{sec:intro}` or `label={sec:intro}`). This is the precise span a

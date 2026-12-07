@@ -13,7 +13,7 @@ use crate::lsp::document_link::comma_spans;
 use crate::semantic::completion::{PackageMeta, package_metadata};
 use crate::semantic::pkgmeta::{NeedsFormatDecl, OptionDecl, ProvidesDecl, provides_kind};
 use crate::semantic::signature::{ArgKind, CommandSig, EnvironmentSig, OutlineKind, builtin, cwl};
-use crate::semantic::{LabelContext, label_context};
+use crate::semantic::{LabelContext, LabelDef, LabelSource, label_context};
 use crate::syntax::{SyntaxKind, SyntaxToken};
 use lsp_types::{Hover, HoverContents, MarkupContent, MarkupKind};
 
@@ -680,7 +680,7 @@ fn render_label(
         .labels()
         .iter()
         .find(|label| label.name == *name)
-        .and_then(|def| label_context(root, def.key_range.start()))
+        .and_then(|def| definition_context(root, def))
         .or_else(|| {
             definers
                 .iter()
@@ -696,13 +696,21 @@ fn render_label(
                         .labels()
                         .iter()
                         .find(|label| label.name == *name)?;
-                    label_context(&snapshot.parsed_tree(file), def.key_range.start())
+                    definition_context(&snapshot.parsed_tree(file), def)
                 })
         });
 
     let aux = document.and_then(|document| document.aux_data(snapshot, resolution, build));
     let number = aux.as_ref().and_then(|aux| aux.labels.get(name.as_str()));
     render_label_markdown(context.as_ref(), number.map(String::as_str))
+}
+
+fn definition_context(root: &SyntaxNode, label: &LabelDef) -> Option<LabelContext> {
+    if label.source == LabelSource::ListingOption {
+        Some(LabelContext::Listing)
+    } else {
+        label_context(root, label.key_range.start())
+    }
 }
 
 /// The preview line, texlab-style: `Section 1.2 (Intro)`, `Figure 3: A chart`,
@@ -744,8 +752,12 @@ fn render_label_markdown(context: Option<&LabelContext>, number: Option<&str>) -
                 let _ = write!(out, " ({n})");
             }
         }
-        Some(LabelContext::Item) => {
-            out.push_str("Item");
+        Some(LabelContext::Item | LabelContext::Listing) => {
+            out.push_str(if matches!(context, Some(LabelContext::Listing)) {
+                "Listing"
+            } else {
+                "Item"
+            });
             if let Some(n) = number {
                 let _ = write!(out, " {n}");
             }
@@ -1109,6 +1121,30 @@ mod tests {
         let offset = src.rfind("eq:x").expect("eqref key");
         let md = markdown_at(&db, &path, src, offset).expect("hover for \\eqref key");
         assert_eq!(md, "Equation (3)");
+    }
+
+    #[test]
+    fn listing_ref_with_aux_shows_listing_number() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("main.tex");
+        let src = r"\documentclass{article}
+\usepackage{listings}
+\begin{document}
+\section{Tutorial}
+\lstinputlisting[caption={Example},label={lst:a}]{test.py}
+See \ref{lst:a}.
+\end{document}
+";
+        std::fs::write(&path, src).unwrap();
+        std::fs::write(dir.path().join("main.aux"), "\\newlabel{lst:a}{{1}{1}}\n").unwrap();
+        let mut db = IncrementalDatabase::default();
+        db.upsert_file(&path, src.to_string());
+
+        let offset = src.rfind("lst:a").unwrap();
+        assert_eq!(
+            markdown_at(&db, &path, src, offset).as_deref(),
+            Some("Listing 1")
+        );
     }
 
     #[test]

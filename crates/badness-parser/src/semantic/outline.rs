@@ -344,6 +344,8 @@ pub enum LabelContext {
     Equation,
     /// Inside a list environment (`enumerate`, `itemize`, ...).
     Item,
+    /// Defined by the options of an external listing.
+    Listing,
 }
 
 /// Classify the `\label` whose key sits at `offset`: the innermost classifying

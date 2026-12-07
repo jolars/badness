@@ -95,9 +95,8 @@ use crate::file_discovery::{
 };
 use crate::formatter::sentence::{SentenceLanguage, resolve_owned};
 use crate::formatter::{
-    FormatOptions, FormatStyle, SentenceOptions, declared_scope, expand_to_document_blocks,
-    format_node_range_with_signatures_sentence, format_node_with_signatures_sentence,
-    format_with_declarations_sentence,
+    FormatOptions, FormatStyle, SentenceOptions, declared_scope, format_node_selection,
+    format_node_with_signatures_sentence, format_with_declarations_sentence,
 };
 use crate::incremental::{Analysis, IncrementalDatabase, IncrementalDb, file_cite_facts};
 use crate::linter::{RuleSelection, Severity, lint_document};
@@ -4158,11 +4157,9 @@ fn run_range_format(
 /// no-op, or `None` for a refusal (parse errors), an unsupported kind, or a
 /// selection touching no block. LaTeX-only for now; BibTeX returns `None`.
 ///
-/// The whole document is formatted with an emission filter so only the in-range
-/// document-level blocks are laid out (see [`format_node_range_with_signatures`]); the
-/// formatted fragment is then diffed against the original block slice so the edits
-/// are minimal. Shares [`compute_format`]'s salsa fast-path / reparse-fallback
-/// shape.
+/// The formatter expands the selection to document blocks and returns their
+/// replacement. Diffing that replacement against the original slice produces
+/// minimal edits. Shares [`compute_format`]'s salsa fast-path and reparse fallback.
 #[allow(clippy::too_many_arguments)]
 fn compute_range_format(
     snapshot: &Analysis,
@@ -4247,16 +4244,18 @@ fn range_edits_for_root(
     external: &SignatureDb,
     sentence: SentenceOptions<'_>,
 ) -> Option<Vec<TextEdit>> {
-    let block_range = expand_to_document_blocks(root, sel)?;
-    let fragment =
-        format_node_range_with_signatures_sentence(root, style, external, block_range, sentence)
-            .ok()?;
-    let base = usize::from(block_range.start());
-    let end = usize::from(block_range.end());
-    if fragment == text[base..end] {
+    let replacement = format_node_selection(root, style, external, sel, sentence).ok()??;
+    let base = usize::from(replacement.range.start());
+    let end = usize::from(replacement.range.end());
+    if replacement.text == text[base..end] {
         return Some(Vec::new());
     }
-    Some(diff_to_edits(idx, text, block_range, &fragment))
+    Some(diff_to_edits(
+        idx,
+        text,
+        replacement.range,
+        &replacement.text,
+    ))
 }
 
 /// On-type-format the buffer behind a [`WorkerJob::OnTypeFormat`] on the read pool

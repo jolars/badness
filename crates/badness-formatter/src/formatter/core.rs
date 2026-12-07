@@ -221,8 +221,36 @@ pub fn format_node_with_signatures_sentence(
     Ok(formatted)
 }
 
-/// Format document blocks overlapping `range`. Use
-/// [`expand_to_document_blocks`] to find the corresponding replacement span.
+/// A replacement for a selection expanded to formatter-owned block boundaries.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RangeReplacement {
+    /// The byte span in the original document to replace.
+    pub range: TextRange,
+    /// The formatted text for that span.
+    pub text: String,
+}
+
+/// Format the document blocks touched by `selection` in an already-parsed root.
+///
+/// Returns `Ok(None)` when the selection touches no block. Apply the result to
+/// its returned span, which can extend beyond the selection. As with
+/// [`format_node`], callers must check parse diagnostics before calling.
+pub fn format_node_selection(
+    root: &SyntaxNode,
+    style: impl Into<FormatOptions>,
+    external: &SignatureDb,
+    selection: TextRange,
+    sentence: SentenceOptions<'_>,
+) -> Result<Option<RangeReplacement>, FormatError> {
+    let Some(range) = expand_to_document_blocks(root, selection) else {
+        return Ok(None);
+    };
+    let text = format_node_range_with_signatures_sentence(root, style, external, range, sentence)?;
+    Ok(Some(RangeReplacement { range, text }))
+}
+
+/// Format document blocks overlapping an already expanded `range`. Use
+/// [`format_node_selection`] to format a raw selection and get its replacement span.
 ///
 /// Scan the complete document for local signatures and expl3 regions so
 /// the selected blocks agree with a full format. Trim trailing whitespace

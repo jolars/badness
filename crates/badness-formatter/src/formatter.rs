@@ -13,9 +13,9 @@ pub mod style;
 
 pub use colspec::column_count;
 pub use core::{
-    FormatError, declared_scope, expand_to_document_blocks, format, format_node,
+    FormatError, RangeReplacement, declared_scope, expand_to_document_blocks, format, format_node,
     format_node_range_with_signatures, format_node_range_with_signatures_sentence,
-    format_node_with_signatures, format_node_with_signatures_sentence,
+    format_node_selection, format_node_with_signatures, format_node_with_signatures_sentence,
     format_with_declarations_sentence, format_with_style, format_with_style_flavored,
     format_with_style_flavored_sentence, format_with_style_flavored_with_signatures,
 };

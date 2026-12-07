@@ -10,10 +10,11 @@ use std::path::{Path, PathBuf};
 use badness_formatter::declarations::{Declarations, ResolvedDeclarations};
 use badness_formatter::formatter::{
     FormatError, FormatStyle, ItemIndent, LineEnding, MathWrap, SentenceOptions, WrapMode, format,
-    format_node_range_with_signatures, format_with_declarations_sentence, format_with_style,
-    format_with_style_flavored, format_with_style_flavored_sentence, perturb,
+    format_node_range_with_signatures, format_node_selection, format_with_declarations_sentence,
+    format_with_style, format_with_style_flavored, format_with_style_flavored_sentence, perturb,
 };
 use badness_formatter::parser::{LatexFlavor, LexConfig, parse, parse_with_flavor, reconstruct};
+use badness_formatter::rowan::{TextRange, TextSize};
 use badness_formatter::semantic::SignatureDb;
 use badness_formatter::syntax::SyntaxKind;
 
@@ -4906,15 +4907,19 @@ fn range_format_document_body_block_excludes_siblings() {
         })
         .expect("the selected paragraph");
 
-    let fragment = format_node_range_with_signatures(
+    let start = selected.text_range().start();
+    let replacement = format_node_selection(
         &root,
         style,
         &SignatureDb::default(),
-        selected.text_range(),
+        TextRange::new(start, start + TextSize::new(1)),
+        SentenceOptions::default(),
     )
-    .expect("formats");
+    .expect("formats")
+    .expect("selection touches a paragraph");
 
-    assert_eq!(fragment, "Selected paragraph.");
+    assert_eq!(replacement.range, selected.text_range());
+    assert_eq!(replacement.text, "Selected paragraph.");
 
     let frame = root
         .descendants()

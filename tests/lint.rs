@@ -6,16 +6,16 @@
 
 use std::path::{Path, PathBuf};
 
-use badness::file_discovery::file_kind_or_tex;
-use badness::linter::{Severity, lint_document};
-use badness::parser::{parse, parse_with_flavor, reconstruct};
-use badness::project::labels::{document_label_names, document_ref_names, is_document_root};
-use badness::project::{
+use badness_dev::file_discovery::file_kind_or_tex;
+use badness_dev::linter::{Severity, lint_document};
+use badness_dev::parser::{parse, parse_with_flavor, reconstruct};
+use badness_dev::project::labels::{document_label_names, document_ref_names, is_document_root};
+use badness_dev::project::{
     EquationRangeFacts, FileFacts, IncludeGraph, ResolvedLabels, ResolvedPackageOptions,
     collect_include_edge_keys, package_option_facts,
 };
-use badness::semantic::SemanticModel;
-use badness::syntax::SyntaxNode;
+use badness_dev::semantic::SemanticModel;
+use badness_dev::syntax::SyntaxNode;
 
 /// Lint `src` through the public driver, as the CLI does.
 fn lint(src: &str) -> Vec<(&'static str, Severity)> {
@@ -96,11 +96,9 @@ fn extra_math_linebreak_fixes_require_opt_in_and_preserve_trivia() {
         .map(|d| d.fix.expect("extra math linebreaks have a removal fix"))
         .collect();
     assert_eq!(fixes.len(), 2);
-    assert!(
-        fixes
-            .iter()
-            .all(|fix| { fix.applicability == badness::linter::diagnostic::Applicability::Unsafe })
-    );
+    assert!(fixes.iter().all(|fix| {
+        fix.applicability == badness_dev::linter::diagnostic::Applicability::Unsafe
+    }));
     assert_eq!(apply_fixes(src, &fixes, false).output, src);
 
     let expected = "\\begin{align}\r\n  α &= b \\\\ % first\r\n  \\intertext{hello} % extra\r\n  c &= d  % final\r\n\\end{align}\r\n";
@@ -224,7 +222,7 @@ fn lint_project(files: &[(&str, &str)]) -> Vec<(String, &'static str, String)> {
 
 /// Like [`lint_project`], but keeps the whole [`Diagnostic`] (so callers can
 /// inspect `related` secondary locations), each paired with its owning file.
-fn lint_project_full(files: &[(&str, &str)]) -> Vec<(String, badness::linter::Diagnostic)> {
+fn lint_project_full(files: &[(&str, &str)]) -> Vec<(String, badness_dev::linter::Diagnostic)> {
     let parsed: Vec<(PathBuf, SyntaxNode, SemanticModel)> = files
         .iter()
         .map(|(path, src)| {
@@ -276,7 +274,7 @@ fn rules_only(findings: &[(String, &'static str, String)]) -> Vec<&'static str> 
 /// exactly as the CLI's `run_lint` assembles cross-file citation resolution.
 /// Returns the rule ids of every finding for the `.tex` file (`doc.tex`).
 fn lint_with_bib(tex: &str, bibs: &[(&str, &str)]) -> Vec<&'static str> {
-    use badness::project::{CiteFileFacts, ResolvedCitations, collect_bib_resource_targets};
+    use badness_dev::project::{CiteFileFacts, ResolvedCitations, collect_bib_resource_targets};
     use smol_str::SmolStr;
     use std::collections::HashMap;
 
@@ -288,7 +286,7 @@ fn lint_with_bib(tex: &str, bibs: &[(&str, &str)]) -> Vec<&'static str> {
         .iter()
         .map(|(path, src)| {
             let bib_model =
-                badness::bib::semantic::Model::build(&badness::bib::parse(src).syntax());
+                badness_dev::bib::semantic::Model::build(&badness_dev::bib::parse(src).syntax());
             (
                 PathBuf::from(path),
                 bib_model.entries().iter().map(|e| e.key.clone()).collect(),
@@ -1295,10 +1293,10 @@ fn unreferenced_label_is_silent_for_a_bare_fragment() {
 // Autofixes (`lint --fix`). The engine and the `dollar-display-math` swap.
 // ---------------------------------------------------------------------------
 
-use badness::declarations::ResolvedDeclarations;
-use badness::formatter::{FormatStyle, format_with_style};
-use badness::linter::{apply_fixes, check_document};
-use badness::parser::LatexFlavor;
+use badness_dev::declarations::ResolvedDeclarations;
+use badness_dev::formatter::{FormatStyle, format_with_style};
+use badness_dev::linter::{apply_fixes, check_document};
+use badness_dev::parser::LatexFlavor;
 
 /// Apply every available fix (including unsafe) to `text` at a fixpoint, exactly
 /// as the CLI's `fix_file` does, and return the rewritten text.

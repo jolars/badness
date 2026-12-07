@@ -5,9 +5,9 @@
 
 use std::fs;
 
-use badness::declarations::ResolvedDeclarations;
-use badness::formatter::{FormatStyle, format_file_with_packages, format_with_style_flavored};
-use badness::parser::LatexFlavor;
+use badness_dev::declarations::ResolvedDeclarations;
+use badness_dev::formatter::{FormatStyle, format_file_with_packages, format_with_style_flavored};
+use badness_dev::parser::LatexFlavor;
 
 const DOC: &str = "\\usepackage{mypkg}\n\\begin{myenv}\n{x}\nbody text here\n\\end{myenv}\n";
 

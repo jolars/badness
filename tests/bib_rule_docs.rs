@@ -8,10 +8,10 @@
 //! generator (`examples/docgen.rs`) writes the same `render_reference_page`
 //! output to the documentation source tree.
 
-use badness::bib::linter::docs::{
+use badness_dev::bib::linter::docs::{
     demo_diagnostics, explain_rule, render_reference_page, render_rule_doc,
 };
-use badness::bib::linter::{ALL_BIB_RULE_IDS, all_rules};
+use badness_dev::bib::linter::{ALL_BIB_RULE_IDS, all_rules};
 
 /// Pin the rendered section for every bib rule. Any change to a rule's
 /// diagnostic or fix that alters its page fails here before the docs go stale.

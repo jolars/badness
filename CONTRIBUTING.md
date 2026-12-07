@@ -8,8 +8,10 @@ rules and parser features.
 ## Getting set up
 
 Badness is a Rust workspace (edition 2024). The root package, `badness`,
-contains the CLI, language server, and linter. The publishable `badness-parser`
-and `badness-formatter` library crates live under `crates/`. The toolchain is
+ships the CLI, language server, and linter in one executable. The published
+`badness-parser` and `badness-formatter` library crates live under `crates/`.
+The unpublished `badness-dev` crate gives integration tests, benchmarks, and
+the rule reference generator access to the binary's modules. The toolchain is
 pinned by `rust-toolchain.toml`, so a stable `rustup` install picks up the right
 version automatically. The published crates support Rust 1.89 and newer; CI
 checks that compatibility floor separately from the pinned development
@@ -103,8 +105,7 @@ Where things live:
   pipeline, and the `data/` signature artifacts.
 - `crates/badness-formatter`—the layout engine and the `.bib` formatter.
 - `crates/badness-wasm`—the wasm shim powering the docs playground.
-- `src/`—the CLI, LSP, linter, and project layers, plus shim modules
-  re-exporting the member crates at their old paths.
+- `src/`—the CLI, LSP, linter, and project layers.
 
 Both library crates must keep building for `wasm32-unknown-unknown`, so nothing
 in them may touch the filesystem, threads, or processes. A CI job guards this.

@@ -2,9 +2,9 @@
 
 use std::path::Path;
 
-use badness::declarations::ResolvedDeclarations;
-use badness::file_discovery::file_kind_or_tex;
-use badness::linter::{Diagnostic, Severity, check_document};
+use badness_dev::declarations::ResolvedDeclarations;
+use badness_dev::file_discovery::file_kind_or_tex;
+use badness_dev::linter::{Diagnostic, Severity, check_document};
 
 fn findings_at(source: &str, path: &str) -> Vec<Diagnostic> {
     let path = Path::new(path);

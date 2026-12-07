@@ -2,8 +2,8 @@
 //! metadata.
 //!
 //! Run with `cargo run --example docgen`. It renders the same markdown the
-//! snapshot tests pin ([`badness::linter::docs::render_reference_page`] and
-//! [`badness::bib::linter::docs::render_reference_page`]) and writes it to the
+//! snapshot tests pin ([`badness_dev::linter::docs::render_reference_page`] and
+//! [`badness_dev::bib::linter::docs::render_reference_page`]) and writes it to the
 //! documentation source tree. Living as an `examples/` target (not a `[[bin]]`) keeps
 //! badness a single, publishable crate.
 
@@ -14,11 +14,11 @@ use std::path::Path;
 fn main() -> io::Result<()> {
     write_if_changed(
         Path::new("docs/src/reference/linter-rules.md"),
-        &badness::linter::docs::render_reference_page(),
+        &badness_dev::linter::docs::render_reference_page(),
     )?;
     write_if_changed(
         Path::new("docs/src/reference/bib-linter-rules.md"),
-        &badness::bib::linter::docs::render_reference_page(),
+        &badness_dev::bib::linter::docs::render_reference_page(),
     )
 }
 

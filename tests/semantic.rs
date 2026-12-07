@@ -1,8 +1,8 @@
 //! Test when Salsa reuses, reruns, or preserves the value of the semantic
 //! model across file edits.
 
-use badness::incremental::{IncrementalDatabase, QueryKind, SourceFile};
-use badness::semantic::{RefCommand, SemanticModel};
+use badness_dev::incremental::{IncrementalDatabase, QueryKind, SourceFile};
+use badness_dev::semantic::{RefCommand, SemanticModel};
 
 /// How many times `semantic_model` actually ran, per the query log.
 fn model_count(db: &IncrementalDatabase) -> usize {

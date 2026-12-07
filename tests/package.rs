@@ -10,11 +10,11 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use badness::incremental::{
+use badness_dev::incremental::{
     IncrementalDatabase, QueryKind, QueryLogEntry, SourceFile, scope_signatures,
 };
-use badness::linter::lint_document;
-use badness::project::{PackageKind, package_graph, resolved_package_options};
+use badness_dev::linter::lint_document;
+use badness_dev::project::{PackageKind, package_graph, resolved_package_options};
 
 fn count_by_kind(entries: &[QueryLogEntry]) -> HashMap<QueryKind, usize> {
     let mut counts = HashMap::new();
@@ -173,7 +173,7 @@ fn scope_signatures_prefers_sty_over_dtx() {
 
 #[test]
 fn expl3_completion_scope_backdates_without_changing_signatures() {
-    use badness::incremental::scope_expl3_symbols;
+    use badness_dev::incremental::scope_expl3_symbols;
     let (mut db, main, pkg) = main_pkg(
         "\\usepackage{mypkg}\nhello\n",
         "\\ExplSyntaxOn\n\\cs_new:Nn \\pkg_demo:n {#1}\n",
@@ -251,7 +251,7 @@ fn unknown_option_fires_through_the_salsa_path() {
     );
     let resolved = resolved_package_options(&db);
     let root = db.parsed_tree(main);
-    let model = badness::semantic::SemanticModel::build(&root);
+    let model = badness_dev::semantic::SemanticModel::build(&root);
     let findings = lint_document(&fpath(&db, main), &root, &model, None, None, Some(resolved));
     assert!(
         findings.iter().any(|d| d.rule == "unknown-option"),

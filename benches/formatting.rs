@@ -11,8 +11,8 @@
 //! - `BADNESS_BENCH_ITERATIONS` sets the iterations for either of those modes.
 //! - `BADNESS_BENCH_OUTPUT_JSON` sets the path for a machine-readable report.
 
-use badness::formatter::{FormatStyle, format_node, format_with_style_flavored};
-use badness::parser::{LatexFlavor, parse_with_flavor};
+use badness_dev::formatter::{FormatStyle, format_node, format_with_style_flavored};
+use badness_dev::parser::{LatexFlavor, parse_with_flavor};
 use serde::Serialize;
 use std::env;
 use std::fs;
@@ -170,10 +170,10 @@ fn paragraph_scaling(iterations: usize) -> Vec<BenchmarkResult> {
 /// The CWL data is built into the binary as a perfect hash map.
 fn report_signature_db_init() {
     let start = Instant::now();
-    black_box(badness::semantic::signature::builtin());
+    black_box(badness_dev::semantic::signature::builtin());
     let builtin = start.elapsed();
     let start = Instant::now();
-    black_box(badness::semantic::signature::cwl());
+    black_box(badness_dev::semantic::signature::cwl());
     let cwl = start.elapsed();
     println!(
         "\none-time signature-DB init (startup floor, paid once per process):\n  \

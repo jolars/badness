@@ -3,12 +3,13 @@
   "version": 1,
   "include-commit-authors": true,
   "release-type": "rust",
-  "allow-stable-major": true,
   "release-reference-comments": "best-effort",
   "packages": {
     ".": {
+      "allow-stable-major": true,
       "exclude-paths": [
         "editors",
+        "crates/badness-dev",
         "crates/badness-parser",
         "crates/badness-formatter",
         "crates/badness-wasm"
@@ -34,6 +35,7 @@
     "crates/badness-parser": {},
     "crates/badness-formatter": {},
     "editors/code": {
+      "allow-stable-major": true,
       "release-type": "node",
       "package-name": "badness-code",
       "follows": [

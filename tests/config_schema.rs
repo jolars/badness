@@ -10,7 +10,7 @@
 use std::fs;
 use std::path::Path;
 
-use badness::config::Config;
+use badness_dev::config::Config;
 use jsonschema::Validator;
 use schemars::generate::SchemaSettings;
 use schemars::transform::RestrictFormats;

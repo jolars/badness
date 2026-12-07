@@ -6,7 +6,7 @@ use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
-use badness::formatter::{FormatStyle, WrapMode, format_with_style};
+use badness_dev::formatter::{FormatStyle, WrapMode, format_with_style};
 use crossbeam_channel::{Receiver, unbounded};
 use lsp_server::{Message, Notification, Request};
 use serde_json::{Value, json};

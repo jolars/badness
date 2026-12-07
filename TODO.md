@@ -15,13 +15,11 @@ Status: `[ ]` todo · `[~]` in progress · `[x]` done
 
 ### Before tagging Badness 1.0.0
 
-- [ ] **Make the root package binary-only.** Keep the CLI, LSP, and shared
-  implementation in the package, and adapt integration tests, benchmarks, and
-  documentation generation that currently import `badness::`. Point Rust
-  embedders at `badness-parser` and `badness-formatter`. A future in-process Rust
-  lint API can start with text, options, and owned diagnostics behind a small
-  interface. Scope Versionary's `allow-stable-major` to the root package so each
-  engine crate can reach 1.0 on its own schedule.
+- [x] **Make the root package binary-only.** The CLI, LSP, and linter ship in
+  one executable. The unpublished `badness-dev` crate supports integration
+  tests, benchmarks, and rule reference generation. Rust embedders use
+  `badness-parser` and `badness-formatter`. Versionary's `allow-stable-major`
+  applies to the CLI and its companion VS Code extension.
 - [ ] **Define CLI exit codes and fix JSON lint output.** Use `0` for clean runs,
   `1` for lint findings or formatting differences, and `2` for failures to
   complete the command. Keep the existing JSON array, byte offsets, and fix

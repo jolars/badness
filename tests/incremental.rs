@@ -4,11 +4,11 @@
 
 use std::path::Path;
 
-use badness::declarations::{Declarations, ResolvedDeclarations};
-use badness::incremental::{IncrementalDatabase, IncrementalDb, QueryKind};
-use badness::parser::Edit;
-use badness::syntax::SyntaxKind;
-use badness::text::PositionEncoding;
+use badness_dev::declarations::{Declarations, ResolvedDeclarations};
+use badness_dev::incremental::{IncrementalDatabase, IncrementalDb, QueryKind};
+use badness_dev::parser::Edit;
+use badness_dev::syntax::SyntaxKind;
+use badness_dev::text::PositionEncoding;
 
 #[test]
 fn file_buffers_share_indexes_and_refresh_only_for_their_text() {
@@ -93,7 +93,7 @@ fn doc_assoc_count(db: &IncrementalDatabase) -> usize {
 
 fn scanned_commands(
     db: &IncrementalDatabase,
-    file: badness::incremental::SourceFile,
+    file: badness_dev::incremental::SourceFile,
 ) -> Vec<String> {
     let mut names: Vec<String> = db
         .document_signatures(file)
@@ -463,7 +463,7 @@ const MYCODE_VERBATIM: &str = "[environments.mycode]\nlike = 'lstlisting'\n";
 /// known to be verbatim.
 const MYCODE_DOC: &str = "\\begin{mycode}\n\\bad{x}\n\\end{mycode}\n";
 
-fn has_verbatim_body(db: &IncrementalDatabase, file: badness::incremental::SourceFile) -> bool {
+fn has_verbatim_body(db: &IncrementalDatabase, file: badness_dev::incremental::SourceFile) -> bool {
     db.parsed_tree(file)
         .descendants_with_tokens()
         .any(|el| el.kind() == SyntaxKind::VERBATIM_BODY)
@@ -649,7 +649,7 @@ fn the_reparse_base_holds_a_lossless_tree() {
     db.parsed_tree(file);
 
     let base = db.reparse_prev(file).expect("a base");
-    let from_base = badness::syntax::SyntaxNode::new_root(base.green.clone());
+    let from_base = badness_dev::syntax::SyntaxNode::new_root(base.green.clone());
     assert_eq!(from_base.to_string(), source);
     assert_eq!(db.parsed_tree(file).to_string(), source);
 }
@@ -677,9 +677,9 @@ fn an_unread_edit_chain_stays_bounded() {
 /// offsets reproduce the same text when the reparser replays them.
 #[test]
 fn the_language_server_write_phase_stages_the_transform_out_of_the_base() {
-    use badness::lsp::apply_content_changes;
-    use badness::parser::apply_edits;
-    use badness::text::{PositionEncoding, TextBuffer};
+    use badness_dev::lsp::apply_content_changes;
+    use badness_dev::parser::apply_edits;
+    use badness_dev::text::{PositionEncoding, TextBuffer};
     use lsp_types::{Position, Range, TextDocumentContentChangeEvent};
 
     let source = "\\section{Hi}\n\nbody $x^2$\n";

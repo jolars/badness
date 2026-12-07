@@ -5,8 +5,8 @@
 
 use std::path::Path;
 
-use badness::bib::format;
-use badness::bib::linter::{Severity, apply_fixes, check_document};
+use badness_dev::bib::format;
+use badness_dev::bib::linter::{Severity, apply_fixes, check_document};
 
 /// Lint `src` through the public bib driver, returning `(rule, severity)` per
 /// finding in driver order (sorted by byte position).

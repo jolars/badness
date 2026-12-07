@@ -32,9 +32,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use badness::incremental::{IncrementalDatabase, IncrementalDb};
-use badness::lsp::apply_content_changes;
-use badness::text::{PositionEncoding, TextBuffer};
+use badness_dev::incremental::{IncrementalDatabase, IncrementalDb};
+use badness_dev::lsp::apply_content_changes;
+use badness_dev::text::{PositionEncoding, TextBuffer};
 use lsp_types::{Position, Range, TextDocumentContentChangeEvent};
 use serde::Serialize;
 
@@ -43,7 +43,7 @@ mod sites;
 use sites::{DOCUMENTS, Site, check_corpus, check_site_pin, load_document, prepare};
 
 /// The encoding an LSP client negotiates by default, and so the one the live
-/// buffer's [`LineIndex`](badness::text::LineIndex) is built in.
+/// buffer's [`LineIndex`](badness_dev::text::LineIndex) is built in.
 const UTF16: PositionEncoding = PositionEncoding::Utf16;
 
 fn handoff(live: &TextBuffer) -> Arc<str> {

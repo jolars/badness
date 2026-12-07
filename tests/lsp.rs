@@ -8,7 +8,7 @@ mod config;
 
 use std::time::Duration;
 
-use badness::formatter::{FormatStyle, format_with_style};
+use badness_dev::formatter::{FormatStyle, format_with_style};
 use lsp_server::{Connection, Message, Notification, Request, RequestId, Response, ResponseError};
 
 trait ResponseExt {
@@ -118,7 +118,7 @@ fn start_server_with_capabilities(
     capabilities: ClientCapabilities,
 ) -> (Connection, std::thread::JoinHandle<()>) {
     let (server, client) = Connection::memory();
-    let server_thread = std::thread::spawn(move || badness::lsp::serve(server).unwrap());
+    let server_thread = std::thread::spawn(move || badness_dev::lsp::serve(server).unwrap());
 
     let params = InitializeParams {
         initialization_options: init_options,
@@ -300,7 +300,7 @@ fn assert_server_capabilities(init: &InitializeResult) {
 /// client is served diagnostics pull-only -- the server suppresses `publishDiagnostics`.
 fn start_server_pull() -> (Connection, std::thread::JoinHandle<()>) {
     let (server, client) = Connection::memory();
-    let server_thread = std::thread::spawn(move || badness::lsp::serve(server).unwrap());
+    let server_thread = std::thread::spawn(move || badness_dev::lsp::serve(server).unwrap());
 
     let params = InitializeParams {
         capabilities: ClientCapabilities {
@@ -1609,7 +1609,7 @@ fn lsp_bib_diagnostics_formatting_and_symbols() {
     assert_eq!(resp.id, RequestId::from(2));
     let edits: Vec<TextEdit> = serde_json::from_value(resp.result().unwrap()).unwrap();
     assert_eq!(edits.len(), 1, "expected one whole-document edit");
-    let expected = badness::bib::format_with_style(
+    let expected = badness_dev::bib::format_with_style(
         doc,
         FormatStyle {
             line_width: 80,
@@ -3738,7 +3738,7 @@ fn rename(
 /// Apply a single file's `TextEdit`s to `text` and return the result. Edits are
 /// applied last-to-first so earlier byte offsets stay valid.
 fn apply_edits(text: &str, edits: &[TextEdit]) -> String {
-    let index = badness::text::LineIndex::new(text);
+    let index = badness_dev::text::LineIndex::new(text);
     let mut spans: Vec<(usize, usize, &str)> = edits
         .iter()
         .map(|edit| {
@@ -3802,7 +3802,7 @@ fn start_file_rename_server_in_workspaces(
     utf8: bool,
 ) -> (Connection, std::thread::JoinHandle<()>) {
     let (server, client) = Connection::memory();
-    let thread = std::thread::spawn(move || badness::lsp::serve(server).unwrap());
+    let thread = std::thread::spawn(move || badness_dev::lsp::serve(server).unwrap());
     // Neovim advertises resource operations without documentChanges.
     send_request(
         &client,
@@ -6247,7 +6247,7 @@ fn lsp_citation_rename_refreshes_cached_positions_after_edits() {
             did_change_full(&client, &main_uri, 2, &text);
             did_open(&client, &bib_uri, 1, &bibliography);
         }
-        let idx = badness::text::LineIndex::new(&text);
+        let idx = badness_dev::text::LineIndex::new(&text);
         let (line, character) = idx.position(text.find("{key}").unwrap() + 1);
         let changes = rename(
             &client,
@@ -6582,7 +6582,7 @@ fn lsp_push_client_still_receives_pushes() {
 /// request; capture and ack it, returning its [`RegistrationParams`].
 fn start_server_watching() -> (Connection, std::thread::JoinHandle<()>, RegistrationParams) {
     let (server, client) = Connection::memory();
-    let server_thread = std::thread::spawn(move || badness::lsp::serve(server).unwrap());
+    let server_thread = std::thread::spawn(move || badness_dev::lsp::serve(server).unwrap());
 
     let params = InitializeParams {
         capabilities: ClientCapabilities {
@@ -7138,7 +7138,7 @@ fn lsp_watched_change_for_open_buffer_is_ignored() {
 #[test]
 fn lsp_negotiates_utf8_position_encoding() {
     let (server, client) = Connection::memory();
-    let server_thread = std::thread::spawn(move || badness::lsp::serve(server).unwrap());
+    let server_thread = std::thread::spawn(move || badness_dev::lsp::serve(server).unwrap());
 
     let params = InitializeParams {
         capabilities: ClientCapabilities {
@@ -7912,7 +7912,7 @@ fn start_server_show_document(
     roots: &[&std::path::Path],
 ) -> (Connection, std::thread::JoinHandle<()>) {
     let (server, client) = Connection::memory();
-    let server_thread = std::thread::spawn(move || badness::lsp::serve(server).unwrap());
+    let server_thread = std::thread::spawn(move || badness_dev::lsp::serve(server).unwrap());
 
     // `window.showDocument` and `workspaceFolders` are both read straight off the
     // raw `initialize` JSON by the server, so build the params as JSON rather
@@ -8016,7 +8016,9 @@ fn inverse_search_reveals_the_position_via_show_document() {
     // off-thread: this test is both ends of the IPC at once.
     let viewer = {
         let (ipc_dir, main_path) = (ipc_dir.clone(), main_path.clone());
-        std::thread::spawn(move || badness::ipc::send_inverse_search_in(&ipc_dir, &main_path, 3, 0))
+        std::thread::spawn(move || {
+            badness_dev::ipc::send_inverse_search_in(&ipc_dir, &main_path, 3, 0)
+        })
     };
 
     let params = recv_show_document(&client);
@@ -8050,10 +8052,10 @@ fn inverse_search_declines_a_file_outside_the_workspace() {
     // decline, so the viewer-side command can report that nobody owns it rather
     // than have this server answer for a project it knows nothing about.
     let stranger = dir.path().join("elsewhere.tex");
-    let err = badness::ipc::send_inverse_search_in(&ipc_dir, &stranger, 1, 0)
+    let err = badness_dev::ipc::send_inverse_search_in(&ipc_dir, &stranger, 1, 0)
         .expect_err("no server owns this file");
     assert!(
-        matches!(err, badness::ipc::IpcError::NoServerForFile(_)),
+        matches!(err, badness_dev::ipc::IpcError::NoServerForFile(_)),
         "{err:?}"
     );
 
@@ -8070,9 +8072,13 @@ fn a_client_without_show_document_support_never_advertises() {
         "forwardSearch": { "ipcDir": ipc_dir.display().to_string() }
     })));
 
-    let err = badness::ipc::send_inverse_search_in(&ipc_dir, &dir.path().join("main.tex"), 1, 0)
-        .expect_err("nothing should be listening");
-    assert!(matches!(err, badness::ipc::IpcError::NoServer), "{err:?}");
+    let err =
+        badness_dev::ipc::send_inverse_search_in(&ipc_dir, &dir.path().join("main.tex"), 1, 0)
+            .expect_err("nothing should be listening");
+    assert!(
+        matches!(err, badness_dev::ipc::IpcError::NoServer),
+        "{err:?}"
+    );
 
     shutdown(&client, server_thread);
 }

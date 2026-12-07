@@ -1,49 +1,52 @@
 //! The `badness` command-line interface.
 //!
 //! Man pages, shell completions, and the markdown CLI reference are generated
-//! from the [`badness::cli`] definitions by `build.rs` (via `clap_mangen` /
+//! from the [`crate::cli`] definitions by `build.rs` (via `clap_mangen` /
 //! `clap_complete` / `clapdown`).
+
+mod cli;
+include!("modules.rs");
 
 use std::io::{BufWriter, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use badness::config::{Config, ConfigSource};
-use badness::declarations::ResolvedDeclarations;
-use badness::file_discovery::{
+use crate::config::{Config, ConfigSource};
+use crate::declarations::ResolvedDeclarations;
+use crate::file_discovery::{
     ExcludeFilter, FileDiscoveryError, FileKind, SUPPORTED_FILE_EXTENSIONS, collect_lint_files,
     file_kind_or_tex,
 };
-use badness::formatter::perturb::{
+use crate::formatter::perturb::{
     ConvergenceError, DEFAULT_SINGLE_FLIP_SAMPLES, check_trivia_convergence, nontrivia_content,
     survey_trivia_invariance,
 };
-use badness::formatter::{
+use crate::formatter::{
     ChangedFile, FormatStyle, ItemIndent, LineEnding, MathWrap, SentenceOptions, WrapMode,
     check_paths_with_style, format_file_with_packages_sentence, format_with_declarations_sentence,
 };
-use badness::incremental::normalize_path;
-use badness::linter::{
+use crate::incremental::normalize_path;
+use crate::linter::{
     Diagnostic, Fix, OutputMode, RuleSelection, apply_fixes, apply_fixes_multi,
     check_document_fixable, lint_document, render_findings,
 };
-use badness::project::include::collect_include_edges_with;
-use badness::project::scopes::{DocumentRoot, DocumentScopes};
+use crate::project::include::collect_include_edges_with;
+use crate::project::scopes::{DocumentRoot, DocumentScopes};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use badness::cli::{
+use crate::cli::{
     Cli, ColorChoice, Command, DebugChecksArg, DebugCommand, ItemIndentArg, LineEndingArg,
     LintOutput, MathWrapArg, WrapArg,
 };
-use badness::parser::{LexConfig, parse_with_declarations, parse_with_flavor};
-use badness::project::labels::{document_label_names, document_ref_names};
-use badness::project::{
+use crate::parser::{LexConfig, parse_with_declarations, parse_with_flavor};
+use crate::project::labels::{document_label_names, document_ref_names};
+use crate::project::{
     BibTarget, CiteFileFacts, EquationRangeFacts, FileFacts, IncludeGraph, PackageOptionFacts,
     ResolvedCitations, ResolvedLabels, ResolvedPackageOptions, collect_bib_resource_targets,
     package_option_facts,
 };
-use badness::semantic::SemanticModel;
-use badness::syntax::SyntaxNode;
+use crate::semantic::SemanticModel;
+use crate::syntax::SyntaxNode;
 use clap::error::ErrorKind;
 use clap::{CommandFactory, Parser};
 use rayon::prelude::*;
@@ -51,10 +54,7 @@ use rowan::{GreenNode, NodeOrToken};
 use similar::{Algorithm, ChangeTag, TextDiff};
 use smol_str::SmolStr;
 
-/// Lower the CLI [`WrapArg`] to the formatter's [`WrapMode`]. Kept as a free
-/// function (not a `From` impl) because the orphan rule forbids implementing a
-/// foreign trait for a foreign type in the binary crate, now that both types
-/// live in the library.
+/// Lower the CLI [`WrapArg`] to the formatter's [`WrapMode`].
 fn wrap_mode(arg: WrapArg) -> WrapMode {
     match arg {
         WrapArg::Reflow => WrapMode::Reflow,
@@ -74,8 +74,7 @@ fn item_indent_mode(arg: ItemIndentArg) -> ItemIndent {
     }
 }
 
-/// Lower the CLI [`LintOutput`] to the renderer's [`OutputMode`] (same
-/// orphan-rule story as [`wrap_mode`]).
+/// Lower the CLI [`LintOutput`] to the renderer's [`OutputMode`].
 fn lint_output_mode(arg: LintOutput) -> OutputMode {
     match arg {
         LintOutput::Pretty => OutputMode::Pretty,
@@ -84,8 +83,7 @@ fn lint_output_mode(arg: LintOutput) -> OutputMode {
     }
 }
 
-/// Lower the CLI [`MathWrapArg`] to the formatter's [`MathWrap`] (same orphan-rule
-/// story as [`wrap_mode`]).
+/// Lower the CLI [`MathWrapArg`] to the formatter's [`MathWrap`].
 fn math_wrap_mode(arg: MathWrapArg) -> MathWrap {
     match arg {
         MathWrapArg::Auto => MathWrap::Auto,
@@ -95,8 +93,7 @@ fn math_wrap_mode(arg: MathWrapArg) -> MathWrap {
     }
 }
 
-/// Lower the CLI [`LineEndingArg`] to the formatter's [`LineEnding`] (same
-/// orphan-rule story as [`wrap_mode`]).
+/// Lower the CLI [`LineEndingArg`] to the formatter's [`LineEnding`].
 fn line_ending_mode(arg: LineEndingArg) -> LineEnding {
     match arg {
         LineEndingArg::Auto => LineEnding::Auto,
@@ -472,8 +469,8 @@ fn run_inverse_search(
     let path = input.canonicalize().unwrap_or_else(|_| input.to_path_buf());
     let dir = ipc_dir
         .map(Path::to_path_buf)
-        .unwrap_or_else(badness::ipc::ipc_dir);
-    match badness::ipc::send_inverse_search_in(&dir, &path, line, character) {
+        .unwrap_or_else(crate::ipc::ipc_dir);
+    match crate::ipc::send_inverse_search_in(&dir, &path, line, character) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             eprintln!("badness: {err}");
@@ -488,7 +485,7 @@ fn run_init(force: bool) -> ExitCode {
         Ok(anchor) => anchor,
         Err(code) => return code,
     };
-    let path = anchor.join(badness::config::CONFIG_FILE_NAME);
+    let path = anchor.join(crate::config::CONFIG_FILE_NAME);
     if path.exists() && !force {
         eprintln!(
             "badness: {} already exists; pass --force to overwrite",
@@ -510,7 +507,7 @@ fn run_init(force: bool) -> ExitCode {
 
 /// Run the language server, mapping a startup failure to a non-zero exit.
 fn run_lsp() -> ExitCode {
-    match badness::lsp::run() {
+    match crate::lsp::run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             eprintln!("badness: language server error: {err}");
@@ -528,8 +525,8 @@ const MAX_FIX_ITERATIONS: usize = 10;
 /// two share one namespace, so at most one matches). Unknown ids exit `2` after
 /// listing every known built-in rule id across both linters.
 fn run_explain(id: &str) -> ExitCode {
-    let doc = badness::linter::docs::explain_rule(id)
-        .or_else(|| badness::bib::linter::docs::explain_rule(id));
+    let doc = crate::linter::docs::explain_rule(id)
+        .or_else(|| crate::bib::linter::docs::explain_rule(id));
     match doc {
         Some(doc) => {
             print!("{doc}");
@@ -539,7 +536,7 @@ fn run_explain(id: &str) -> ExitCode {
             eprintln!("badness: unknown lint rule `{id}`");
             eprintln!(
                 "known rules: {}",
-                badness::linter::rules::all_known_rule_ids()
+                crate::linter::rules::all_known_rule_ids()
                     .collect::<Vec<_>>()
                     .join(", ")
             );
@@ -599,13 +596,13 @@ fn analyze_source(
         FileKind::Bib => {
             // Build the model once: it yields both the lint diagnostics and the
             // cite keys this `.bib` contributes to the citation resolver.
-            let parsed = badness::bib::parse(content);
+            let parsed = crate::bib::parse(content);
             let mut diagnostics: Vec<Diagnostic> = parsed
                 .errors
                 .iter()
                 .map(|err| Diagnostic {
                     rule: "parse",
-                    severity: badness::linter::Severity::Error,
+                    severity: crate::linter::Severity::Error,
                     path: path.to_path_buf(),
                     start: err.start,
                     end: err.end,
@@ -615,9 +612,9 @@ fn analyze_source(
                 })
                 .collect();
             let root = parsed.syntax();
-            let model = badness::bib::semantic::Model::build(&root);
+            let model = crate::bib::semantic::Model::build(&root);
             let keys = model.entries().iter().map(|e| e.key.clone()).collect();
-            diagnostics.extend(badness::bib::linter::lint_document(path, &root, &model));
+            diagnostics.extend(crate::bib::linter::lint_document(path, &root, &model));
             FileAnalysis::Bib {
                 diagnostics,
                 path: path.to_path_buf(),
@@ -708,7 +705,7 @@ fn supplemental_bibliographies(
                 continue;
             }
             let Some(actual) =
-                badness::project::bibliography::resolve_bibliography_file(&requested, base_dir)
+                crate::project::bibliography::resolve_bibliography_file(&requested, base_dir)
             else {
                 continue;
             };
@@ -978,8 +975,8 @@ fn collect_project_diagnostics_with_bibliographies(
         }
     }
     for (path, content) in &supplemental.sources {
-        let parsed = badness::bib::parse(content);
-        let model = badness::bib::semantic::Model::build(&parsed.syntax());
+        let parsed = crate::bib::parse(content);
+        let model = crate::bib::semantic::Model::build(&parsed.syntax());
         bib_keys.insert(
             path.clone(),
             model
@@ -1166,7 +1163,7 @@ fn fix_file(
                 // reporting pass).
                 check_document_fixable(path, &content, kind.lex_config(), declared)
             }
-            FileKind::Bib => badness::bib::linter::check_document(path, &content),
+            FileKind::Bib => crate::bib::linter::check_document(path, &content),
         };
         let fixes: Vec<_> = diagnostics
             .into_iter()
@@ -1316,7 +1313,7 @@ fn debug_parse_error_count(
         return 0;
     }
     match kind {
-        FileKind::Bib => badness::bib::parse(content).errors.len(),
+        FileKind::Bib => crate::bib::parse(content).errors.len(),
         _ => parse_with_declarations(content, kind.lex_config(), declared)
             .errors
             .len(),
@@ -1342,7 +1339,7 @@ fn debug_assert_fixes_preserved(
     }
     let (reconstructed, errors_after) = match kind {
         FileKind::Bib => {
-            let parsed = badness::bib::parse(content);
+            let parsed = crate::bib::parse(content);
             (parsed.syntax().to_string(), parsed.errors.len())
         }
         _ => {
@@ -1717,7 +1714,7 @@ fn run_format_stdin(
             format_with_declarations_sentence(&input, style, kind.lex_config(), sentence, declared)
                 .map_err(|e| e.to_string())
         }
-        FileKind::Bib => badness::bib::format_with_style(&input, style).map_err(|e| e.to_string()),
+        FileKind::Bib => crate::bib::format_with_style(&input, style).map_err(|e| e.to_string()),
     };
     match formatted {
         Ok(formatted) => {
@@ -1809,7 +1806,7 @@ fn run_format_paths(
                 )
                 .map_err(|e| e.to_string()),
                 FileKind::Bib => {
-                    badness::bib::format_with_style(&content, style).map_err(|e| e.to_string())
+                    crate::bib::format_with_style(&content, style).map_err(|e| e.to_string())
                 }
             };
             match formatted {
@@ -1886,7 +1883,7 @@ fn comment_sequence(text: &str, config: LexConfig) -> String {
         .syntax()
         .descendants_with_tokens()
         .filter_map(|element| element.into_token())
-        .filter(|token| token.kind() == badness::syntax::SyntaxKind::COMMENT)
+        .filter(|token| token.kind() == crate::syntax::SyntaxKind::COMMENT)
         .map(|token| token.text().trim_end().to_string())
         .collect::<Vec<_>>()
         .join("\n")
@@ -2137,7 +2134,7 @@ fn run_debug_checks_for_file(
 
     if matches!(checks, DebugChecksArg::Losslessness | DebugChecksArg::All) {
         let reconstructed = match kind {
-            FileKind::Bib => badness::bib::parse(content).syntax().to_string(),
+            FileKind::Bib => crate::bib::parse(content).syntax().to_string(),
             _ => parse_with_flavor(content, kind.lex_config())
                 .syntax()
                 .to_string(),
@@ -2157,9 +2154,7 @@ fn run_debug_checks_for_file(
         let mut style = style;
         style.wrap = wrap_override.unwrap_or_default();
         let fmt = |input: &str| match kind {
-            FileKind::Bib => {
-                badness::bib::format_with_style(input, style).map_err(|e| e.to_string())
-            }
+            FileKind::Bib => crate::bib::format_with_style(input, style).map_err(|e| e.to_string()),
             _ => format_file_with_packages_sentence(
                 input,
                 path,
@@ -2463,7 +2458,7 @@ fn run_debug_format(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use badness::linter::Edit;
+    use crate::linter::Edit;
 
     #[test]
     fn color_choice_overrides_ignore_the_terminal() {

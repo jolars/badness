@@ -58,7 +58,7 @@ documents.
 
 ## The crates
 
-The Cargo workspace contains four crates. The root crate, `badness`, owns the
+The root package, `badness`, builds the executable and owns the
 CLI, linter, language server, configuration, and project discovery. It handles
 filesystem access and passes resolved inputs to the libraries.
 
@@ -68,6 +68,9 @@ wrappers, and semantic models. Its `data/` directory holds signature data, which
 provides the layout engine and both formatters. `badness-wasm` is an unpublished
 wasm-bindgen wrapper that powers the [playground](/playground/).
 
+The unpublished `badness-dev` crate compiles the binary's shared modules for
+integration tests, benchmarks, and rule reference generation.
+
 Both library crates build for `wasm32-unknown-unknown`, so their runtime code
 cannot use the filesystem, threads, or child processes. The formatter also runs
 in the [dprint plugin](https://github.com/jolars/dprint-plugin-badness). The
@@ -75,9 +78,8 @@ plugin uses an empty runtime signature database, whereas the CLI can supply
 signatures scanned from neighboring `.sty` and `.cls` files. This accounts for
 an intentional difference between the two formatting entry points.
 
-The root crate re-exports the libraries through modules such as `src/parser.rs`
-to preserve existing import paths. Its `formatter` and `semantic` modules also
-provide the disk-backed entry points that cannot live in the libraries.
+The executable's `formatter` and `semantic` modules also provide disk-backed
+entry points for the CLI and LSP.
 
 ## The BibTeX side
 

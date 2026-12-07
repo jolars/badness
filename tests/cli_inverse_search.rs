@@ -55,12 +55,12 @@ fn unlinks_a_stale_advertisement() {
     let ipc_dir = dir.path().join("ipc");
     std::fs::create_dir_all(&ipc_dir).unwrap();
     let stale = ipc_dir.join("999999.json");
-    let advertisement = badness::ipc::Advertisement {
+    let advertisement = badness_dev::ipc::Advertisement {
         pid: 999_999,
         transport: if cfg!(unix) {
-            badness::ipc::Transport::Unix
+            badness_dev::ipc::Transport::Unix
         } else {
-            badness::ipc::Transport::Tcp
+            badness_dev::ipc::Transport::Tcp
         },
         address: if cfg!(unix) {
             ipc_dir.join("999999.sock").display().to_string()

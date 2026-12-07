@@ -1,9 +1,7 @@
-//! Badness is a formatter, linter, and language server for LaTeX, built
-//! on a lossless rowan CST.
+// Shared by the binary and the development library target.
 
 pub mod ast;
 pub mod bib;
-pub mod cli;
 pub mod completion;
 pub mod config;
 pub mod declarations;

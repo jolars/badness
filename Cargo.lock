@@ -109,6 +109,7 @@ name = "badness"
 version = "0.32.0"
 dependencies = [
  "annotate-snippets",
+ "badness-dev",
  "badness-formatter",
  "badness-parser",
  "clap",
@@ -133,6 +134,32 @@ dependencies = [
  "serde_json",
  "similar 3.2.1",
  "similar-asserts",
+ "smol_str",
+ "tempfile",
+ "toml",
+]
+
+[[package]]
+name = "badness-dev"
+version = "0.0.0"
+dependencies = [
+ "annotate-snippets",
+ "badness-formatter",
+ "badness-parser",
+ "crossbeam-channel",
+ "dirs 7.0.0",
+ "ignore",
+ "log",
+ "lsp-server",
+ "lsp-types",
+ "memchr",
+ "rayon",
+ "rowan 0.17.0",
+ "rustix",
+ "salsa",
+ "schemars",
+ "serde",
+ "serde_json",
  "smol_str",
  "tempfile",
  "toml",

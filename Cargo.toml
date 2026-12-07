@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "crates/badness-dev",
     "crates/badness-parser",
     "crates/badness-formatter",
     "crates/badness-wasm",
@@ -13,6 +14,26 @@ license = "MIT"
 repository = "https://github.com/jolars/badness"
 authors = ["Johan Larsson <johan@jolars.co>"]
 
+[workspace.dependencies]
+annotate-snippets = "0.12.16"
+crossbeam-channel = "0.5.16"
+dirs = "7.0.0"
+ignore = "0.4.26"
+log = { version = "0.4.32", features = ["release_max_level_info"] }
+lsp-server = "0.10.0"
+lsp-types = "0.97.0"
+memchr = "2.8.3"
+rayon = "1.10.0"
+rowan = "0.17.0"
+rustix = { version = "1.1.6", features = ["fs"] }
+salsa = "0.28.5"
+schemars = "1.2.1"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.151"
+smol_str = "0.3.2"
+tempfile = "3.27.0"
+toml = "1.1.4"
+
 [package]
 name = "badness"
 version = "0.32.0"
@@ -25,6 +46,7 @@ repository.workspace = true
 homepage = "https://badness.dev/"
 documentation = "https://badness.dev"
 authors.workspace = true
+autolib = false
 include = ["/src/**/*", "/build.rs", "/README.md", "/LICENSE"]
 keywords = ["latex", "language-server", "formatter", "linter"]
 categories = [
@@ -39,39 +61,36 @@ categories = [
 # explicitly below.
 autobenches = false
 
-[lib]
-name = "badness"
-
 [[bin]]
 name = "badness"
 path = "src/main.rs"
 
 [dependencies]
-annotate-snippets = "0.12.16"
+annotate-snippets.workspace = true
 badness-formatter = { path = "crates/badness-formatter", version = "0.15.0" }
 badness-parser = { path = "crates/badness-parser", version = "0.15.0", features = [
     "schema",
 ] }
 clap = { version = "4.5.51", features = ["derive"] }
-crossbeam-channel = "0.5.16"
-dirs = "7.0.0"
-ignore = "0.4.26"
-log = { version = "0.4.32", features = ["release_max_level_info"] }
-lsp-server = "0.10.0"
-lsp-types = "0.97.0"
-memchr = "2.8.3"
-rayon = "1.10.0"
-rowan = "0.17.0"
-salsa = "0.28.5"
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.151"
-schemars = "1.2.1"
+crossbeam-channel.workspace = true
+dirs.workspace = true
+ignore.workspace = true
+log.workspace = true
+lsp-server.workspace = true
+lsp-types.workspace = true
+memchr.workspace = true
+rayon.workspace = true
+rowan.workspace = true
+salsa.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 similar = { version = "3.1.1", features = ["text"] }
-smol_str = "0.3.2"
-toml = "1.1.4"
+smol_str.workspace = true
+toml.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
-rustix = { version = "1.1.6", features = ["fs"] }
+rustix.workspace = true
 
 [build-dependencies]
 clap = { version = "4.5.51", features = ["derive"] }
@@ -162,7 +181,8 @@ lto = "thin"
 strip = "symbols"
 
 [dev-dependencies]
+badness-dev = { path = "crates/badness-dev" }
 insta = "1.47.2"
 jsonschema = { version = "0.61.2", default-features = false }
 similar-asserts = "2.0.0"
-tempfile = "3.27.0"
+tempfile.workspace = true

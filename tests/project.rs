@@ -9,8 +9,8 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use badness::incremental::{IncrementalDatabase, QueryKind, QueryLogEntry, SourceFile};
-use badness::project::{IncludeKind, project_graph, resolved_citations, resolved_labels};
+use badness_dev::incremental::{IncrementalDatabase, QueryKind, QueryLogEntry, SourceFile};
+use badness_dev::project::{IncludeKind, project_graph, resolved_citations, resolved_labels};
 
 fn count_by_kind(entries: &[QueryLogEntry]) -> HashMap<QueryKind, usize> {
     let mut counts = HashMap::new();

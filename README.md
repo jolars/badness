@@ -149,6 +149,11 @@ complete workflow, dprint setup, and using Badness inside Panache code blocks.
 See <https://badness.dev/> for the full documentation, including a user guide,
 reference, and developer guide.
 
+To embed Badness in Rust, use [`badness-parser`](https://docs.rs/badness-parser)
+for LaTeX and BibTeX parsing or
+[`badness-formatter`](https://docs.rs/badness-formatter) for formatting. The
+`badness` package installs the command-line executable.
+
 ## Citation
 
 If you use Badness in your research, please cite the release you used. Select

@@ -9,10 +9,10 @@
 
 use std::path::Path;
 
-use badness::linter::docs::{
+use badness_dev::linter::docs::{
     demo_diagnostics_with, explain_rule, render_reference_page, render_rule_doc,
 };
-use badness::linter::rules::{ALL_RULE_IDS, RETIRED_RULE_IDS, all_rules};
+use badness_dev::linter::rules::{ALL_RULE_IDS, RETIRED_RULE_IDS, all_rules};
 
 /// Pin the rendered section for every rule. Any change to a rule's diagnostic or
 /// fix that alters its page fails here before the docs go stale.

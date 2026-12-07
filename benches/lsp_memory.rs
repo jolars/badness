@@ -118,7 +118,7 @@ struct Client {
 impl Client {
     fn start() -> Self {
         let (server, connection) = Connection::memory();
-        let thread = std::thread::spawn(move || badness::lsp::serve(server).unwrap());
+        let thread = std::thread::spawn(move || badness_dev::lsp::serve(server).unwrap());
         let mut client = Self {
             connection,
             server: Some(thread),

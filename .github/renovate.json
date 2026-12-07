@@ -1,0 +1,89 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", "schedule:weekly"],
+  "enabledManagers": ["cargo", "github-actions", "npm"],
+  "includePaths": [
+    ".github/**",
+    "Cargo.toml",
+    "crates/*/Cargo.toml",
+    "docs/doc-utils/Cargo.toml",
+    "editors/code/package.json",
+    "npm/badness/package.json",
+    "docs/package.json"
+  ],
+  "platformAutomerge": false,
+  "automergeType": "pr",
+  "automergeStrategy": "squash",
+  "rebaseWhen": "automerging",
+  "prConcurrentLimit": 3,
+  "semanticCommits": "enabled",
+  "semanticCommitType": "chore",
+  "vulnerabilityAlerts": {
+    "enabled": false
+  },
+  "packageRules": [
+    {
+      "matchManagers": ["github-actions"],
+      "semanticCommitType": "ci"
+    },
+    {
+      "matchManagers": ["github-actions"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "matchIsBreaking": false,
+      "groupName": "GitHub Actions dependencies"
+    },
+    {
+      "matchManagers": ["cargo"],
+      "matchFileNames": ["Cargo.toml", "crates/*/Cargo.toml"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "matchIsBreaking": false,
+      "groupName": "Cargo dependencies"
+    },
+    {
+      "matchManagers": ["cargo"],
+      "matchFileNames": ["docs/doc-utils/Cargo.toml"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "matchIsBreaking": false,
+      "groupName": "Documentation tool dependencies"
+    },
+    {
+      "matchManagers": ["npm"],
+      "matchFileNames": ["editors/code/package.json"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "matchIsBreaking": false,
+      "groupName": "VS Code extension dependencies"
+    },
+    {
+      "matchManagers": ["npm"],
+      "matchFileNames": ["npm/badness/package.json"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "matchIsBreaking": false,
+      "groupName": "npm CLI dependencies"
+    },
+    {
+      "matchManagers": ["npm"],
+      "matchFileNames": ["docs/package.json"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "matchIsBreaking": false,
+      "groupName": "Documentation npm dependencies"
+    },
+    {
+      "matchUpdateTypes": ["minor", "patch"],
+      "matchIsBreaking": false,
+      "automerge": true,
+      "assignees": ["jolars"],
+      "assignAutomerge": false
+    },
+    {
+      "matchIsBreaking": true,
+      "dependencyDashboardApproval": true
+    },
+    {
+      "description": "Keep the VS Code types aligned with the oldest supported VS Code API.",
+      "matchManagers": ["npm"],
+      "matchFileNames": ["editors/code/package.json"],
+      "matchPackageNames": ["@types/vscode"],
+      "enabled": false
+    }
+  ]
+}

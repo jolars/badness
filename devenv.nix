@@ -44,6 +44,31 @@
 
     texlive = {
       enable = true;
+      packages = [
+        "algorithm2e"
+        "algorithmicx"
+        "algorithms"
+        "els-cas-templates"
+        "enumitem"
+        "footmisc"
+        "ifoddpage"
+        "makecell"
+        "moreverb"
+        "multirow"
+        "mwe"
+        "ninecolors"
+        "pgfplots"
+        "relsize"
+        "siunitx"
+        "stix"
+        "sttools"
+        "tabularray"
+        "tasks"
+        "translations"
+        "wrapfig"
+        "xstring"
+        "xypic"
+      ];
     };
 
     javascript = {

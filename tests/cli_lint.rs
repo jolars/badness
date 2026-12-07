@@ -519,8 +519,10 @@ fn json_read_failure_takes_precedence_over_findings() {
     assert!(String::from_utf8_lossy(&output.stderr).contains("cannot read"));
 }
 
+// The fixture needs a filesystem that accepts non-UTF-8 filenames. The
+// macOS CI filesystem rejects these bytes when creating the file.
 #[test]
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 fn json_rejects_unrepresentable_filenames() {
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;

@@ -33,13 +33,6 @@ Status: `[ ]` todo · `[~]` in progress · `[x]` done
   policy that preserves structural safety and replaces the cleveref-specific
   exceptions. Align explicit width bounds across the CLI, TOML, and editor
   settings, and check the dprint integration against the same bounds.
-- [ ] **Document the compatibility promise and test it.** Cover command names,
-  flags, streams, exit codes, JSON fields, config keys and precedence, lint IDs
-  and suppression directives, and documented editor settings and custom LSP
-  requests such as `textDocument/forwardSearch`. State that formatter layout
-  and lint findings can evolve and that `badness parse` prints a debugging
-  view. Reuse the existing CLI, config schema, and LSP integration tests to
-  check these contracts.
 
 ### Before the engine crates reach 1.0
 

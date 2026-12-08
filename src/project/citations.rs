@@ -15,20 +15,20 @@
 //! `undefined-ref`'s gate.
 //!
 
-use super::scopes::{DocumentScopes, document_scopes};
+use super::scopes::{DocumentScopes, TrackedDocumentScope, TrackedDocumentScopes, document_scopes};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use smol_str::SmolStr;
 
 use crate::bib::semantic::Model as BibModel;
 use crate::file_discovery::FileKind;
 use crate::incremental::{
-    BibliographyAliasesInput, IncrementalDb, QueryKind, QueryLogEntry, file_cite_facts,
+    BibliographyAliasesInput, IncrementalDb, QueryKind, QueryLogEntry, SourceFile, file_cite_facts,
     file_cite_names,
 };
-use crate::project::graph::IncludeGraph;
+use crate::project::graph::{IncludeGraph, workspace_project};
 use crate::project::include::BibTarget;
 
 /// The distinct cite keys defined in a `.bib` `model`, sorted and deduped - the
@@ -54,38 +54,72 @@ pub struct CiteFileFacts {
     pub is_document_root: bool,
 }
 
-/// Bibliography facts within one document scope.
-#[derive(Debug, Default)]
-struct Component {
-    /// The cite keys available in this namespace (lowercased for case-insensitive
-    /// matching, as BibTeX folds key case).
-    keys: HashSet<SmolStr>,
-    /// The analyzed `.bib` files this namespace draws keys from, sorted and deduped.
-    /// Unlike [`keys`](Self::keys) (existence only), this carries provenance so
-    /// go-to-definition can locate the entry behind a cite key. Parallel to
-    /// [`labels::ResolvedLabels`](crate::project::labels)'s per-name `defs`.
-    bib_paths: Vec<PathBuf>,
-    /// Whether the include graph is closed *and* every bibliography resource
-    /// resolved to an analyzed `.bib`. Only then is "cited but undefined"
-    /// trustworthy.
+/// Bibliography resources within one document scope, independent of their keys.
+#[derive(Debug, Default, PartialEq, Eq, salsa::SalsaValue)]
+struct Bibliographies {
+    paths: Vec<PathBuf>,
     closed: bool,
-    /// Whether any member has a `\nocite{*}` wildcard.
     wildcard: bool,
 }
 
-/// The resolved cross-file citation model over a set of analyzed `.tex` files and
-/// the `.bib` key sets they reference.
+impl Bibliographies {
+    fn add<'a>(
+        &mut self,
+        targets: &[BibTarget],
+        nocite_all: bool,
+        mut resolve: impl FnMut(&Path) -> Option<&'a Path>,
+    ) {
+        self.wildcard |= nocite_all;
+        for target in targets {
+            if let BibTarget::Path(path) = target
+                && let Some(path) = resolve(path)
+            {
+                self.paths.push(path.to_path_buf());
+            } else {
+                // A dynamic or unanalyzed resource may define more keys.
+                self.closed = false;
+            }
+        }
+    }
+
+    fn sort_paths(&mut self) {
+        self.paths.sort_unstable();
+        self.paths.dedup();
+    }
+}
+
+fn citation_keys<'a>(keys: impl Iterator<Item = &'a SmolStr>) -> HashSet<SmolStr> {
+    keys.map(|key| SmolStr::from(key.to_lowercase())).collect()
+}
+
+fn bibliography_scopes<'a>(
+    resources: impl Iterator<Item = &'a Bibliographies>,
+) -> HashMap<PathBuf, Vec<usize>> {
+    let mut scopes = HashMap::<_, Vec<usize>>::new();
+    for (id, resource) in resources.enumerate() {
+        for path in &resource.paths {
+            scopes.entry(path.clone()).or_default().push(id);
+        }
+    }
+    scopes
+}
+
+#[derive(Debug, Default)]
+struct Component {
+    keys: HashSet<SmolStr>,
+    resources: Bibliographies,
+}
+
+/// Cross-file citation facts for one-shot linting.
 #[derive(Debug, Default)]
 pub struct ResolvedCitations {
     pub scopes: Arc<DocumentScopes>,
     components: Vec<Component>,
+    citing_scopes: OnceLock<HashMap<PathBuf, Vec<usize>>>,
 }
 
 impl ResolvedCitations {
-    /// Resolve citations for `files`, partitioned by the inclusion `graph`, with
-    /// `bib_keys` mapping each analyzed `.bib` path to its cite keys.
-    ///
-    /// Pure and deterministic (components assigned in sorted-path order).
+    /// Resolve citations for the supplied LaTeX files and bibliography keys.
     pub fn build(
         files: &[CiteFileFacts],
         graph: &IncludeGraph,
@@ -94,10 +128,8 @@ impl ResolvedCitations {
         Self::build_with_aliases(files, graph, bib_keys, &HashMap::new())
     }
 
-    /// Resolve citations with an explicit mapping from the project-local path a
-    /// document names to the actual file found through BibTeX's search path.
-    /// Keeping this mapping as data preserves the pure resolver and lets
-    /// navigation retain the real bibliography path.
+    /// Resolve citations with an explicit mapping from written resource paths to
+    /// the actual files found through BibTeX's search path.
     pub fn build_with_aliases(
         files: &[CiteFileFacts],
         graph: &IncludeGraph,
@@ -127,57 +159,83 @@ impl ResolvedCitations {
             .scopes
             .iter()
             .map(|scope| Component {
-                closed: scope.closed,
+                resources: Bibliographies {
+                    closed: scope.closed,
+                    ..Bibliographies::default()
+                },
                 ..Component::default()
             })
             .collect();
         for facts in files {
             for &id in scopes.containing(&facts.path) {
-                let comp = &mut components[id];
-                comp.wildcard |= facts.nocite_all;
-                for target in &facts.bib_targets {
-                    match target {
-                        BibTarget::Dynamic => comp.closed = false,
-                        BibTarget::Path(path) => {
-                            let resolved_path = bib_keys
-                                .contains_key(path)
-                                .then_some(path)
-                                .or_else(|| bib_aliases.get(path));
-                            match resolved_path.and_then(|path| bib_keys.get_key_value(path)) {
-                                Some(keys) => {
-                                    let (path, keys) = keys;
-                                    comp.keys.extend(
-                                        keys.iter().map(|k| SmolStr::from(k.to_lowercase())),
-                                    );
-                                    // Record the analyzed `.bib` so go-to-def can search it.
-                                    comp.bib_paths.push(path.clone());
-                                }
-                                // A `.bib` we never analyzed: the real key set may be larger.
-                                None => comp.closed = false,
-                            }
-                        }
-                    }
-                }
+                components[id]
+                    .resources
+                    .add(&facts.bib_targets, facts.nocite_all, |path| {
+                        bib_keys
+                            .get_key_value(path)
+                            .or_else(|| bib_keys.get_key_value(bib_aliases.get(path)?))
+                            .map(|(path, _)| path.as_path())
+                    });
             }
         }
-
-        // A `.bib` reached from several members lands in `bib_paths` once per
-        // reference; collapse to a stable, deduped set (mirrors the label resolver's
-        // per-name `definers` sort/dedup).
-        for comp in &mut components {
-            comp.bib_paths.sort_unstable();
-            comp.bib_paths.dedup();
+        for component in &mut components {
+            component.resources.sort_paths();
+            component.keys = citation_keys(
+                component
+                    .resources
+                    .paths
+                    .iter()
+                    .flat_map(|path| &bib_keys[path]),
+            );
         }
+        Self {
+            scopes,
+            components,
+            citing_scopes: OnceLock::new(),
+        }
+    }
+}
 
-        Self { scopes, components }
+impl CitationResolution for ResolvedCitations {
+    fn scopes(&self) -> &Arc<DocumentScopes> {
+        &self.scopes
     }
 
-    pub fn bib_paths_in(&self, id: usize) -> &[PathBuf] {
-        &self.components[id].bib_paths
+    fn bib_paths_in(&self, id: usize) -> &[PathBuf] {
+        &self.components[id].resources.paths
     }
 
-    pub fn bib_definers(&self, file: &Path) -> Vec<PathBuf> {
-        self.scopes
+    fn bib_scopes(&self, bib_path: &Path) -> &[usize] {
+        self.citing_scopes
+            .get_or_init(|| bibliography_scopes(self.components.iter().map(|comp| &comp.resources)))
+            .get(bib_path)
+            .map_or(&[], Vec::as_slice)
+    }
+
+    fn contains_folded_key(&self, id: usize, key: &str) -> bool {
+        self.components[id].keys.contains(key)
+    }
+
+    fn is_scope_closed(&self, id: usize) -> bool {
+        self.components[id].resources.closed
+    }
+
+    fn wildcard_in(&self, id: usize) -> bool {
+        self.components[id].resources.wildcard
+    }
+}
+
+/// Cross-file citation facts shared by the batch and incremental resolvers.
+pub trait CitationResolution {
+    fn scopes(&self) -> &Arc<DocumentScopes>;
+    fn bib_paths_in(&self, id: usize) -> &[PathBuf];
+    fn bib_scopes(&self, bib_path: &Path) -> &[usize];
+    fn contains_folded_key(&self, id: usize, key: &str) -> bool;
+    fn is_scope_closed(&self, id: usize) -> bool;
+    fn wildcard_in(&self, id: usize) -> bool;
+
+    fn bib_definers(&self, file: &Path) -> Vec<PathBuf> {
+        self.scopes()
             .containing(file)
             .iter()
             .flat_map(|&id| self.bib_paths_in(id))
@@ -187,122 +245,158 @@ impl ResolvedCitations {
             .collect()
     }
 
-    pub fn namespace_members(&self, file: &Path) -> Vec<&Path> {
-        self.scopes
-            .members(self.scopes.containing(file).iter().copied())
+    fn namespace_members(&self, file: &Path) -> Vec<&Path> {
+        let scopes = self.scopes();
+        scopes.members(scopes.containing(file).iter().copied())
     }
 
-    pub fn bib_scopes<'a>(&'a self, bib_path: &'a Path) -> impl Iterator<Item = usize> + 'a {
-        self.components
-            .iter()
-            .enumerate()
-            .filter_map(move |(id, component)| {
-                component
-                    .bib_paths
-                    .iter()
-                    .any(|path| path == bib_path)
-                    .then_some(id)
-            })
+    fn bib_citers(&self, bib_path: &Path) -> Vec<&Path> {
+        self.scopes()
+            .members(self.bib_scopes(bib_path).iter().copied())
     }
 
-    pub fn bib_citers(&self, bib_path: &Path) -> Vec<&Path> {
-        self.scopes.members(self.bib_scopes(bib_path))
-    }
-
-    pub fn is_defined(&self, file: &Path, key: &str) -> bool {
+    fn is_defined(&self, file: &Path, key: &str) -> bool {
         let key = key.to_lowercase();
-        self.scopes
+        self.scopes()
             .containing(file)
             .iter()
             .any(|&id| self.contains_folded_key(id, &key))
     }
 
-    pub(crate) fn contains_folded_key(&self, id: usize, key: &str) -> bool {
-        self.components[id].keys.contains(key)
-    }
-
-    pub fn is_scope_closed(&self, id: usize) -> bool {
-        self.components[id].closed
-    }
-
-    pub fn is_closed(&self, file: &Path) -> bool {
-        let ids = self.scopes.containing(file);
+    fn is_closed(&self, file: &Path) -> bool {
+        let ids = self.scopes().containing(file);
         !ids.is_empty() && ids.iter().all(|&id| self.is_scope_closed(id))
     }
 
-    pub fn is_root_component(&self, file: &Path) -> bool {
-        self.scopes
+    fn is_root_component(&self, file: &Path) -> bool {
+        let scopes = self.scopes();
+        scopes
             .containing(file)
             .iter()
-            .any(|&id| self.scopes.scopes[id].root.is_some())
+            .any(|&id| scopes.scopes[id].root.is_some())
     }
 
-    pub fn has_wildcard_nocite(&self, file: &Path) -> bool {
-        self.scopes
+    fn has_wildcard_nocite(&self, file: &Path) -> bool {
+        self.scopes()
             .containing(file)
             .iter()
-            .any(|&id| self.components[id].wildcard)
+            .any(|&id| self.wildcard_in(id))
     }
 }
 
-/// The cross-file citation resolution for `project`, built from the per-file
-/// [`file_cite_names`] (the `.bib` cite-key firewall), [`file_cite_facts`] (the
-/// `.tex` resource/wildcard firewall), and the [`crate::project::project_graph`].
-///
-/// `no_eq` + `unsafe(non_salsa_values)` for the same reason as
-/// [`resolved_labels`](crate::project::resolved_labels): [`ResolvedCitations`]
-/// holds `HashMap`s/`HashSet`s (not `Eq`/`salsa::SalsaValue`) and is a pure function
-/// of the backdated [`Project`] plus the backdated per-file facts, so it carries no
-/// salsa references. The firewall pays off here: a prose or `\cite` edit leaves
-/// `file_cite_names`, `file_cite_facts`, `file_is_document_root`, and
-/// `include_edges` all backdated, so neither [`crate::project::project_graph`] nor this query
-/// re-executes.
-#[salsa::tracked(returns(ref), no_eq, unsafe(non_salsa_values))]
-pub fn resolved_citations(db: &dyn IncrementalDb) -> ResolvedCitations {
-    db.record_query(QueryLogEntry {
-        kind: QueryKind::ResolvedCitations,
-        file: None,
-    });
+struct ScopedCitations<'db> {
+    db: &'db dyn IncrementalDb,
+    scopes: &'db TrackedDocumentScopes<'db>,
+}
 
-    let project = crate::project::workspace_project(db);
-    let mut cite_facts: Vec<CiteFileFacts> = Vec::new();
-    // Cite keys per analyzed `.bib` path, feeding [`ResolvedCitations::build`].
-    let mut bib_keys: HashMap<PathBuf, Vec<SmolStr>> = HashMap::new();
-    for member in &project.members {
-        match member.kind {
-            FileKind::Tex
-            | FileKind::CodeTex
-            | FileKind::Sty
-            | FileKind::Cls
-            | FileKind::Dtx
-            | FileKind::Ins => {
-                let facts = file_cite_facts(db, member.file);
-                cite_facts.push(CiteFileFacts {
-                    path: member.path.clone(),
-                    bib_targets: facts.bib_targets.clone(),
-                    nocite_all: facts.nocite_all,
-                    is_document_root: false,
-                });
-            }
-            FileKind::Bib => {
-                bib_keys.insert(
-                    member.path.clone(),
-                    file_cite_names(db, member.file).clone(),
-                );
-            }
-        }
+impl ScopedCitations<'_> {
+    fn bibliographies(&self, id: usize) -> &Bibliographies {
+        &scope_bibliographies(self.db, self.scopes.inputs[id]).resources
+    }
+}
+
+impl CitationResolution for ScopedCitations<'_> {
+    fn scopes(&self) -> &Arc<DocumentScopes> {
+        &self.scopes.scopes
     }
 
-    let bib_aliases = BibliographyAliasesInput::get(db)
-        .aliases(db)
+    fn bib_paths_in(&self, id: usize) -> &[PathBuf] {
+        &self.bibliographies(id).paths
+    }
+
+    fn bib_scopes(&self, bib_path: &Path) -> &[usize] {
+        citing_scopes(self.db)
+            .get(bib_path)
+            .map_or(&[], Vec::as_slice)
+    }
+
+    fn contains_folded_key(&self, id: usize, key: &str) -> bool {
+        scope_citation_keys(self.db, self.scopes.inputs[id]).contains(key)
+    }
+
+    fn is_scope_closed(&self, id: usize) -> bool {
+        self.bibliographies(id).closed
+    }
+
+    fn wildcard_in(&self, id: usize) -> bool {
+        self.bibliographies(id).wildcard
+    }
+}
+
+pub fn resolved_citations(db: &dyn IncrementalDb) -> impl CitationResolution + '_ {
+    ScopedCitations {
+        db,
+        scopes: document_scopes(db),
+    }
+}
+
+#[derive(PartialEq, Eq, salsa::SalsaValue)]
+struct ScopedBibliographies {
+    resources: Bibliographies,
+    files: Vec<SourceFile>,
+}
+
+/// Resolve analyzed bibliography paths independently of their cite-key sets.
+#[salsa::tracked(returns(ref))]
+fn scope_bibliographies<'db>(
+    db: &'db dyn IncrementalDb,
+    scope: TrackedDocumentScope<'db>,
+) -> ScopedBibliographies {
+    let project = workspace_project(db);
+    let aliases = BibliographyAliasesInput::get(db).aliases(db);
+    let bibliography = |path: &Path| {
+        project
+            .member(path)
+            .filter(|member| member.kind == FileKind::Bib)
+    };
+    let mut resources = Bibliographies {
+        closed: scope.closed(db),
+        ..Bibliographies::default()
+    };
+    for &file in scope.files(db) {
+        let facts = file_cite_facts(db, file);
+        resources.add(&facts.bib_targets, facts.nocite_all, |path| {
+            bibliography(path)
+                .or_else(|| {
+                    let index = aliases
+                        .binary_search_by(|(from, _)| from.as_path().cmp(path))
+                        .ok()?;
+                    bibliography(&aliases[index].1)
+                })
+                .map(|member| member.path.as_path())
+        });
+    }
+    resources.sort_paths();
+    let files = resources
+        .paths
         .iter()
-        .cloned()
+        .map(|path| bibliography(path).expect("analyzed bibliography").file)
         .collect();
-    ResolvedCitations::build_in_scopes(
-        &cite_facts,
-        &bib_keys,
-        &bib_aliases,
-        document_scopes(db).clone(),
+    ScopedBibliographies { resources, files }
+}
+
+/// Build keys for the bibliographies that this scope actually reaches.
+#[salsa::tracked(returns(ref), no_eq, unsafe(non_salsa_values))]
+fn scope_citation_keys<'db>(
+    db: &'db dyn IncrementalDb,
+    scope: TrackedDocumentScope<'db>,
+) -> HashSet<SmolStr> {
+    db.record_query(QueryLogEntry {
+        kind: QueryKind::ResolvedCitations,
+        file: Some(scope.anchor(db)),
+    });
+    let files = &scope_bibliographies(db, scope).files;
+    citation_keys(files.iter().flat_map(|&file| file_cite_names(db, file)))
+}
+
+/// Reverse resource edges for operations that start at a bibliography entry.
+#[salsa::tracked(returns(ref))]
+fn citing_scopes(db: &dyn IncrementalDb) -> HashMap<PathBuf, Vec<usize>> {
+    bibliography_scopes(
+        document_scopes(db)
+            .inputs
+            .iter()
+            .map(|&scope| &scope_bibliographies(db, scope).resources),
     )
 }
 

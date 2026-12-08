@@ -166,12 +166,8 @@ impl ResolvedPackageOptions {
 /// The cross-file package-option model for `project`, built from the per-file
 /// [`file_package_option_facts`] firewall.
 ///
-/// `no_eq` + `unsafe(non_salsa_values)` for the same reason as
-/// [`super::resolved_labels`]: [`ResolvedPackageOptions`] holds a `HashMap`
-/// (not `Eq`/`salsa::SalsaValue`) and is a pure function of the backdated
-/// [`Project`] plus the backdated per-file facts. A body edit that leaves a
-/// `.sty`'s option surface unchanged backdates the firewall and this query is
-/// not re-run.
+/// The result owns its data. A body edit that leaves a `.sty`'s option
+/// surface unchanged preserves the cached project options.
 #[salsa::tracked(returns(ref), no_eq, unsafe(non_salsa_values))]
 pub fn resolved_package_options(db: &dyn IncrementalDb) -> ResolvedPackageOptions {
     db.record_query(QueryLogEntry {

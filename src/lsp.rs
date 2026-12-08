@@ -106,9 +106,9 @@ use crate::linter::{RuleSelection, Severity, lint_document};
 use crate::parser::parse;
 use crate::parser::{Edit, parse_with_declarations};
 use crate::project::aux::AuxData;
-use crate::project::scopes::{DocumentScope, forward_members};
+use crate::project::scopes::{DocumentScope, DocumentScopes, forward_members};
 use crate::project::texmf::{TexmfConfig, TexmfIndex};
-use crate::project::{BibTarget, PackageGraph, ResolvedCitations, ResolvedLabels};
+use crate::project::{BibTarget, CitationResolution, LabelResolution, PackageGraph};
 use crate::semantic::{
     DefSiteKind, OutlineItem, OutlineSymbol, SemanticModel, SignatureDb, outline,
     scan_definition_sites,
@@ -3682,13 +3682,12 @@ fn analyze_tex(
     let root = snapshot.parsed_tree(file);
     let model = snapshot.semantic_model(file);
     let packages = snapshot.resolve_package_options();
-    let (resolution, citations) = snapshot.resolve_project();
     for d in lint_document(
         &lint_path,
         &root,
         model,
-        Some(resolution),
-        Some(citations),
+        Some(&snapshot.resolve_labels()),
+        Some(&snapshot.resolve_citations()),
         Some(packages),
     ) {
         if rules.is_active(d.rule) {
@@ -4039,13 +4038,12 @@ fn lint_findings(
             let root = snapshot.parsed_tree(file);
             let model = snapshot.semantic_model(file);
             let packages = snapshot.resolve_package_options();
-            let (resolution, citations) = snapshot.resolve_project();
             lint_document(
                 &lint_path,
                 &root,
                 model,
-                Some(resolution),
-                Some(citations),
+                Some(&snapshot.resolve_labels()),
+                Some(&snapshot.resolve_citations()),
                 Some(packages),
             )
         }
@@ -4552,8 +4550,7 @@ fn compute_symbols(
         )),
     };
     let aux = salsa::Cancelled::catch(AssertUnwindSafe(|| {
-        let (resolution, _) = snapshot.resolve_project();
-        document_aux(snapshot, resolution, path, build)
+        document_aux(snapshot, snapshot.document_scopes(), path, build)
     }))
     // A cancelled read degrades to the numberless outline this round.
     .unwrap_or_default();
@@ -4856,21 +4853,21 @@ fn compute_bib_document_link(
 }
 
 fn inferred_document_scope<'a>(
-    resolution: &'a ResolvedLabels,
+    scopes: &'a DocumentScopes,
     path: &Path,
 ) -> Option<&'a DocumentScope> {
-    let ids = resolution.scopes.containing(path);
-    let scopes = ids.iter().map(|&id| &resolution.scopes.scopes[id]);
-    if let Some(scope) = scopes
+    let ids = scopes.containing(path);
+    let candidates = ids.iter().map(|&id| &scopes.scopes[id]);
+    if let Some(scope) = candidates
         .clone()
         .find(|scope| scope.root.as_deref() == Some(path))
     {
         return Some(scope);
     }
-    let mut rooted = scopes.filter(|scope| scope.root.is_some());
+    let mut rooted = candidates.filter(|scope| scope.root.is_some());
     match (rooted.next(), rooted.next(), ids) {
         (Some(scope), None, _) => Some(scope),
-        (None, None, [id]) => Some(&resolution.scopes.scopes[*id]),
+        (None, None, [id]) => Some(&scopes.scopes[*id]),
         _ => None,
     }
 }
@@ -4884,7 +4881,7 @@ impl DocumentSelection<'_> {
     fn aux_data(
         &self,
         snapshot: &Analysis,
-        resolution: &ResolvedLabels,
+        scopes: &DocumentScopes,
         build: &BuildConfig,
     ) -> Option<AuxData> {
         let aux_dir = build.aux_dir.as_deref();
@@ -4905,11 +4902,9 @@ impl DocumentSelection<'_> {
             let mut wrappers = Vec::new();
             while let Some(child) = pending.pop() {
                 for parent in graph.source_callers(child) {
-                    let ids = resolution.scopes.containing(parent);
+                    let ids = scopes.containing(parent);
                     if ids.is_empty()
-                        || ids
-                            .iter()
-                            .any(|&id| resolution.scopes.scopes[id].root.is_some())
+                        || ids.iter().any(|&id| scopes.scopes[id].root.is_some())
                         || !seen.insert(parent)
                     {
                         continue;
@@ -4951,16 +4946,15 @@ impl DocumentSelection<'_> {
 
 fn document_selection<'a>(
     snapshot: &Analysis,
-    resolution: &'a ResolvedLabels,
+    scopes: &'a DocumentScopes,
     path: &'a Path,
     configured: Option<&Path>,
 ) -> Option<DocumentSelection<'a>> {
     if let Some(configured) = configured.map(crate::incremental::normalize_path) {
-        if let Some(scope) = resolution
-            .scopes
+        if let Some(scope) = scopes
             .containing(path)
             .iter()
-            .map(|&id| &resolution.scopes.scopes[id])
+            .map(|&id| &scopes.scopes[id])
             .find(|scope| scope.root.as_deref() == Some(configured.as_path()))
         {
             return Some(DocumentSelection {
@@ -4971,7 +4965,7 @@ fn document_selection<'a>(
         // A configured wrapper can compile an included document without
         // containing its own root marker.
         let members = forward_members(snapshot.include_graph(), vec![&configured], |member| {
-            !resolution.scopes.containing(member).is_empty()
+            !scopes.containing(member).is_empty()
         });
         if members.contains(path) {
             let members = members.into_iter().map(Path::to_path_buf).collect();
@@ -4982,13 +4976,13 @@ fn document_selection<'a>(
         }
     }
 
-    if let Some(scope) = inferred_document_scope(resolution, path) {
+    if let Some(scope) = inferred_document_scope(scopes, path) {
         return Some(DocumentSelection {
             root: Cow::Borrowed(scope.root.as_deref().unwrap_or(path)),
             members: Cow::Borrowed(&scope.members),
         });
     }
-    if resolution.scopes.containing(path).is_empty() {
+    if scopes.containing(path).is_empty() {
         return Some(DocumentSelection {
             root: Cow::Borrowed(path),
             members: Cow::Owned(vec![path.to_path_buf()]),
@@ -4999,12 +4993,12 @@ fn document_selection<'a>(
 
 fn document_aux(
     snapshot: &Analysis,
-    resolution: &ResolvedLabels,
+    scopes: &DocumentScopes,
     path: &Path,
     build: &BuildConfig,
 ) -> Option<AuxData> {
-    let selection = document_selection(snapshot, resolution, path, build.root.as_deref())?;
-    selection.aux_data(snapshot, resolution, build)
+    let selection = document_selection(snapshot, scopes, path, build.root.as_deref())?;
+    selection.aux_data(snapshot, scopes, build)
 }
 
 /// Use the same LSP symbol kinds in the document and workspace outlines.
@@ -5274,17 +5268,13 @@ fn compute_tex_completion(
         TexCompletion::Cite { lint_path } => {
             // Cross-file resolve against the db snapshot; a racing write yields none.
             salsa::Cancelled::catch(AssertUnwindSafe(|| {
-                let (_, citations) = snapshot.resolve_project();
-                cite_completion_items(snapshot, citations, &lint_path)
+                cite_completion_items(snapshot, &snapshot.resolve_citations(), &lint_path)
             }))
             .unwrap_or_default()
         }
         TexCompletion::Glossary { prefix, lint_path } => {
             salsa::Cancelled::catch(AssertUnwindSafe(|| {
-                // The glossary key namespace is the same include-graph component
-                // the label resolver computes; only membership is consumed here.
-                let (labels, _) = snapshot.resolve_project();
-                glossary_completion_items(snapshot, labels, &lint_path, &prefix)
+                glossary_completion_items(snapshot, snapshot.document_scopes(), &lint_path, &prefix)
             }))
             .unwrap_or_default()
         }
@@ -5339,7 +5329,7 @@ fn reparse_tex_completion(
 /// [`resolve_citation_locations`] but collects all entries rather than matching a target.
 fn cite_completion_items(
     snapshot: &Analysis,
-    citations: &ResolvedCitations,
+    citations: &dyn CitationResolution,
     lint_path: &Path,
 ) -> Vec<CompletionItem> {
     let mut seen: HashSet<String> = HashSet::new();
@@ -5401,17 +5391,17 @@ fn citation_filter_text(entry: &crate::bib::semantic::Entry) -> String {
 
 /// Glossary/acronym key candidates: every `\newglossaryentry`/`\newacronym` key
 /// defined in the completing file's namespace (its include-graph component,
-/// [`ResolvedLabels::namespace_members`]), prefix-filtered and deduped. The
+/// document scopes), prefix-filtered and deduped. The
 /// glossary analog of [`cite_completion_items`]; unlike BibTeX keys, glossary
 /// keys are case-sensitive, so the prefix filter is exact.
 fn glossary_completion_items(
     snapshot: &Analysis,
-    labels: &ResolvedLabels,
+    scopes: &DocumentScopes,
     lint_path: &Path,
     prefix: &str,
 ) -> Vec<CompletionItem> {
     let mut keys: Vec<SmolStr> = Vec::new();
-    for member in labels.namespace_members(lint_path) {
+    for member in scopes.members(scopes.containing(lint_path).iter().copied()) {
         let Some(file) = snapshot.lookup_file(member) else {
             continue;
         };
@@ -5481,8 +5471,8 @@ fn run_forward_search(
     // file rather than failing the request, since a single-file project resolves
     // to exactly that anyway.
     let root = salsa::Cancelled::catch(AssertUnwindSafe(|| {
-        let (resolution, _) = snapshot.resolve_project();
-        inferred_document_scope(resolution, path).and_then(|scope| scope.root.clone())
+        inferred_document_scope(snapshot.document_scopes(), path)
+            .and_then(|scope| scope.root.clone())
     }))
     .ok()
     .flatten();
@@ -5725,14 +5715,21 @@ fn compute_goto_definition(
             }
         };
         if let Some(target) = target {
-            let (resolution, citations) = snapshot.resolve_project();
             return match target {
-                CursorTarget::Labels(names) => {
-                    resolve_label_locations(snapshot, resolution, &lint_path, &names, enc)
-                }
-                CursorTarget::Citations(names) => {
-                    resolve_citation_locations(snapshot, citations, &lint_path, &names, enc)
-                }
+                CursorTarget::Labels(names) => resolve_label_locations(
+                    snapshot,
+                    &snapshot.resolve_labels(),
+                    &lint_path,
+                    &names,
+                    enc,
+                ),
+                CursorTarget::Citations(names) => resolve_citation_locations(
+                    snapshot,
+                    &snapshot.resolve_citations(),
+                    &lint_path,
+                    &names,
+                    enc,
+                ),
             };
         }
         // Not a `\ref`/`\cite`: a user command/environment name jumps to its
@@ -5833,8 +5830,6 @@ fn compute_references(
     let offset = idx.offset_at(position.line, position.character);
 
     let computed = salsa::Cancelled::catch(AssertUnwindSafe(|| {
-        let (resolution, citations) = snapshot.resolve_project();
-
         // `.bib` origin: the `@entry` key under the cursor -> its `\cite` uses. A
         // `.bib` path is not keyed in the citation `component_of`, so resolution
         // goes through `bib_citers`.
@@ -5854,7 +5849,7 @@ fn compute_references(
             };
             return reference_citation_locations(
                 snapshot,
-                citations,
+                &snapshot.resolve_citations(),
                 &origin,
                 FileKind::Bib,
                 &[key],
@@ -5882,7 +5877,7 @@ fn compute_references(
             return match target {
                 CursorTarget::Labels(names) => reference_label_locations(
                     snapshot,
-                    resolution,
+                    &snapshot.resolve_labels(),
                     &origin,
                     &names,
                     offset,
@@ -5891,7 +5886,7 @@ fn compute_references(
                 ),
                 CursorTarget::Citations(names) => reference_citation_locations(
                     snapshot,
-                    citations,
+                    &snapshot.resolve_citations(),
                     &origin,
                     FileKind::Tex,
                     &names,
@@ -6393,7 +6388,7 @@ fn bib_entry_under_cursor(
 /// [`resolve_label_locations`]: scans each namespace member's uses, not its defs.
 fn reference_label_locations(
     snapshot: &Analysis,
-    resolution: &ResolvedLabels,
+    resolution: &dyn LabelResolution,
     origin: &Path,
     names: &[SmolStr],
     offset: usize,
@@ -6418,10 +6413,10 @@ fn reference_label_locations(
         let members = if definers.is_empty() {
             resolution.namespace_members(origin)
         } else {
-            resolution.scopes.members(
+            resolution.scopes().members(
                 definers
                     .iter()
-                    .flat_map(|path| resolution.scopes.containing(path).iter().copied()),
+                    .flat_map(|path| resolution.scopes().containing(path).iter().copied()),
             )
         };
         for member in members {
@@ -6456,7 +6451,7 @@ fn reference_label_locations(
 #[allow(clippy::too_many_arguments)]
 fn reference_citation_locations(
     snapshot: &Analysis,
-    citations: &ResolvedCitations,
+    citations: &dyn CitationResolution,
     origin: &Path,
     kind: FileKind,
     names: &[SmolStr],
@@ -6474,11 +6469,14 @@ fn reference_citation_locations(
             if definitions.is_empty() {
                 citations.namespace_members(origin)
             } else {
-                citations.scopes.members(
-                    definitions
-                        .iter()
-                        .flat_map(|site| citations.bib_scopes(snapshot.file_path(site.file))),
-                )
+                citations
+                    .scopes()
+                    .members(definitions.iter().flat_map(|site| {
+                        citations
+                            .bib_scopes(snapshot.file_path(site.file))
+                            .iter()
+                            .copied()
+                    }))
             }
         };
         for member in members {
@@ -6513,7 +6511,7 @@ fn reference_citation_locations(
 /// `semantic_model` the matching `LabelDef.range`.
 fn resolve_label_locations(
     snapshot: &Analysis,
-    resolution: &ResolvedLabels,
+    resolution: &dyn LabelResolution,
     lint_path: &Path,
     names: &[SmolStr],
     enc: PositionEncoding,
@@ -6542,7 +6540,7 @@ fn resolve_label_locations(
 /// BibTeX folds key case).
 fn resolve_citation_locations(
     snapshot: &Analysis,
-    citations: &ResolvedCitations,
+    citations: &dyn CitationResolution,
     lint_path: &Path,
     names: &[SmolStr],
     enc: PositionEncoding,
@@ -6644,20 +6642,15 @@ fn key_rename_sites(
     citation: bool,
     new_name: Option<&str>,
 ) -> Option<Vec<KeySite>> {
-    let (labels, citations) = snapshot.resolve_project();
+    let labels = (!citation).then(|| snapshot.resolve_labels());
+    let citations = citation.then(|| snapshot.resolve_citations());
     let origin = snapshot.file_path(origin_file);
     let bib_origin = citation && file_kind_for(origin) == FileKind::Bib;
-    let scopes = if citation {
-        &citations.scopes
-    } else {
-        &labels.scopes
-    };
-    let definition_paths = |id, name| {
-        if citation {
-            citations.bib_paths_in(id)
-        } else {
-            labels.definers_in(id, name)
-        }
+    let scopes = snapshot.document_scopes();
+    let definition_paths = |id, name| match (&labels, &citations) {
+        (Some(labels), _) => labels.definers_in(id, name),
+        (_, Some(citations)) => citations.bib_paths_in(id),
+        _ => unreachable!("key rename resolution"),
     };
 
     let origin_scopes = scopes.containing(origin);
@@ -6690,10 +6683,10 @@ fn key_rename_sites(
     }
     let ids: Vec<_> = if selected.is_empty() {
         origin_scopes.to_vec()
-    } else if citation {
+    } else if let Some(citations) = &citations {
         citations
             .bib_scopes(snapshot.file_path(selected[0].file))
-            .collect()
+            .to_vec()
     } else {
         selected
             .iter()
@@ -6752,21 +6745,21 @@ fn key_rename_sites(
         .filter(|name| citation && name.is_ascii())
         .map(str::to_ascii_lowercase);
     if affected.iter().any(|&id| {
-        let closed = if citation {
-            citations.is_scope_closed(id)
-        } else {
-            scopes.scopes[id].closed
-        };
+        let closed = citations.as_ref().map_or_else(
+            || scopes.scopes[id].closed,
+            |citations| citations.is_scope_closed(id),
+        );
         (affected.len() > 1 && (!closed || selected.is_empty()))
             || !has_selected_definitions(id)
             || (!selected.is_empty()
                 && new_name.is_some_and(|name| {
-                    folded_replacement
-                        .as_deref()
-                        .is_none_or(|key| citations.contains_folded_key(id, key))
-                        && key_definitions(snapshot, definition_paths(id, name), name, citation)
-                            .iter()
-                            .any(|site| !selected.contains(site))
+                    folded_replacement.as_deref().is_none_or(|key| {
+                        citations
+                            .as_ref()
+                            .is_some_and(|c| c.contains_folded_key(id, key))
+                    }) && key_definitions(snapshot, definition_paths(id, name), name, citation)
+                        .iter()
+                        .any(|site| !selected.contains(site))
                 }))
     }) {
         return None;
@@ -7534,18 +7527,18 @@ mod tests {
             .unwrap();
         }
         let snapshot = db.snapshot();
-        let (labels, _) = snapshot.resolve_project();
+        let scopes = snapshot.document_scopes();
         let default = BuildConfig::default();
         for (path, expected) in [(&a, "1"), (&b, "2")] {
-            let data = document_aux(&snapshot, labels, path, &default).unwrap();
+            let data = document_aux(&snapshot, scopes, path, &default).unwrap();
             assert_eq!(data.labels["key"], expected);
         }
-        assert!(document_aux(&snapshot, labels, &shared, &default).is_none());
+        assert!(document_aux(&snapshot, scopes, &shared, &default).is_none());
         let configured = BuildConfig {
             root: Some(directory.path().join("chapters/../b.tex")),
             ..default
         };
-        let data = document_aux(&snapshot, labels, &shared, &configured).unwrap();
+        let data = document_aux(&snapshot, scopes, &shared, &configured).unwrap();
         assert_eq!(data.labels["key"], "2");
         let hover = hover::compute_hover(
             &snapshot,
@@ -7583,10 +7576,12 @@ mod tests {
         });
 
         assert!(grew);
-        let citations = crate::project::resolved_citations(&db);
-        assert!(citations.is_defined(&main_path, "present"));
-        assert!(citations.is_closed(&main_path));
-        assert_eq!(citations.bib_definers(&main_path), &[actual_bib]);
+        {
+            let citations = crate::project::resolved_citations(&db);
+            assert!(citations.is_defined(&main_path, "present"));
+            assert!(citations.is_closed(&main_path));
+            assert_eq!(citations.bib_definers(&main_path), &[actual_bib]);
+        }
 
         assert!(!seed_bibliographies_with(
             &mut db,
@@ -8909,7 +8904,7 @@ mod tests {
             db.reparse_stage_edits(file, None);
         }
         let snapshot = db.snapshot();
-        let _ = snapshot.resolve_project();
+        let _ = snapshot.document_scopes();
         db.clear_query_log();
         for _ in 0..2 {
             let changes = key_rename_edits(
@@ -8925,8 +8920,9 @@ mod tests {
             assert!(changes.contains_key(&path_to_uri(&main).unwrap()));
             assert!(changes.contains_key(&path_to_uri(&bib).unwrap()));
         }
-        let indexed: Vec<_> = db
-            .query_log()
+        let log = db.query_log();
+        assert!(log.iter().all(|q| q.kind != QueryKind::ResolvedLabels));
+        let indexed: Vec<_> = log
             .into_iter()
             .filter(|q| q.kind == QueryKind::FileBuffer)
             .map(|q| q.file)

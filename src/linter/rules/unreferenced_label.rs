@@ -127,7 +127,7 @@ fn referenced_subequation_labels(ctx: &RuleContext<'_>) -> HashSet<usize> {
                 && !nested
                     .iter()
                     .any(|environment| environment.text_range().contains_range(label.range))
-                && resolution.scopes.containing(ctx.path).iter().any(|&id| {
+                && resolution.scopes().containing(ctx.path).iter().any(|&id| {
                     resolution.is_referenced_in(id, &label.name)
                         && resolution.definers_in(id, &label.name) == [ctx.path]
                 })
@@ -164,8 +164,8 @@ fn referenced_subequation_labels(ctx: &RuleContext<'_>) -> HashSet<usize> {
 mod tests {
     use super::*;
     use crate::parser::parse;
-    use crate::project::ResolvedLabels;
     use crate::project::graph::{FileFacts, IncludeGraph};
+    use crate::project::{LabelResolution, ResolvedLabels};
     use crate::semantic::SemanticModel;
     use crate::syntax::SyntaxNode;
     use smol_str::SmolStr;
@@ -192,7 +192,10 @@ mod tests {
         )
     }
 
-    fn findings(src: &str, resolution: Option<&ResolvedLabels>) -> Vec<Diagnostic> {
+    fn findings(
+        src: &str,
+        resolution: Option<&dyn crate::project::LabelResolution>,
+    ) -> Vec<Diagnostic> {
         let root = SyntaxNode::new_root(parse(src).green);
         let model = SemanticModel::build(&root);
         let ctx = RuleContext::new(

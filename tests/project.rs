@@ -9,8 +9,13 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use badness_dev::incremental::{IncrementalDatabase, QueryKind, QueryLogEntry, SourceFile};
-use badness_dev::project::{IncludeKind, project_graph, resolved_citations, resolved_labels};
+use badness_dev::incremental::{
+    IncrementalDatabase, IncrementalDb, QueryKind, QueryLogEntry, SourceFile,
+};
+use badness_dev::project::{
+    CitationResolution, IncludeKind, LabelResolution, project_graph, resolved_citations,
+    resolved_labels,
+};
 
 fn count_by_kind(entries: &[QueryLogEntry]) -> HashMap<QueryKind, usize> {
     let mut counts = HashMap::new();
@@ -127,21 +132,25 @@ fn prose_edit_does_not_rebuild_resolved_labels() {
     // semantic model (so `file_labels` and `file_refs` both re-execute) but neither
     // its `\label`-name set nor its `\ref`-key set - so both backdate and the
     // cross-file `resolved_labels` memo is reused.
-    let (mut db, _main, part) = main_part(
+    let (mut db, main, part) = main_part(
         "\\documentclass{article}\n\\input{part}\n\\ref{a}\n",
         "\\label{a}\\ref{a}\n",
     );
-    let scopes = resolved_labels(&db).scopes.clone();
+    let path = fpath(&db, main);
+    let scopes = {
+        let labels = resolved_labels(&db);
+        assert!(labels.is_defined(&path, "a"));
+        labels.scopes().clone()
+    };
 
     db.clear_query_log();
 
     // The model changes (added prose) but the label set is still `{a}` and the ref
     // set is still `{a}`.
     db.set_file_text(part, "Prose.\n\\label{a}\\ref{a}\n");
-    assert!(std::sync::Arc::ptr_eq(
-        &scopes,
-        &resolved_labels(&db).scopes
-    ));
+    let labels = resolved_labels(&db);
+    assert!(labels.is_defined(&path, "a"));
+    assert!(std::sync::Arc::ptr_eq(&scopes, labels.scopes()));
 
     let counts = count_by_kind(&db.query_log());
     // part's label and ref sets are recomputed (its model changed)...
@@ -164,13 +173,14 @@ fn ref_change_rebuilds_resolved_labels() {
         "\\documentclass{article}\n\\input{part}\n\\ref{a}\n",
         "\\label{a}\\label{b}\n",
     );
-    let _ = resolved_labels(&db);
+    assert!(!resolved_labels(&db).is_referenced(&fpath(&db, main), "b"));
 
     db.clear_query_log();
 
-    // Adding `\ref{b}` grows part's ref set from `{a}` to `{a, b}`.
+    // Adding `\ref{b}` to the part grows the scope's reference set.
     db.set_file_text(part, "\\label{a}\\label{b}\\ref{b}\n");
     let resolved = resolved_labels(&db);
+    assert!(resolved.is_referenced(&fpath(&db, main), "b"));
 
     let counts = count_by_kind(&db.query_log());
     assert_eq!(counts.get(&QueryKind::FileRefs), Some(&1));
@@ -179,7 +189,6 @@ fn ref_change_rebuilds_resolved_labels() {
         Some(&1),
         "resolved labels must rebuild when a ref set changes"
     );
-    assert!(resolved.is_referenced(&fpath(&db, main), "b"));
 }
 
 #[test]
@@ -209,12 +218,13 @@ fn label_change_rebuilds_resolved_labels() {
         "\\documentclass{article}\n\\input{part}\n\\ref{a}\n",
         "\\label{a}\n",
     );
-    let _ = resolved_labels(&db);
+    assert!(!resolved_labels(&db).is_defined(&fpath(&db, main), "b"));
 
     db.clear_query_log();
 
     db.set_file_text(part, "\\label{a}\\label{b}\n");
     let resolved = resolved_labels(&db);
+    assert!(resolved.is_defined(&fpath(&db, main), "b"));
 
     let counts = count_by_kind(&db.query_log());
     assert_eq!(
@@ -222,7 +232,6 @@ fn label_change_rebuilds_resolved_labels() {
         Some(&1),
         "resolved labels must rebuild when a label set changes"
     );
-    assert!(resolved.is_defined(&fpath(&db, main), "b"));
 }
 
 #[test]
@@ -266,17 +275,18 @@ fn cite_set_preserving_edit_does_not_rebuild_resolved_citations() {
     // The cite firewall: adding a `@string` to refs.bib changes its bib model (so
     // `file_cite_names` re-executes) but not its cite-key set - so `file_cite_names`
     // backdates and the cross-file `resolved_citations` memo is reused.
-    let (mut db, _main, bib) = main_bib(
+    let (mut db, main, bib) = main_bib(
         "\\documentclass{article}\n\\addbibresource{refs.bib}\n\\cite{knuth}\n",
         "@article{knuth, title={x}}\n",
     );
-    let _ = resolved_citations(&db);
+    let path = fpath(&db, main);
+    assert!(resolved_citations(&db).is_defined(&path, "knuth"));
 
     db.clear_query_log();
 
     // The model changes (a new `@string` def) but the cite-key set is still `{knuth}`.
     db.set_file_text(bib, "@article{knuth, title={x}}\n@string{foo = \"bar\"}\n");
-    let _ = resolved_citations(&db);
+    assert!(resolved_citations(&db).is_defined(&path, "knuth"));
 
     let counts = count_by_kind(&db.query_log());
     // refs.bib's cite-key set is recomputed (its model changed)...
@@ -297,7 +307,7 @@ fn cite_key_change_rebuilds_resolved_citations() {
         "\\documentclass{article}\n\\addbibresource{refs.bib}\n\\cite{knuth}\n",
         "@article{knuth, title={x}}\n",
     );
-    let _ = resolved_citations(&db);
+    assert!(!resolved_citations(&db).is_defined(&fpath(&db, main), "lamport"));
 
     db.clear_query_log();
 
@@ -306,6 +316,7 @@ fn cite_key_change_rebuilds_resolved_citations() {
         "@article{knuth, title={x}}\n@article{lamport, title={y}}\n",
     );
     let resolved = resolved_citations(&db);
+    assert!(resolved.is_defined(&fpath(&db, main), "lamport"));
 
     let counts = count_by_kind(&db.query_log());
     assert_eq!(
@@ -313,7 +324,89 @@ fn cite_key_change_rebuilds_resolved_citations() {
         Some(&1),
         "resolved citations must rebuild when a cite-key set changes"
     );
-    assert!(resolved.is_defined(&fpath(&db, main), "lamport"));
+}
+
+#[test]
+fn namespace_indexes_reuse_independent_scopes_and_refresh_shared_sources() {
+    let mut db = IncrementalDatabase::default();
+    let add = |db: &mut IncrementalDatabase, path, text| {
+        let file = db.upsert_file(Path::new(path), text);
+        db.reparse_stage_edits(file, None);
+        file
+    };
+    let source = "\\documentclass{article}\n\\input{../shared}\n\\addbibresource{../shared.bib}\n";
+    let a = add(&mut db, "/proj/a/main.tex", source);
+    let b = add(&mut db, "/proj/b/main.tex", source);
+    let shared = add(&mut db, "/proj/shared.tex", "\\label{shared}\n");
+    let bibliography = add(&mut db, "/proj/shared.bib", "@article{shared, title={x}}\n");
+    let paths = [fpath(&db, a), fpath(&db, b)];
+    for path in &paths {
+        assert!(resolved_labels(&db).is_defined(path, "shared"));
+        assert!(resolved_citations(&db).is_defined(path, "shared"));
+    }
+
+    // Opening another root can change the scope numbers. The two existing
+    // indexes keep their identity, and only B sees its new local input.
+    db.clear_query_log();
+    add(&mut db, "/proj/00.tex", "\\documentclass{article}\n");
+    add(&mut db, "/proj/b/local.tex", "\\label{local}\n");
+    db.set_file_text(b, format!("{source}\\input{{local}}\n"));
+    assert!(resolved_labels(&db).is_defined(&paths[0], "shared"));
+    assert!(resolved_citations(&db).is_defined(&paths[0], "shared"));
+    assert!(!db.query_log().iter().any(|entry| matches!(
+        entry.kind,
+        QueryKind::ResolvedLabels | QueryKind::ResolvedCitations
+    )));
+    assert!(resolved_labels(&db).is_defined(&paths[1], "local"));
+    assert!(!resolved_labels(&db).is_defined(&paths[0], "local"));
+
+    db.clear_query_log();
+    db.set_file_text(shared, "\\label{updated}\n");
+    db.set_file_text(bibliography, "@article{updated, title={x}}\n");
+    for path in &paths {
+        assert!(resolved_labels(&db).is_defined(path, "updated"));
+        assert!(!resolved_labels(&db).is_defined(path, "shared"));
+        assert!(resolved_citations(&db).is_defined(path, "UPDATED"));
+        assert!(!resolved_citations(&db).is_defined(path, "shared"));
+    }
+    let counts = count_by_kind(&db.query_log());
+    assert_eq!(counts.get(&QueryKind::ResolvedLabels), Some(&2));
+    assert_eq!(counts.get(&QueryKind::ResolvedCitations), Some(&2));
+}
+
+#[test]
+fn unrelated_package_load_keeps_signature_and_expl3_scopes_warm() {
+    let (mut db, main, other) = main_part("\\usepackage{local}\n", "");
+    let package = db.upsert_file(
+        Path::new("/proj/local.sty"),
+        "\\newcommand{\\localCommand}[1]{#1}\n",
+    );
+    db.reparse_stage_edits(package, None);
+    {
+        let snapshot = db.snapshot();
+        assert!(
+            snapshot
+                .scope_signatures(main)
+                .command("localCommand")
+                .is_some()
+        );
+        let _ = snapshot.expl3_symbols(main);
+    }
+
+    db.clear_query_log();
+    db.set_file_text(other, "\\usepackage{local}\n");
+    let snapshot = db.snapshot();
+    assert!(
+        snapshot
+            .scope_signatures(main)
+            .command("localCommand")
+            .is_some()
+    );
+    let _ = snapshot.expl3_symbols(main);
+    let counts = count_by_kind(&db.query_log());
+    assert_eq!(counts.get(&QueryKind::PackageGraph), Some(&1));
+    assert_eq!(counts.get(&QueryKind::ScopeSignatures), None);
+    assert_eq!(counts.get(&QueryKind::ScopeExpl3Symbols), None);
 }
 
 #[test]

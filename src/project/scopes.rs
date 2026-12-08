@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::ast::{command_name, environment_name};
-use crate::incremental::{IncrementalDb, file_document_root};
+use crate::incremental::{IncrementalDb, SourceFile, file_document_root};
 use crate::project::graph::{IncludeGraph, project_graph, workspace_project};
 use crate::project::include::IncludeKind;
 use crate::syntax::{SyntaxKind, SyntaxNode};
@@ -69,14 +69,16 @@ impl From<bool> for DocumentRoot {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, salsa::SalsaValue)]
 pub struct DocumentScope {
     pub root: Option<PathBuf>,
     pub members: Vec<PathBuf>,
     pub closed: bool,
+    /// The root, or the first unattached member of a rootless scope.
+    anchor: PathBuf,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, salsa::SalsaValue)]
 pub struct DocumentScopes {
     pub scopes: Vec<DocumentScope>,
     membership: HashMap<PathBuf, Vec<usize>>,
@@ -231,7 +233,7 @@ impl DocumentScopes {
             let closed = has_document
                 && !incomplete.contains(root)
                 && members.iter().all(|path| !open.contains(path));
-            index.add(Some(root), members, closed);
+            index.add(root, true, members, closed);
         }
 
         // Group the rootless files without walking backwards out of a shared
@@ -260,21 +262,22 @@ impl DocumentScopes {
                 files.contains_key(path)
             });
             let closed = members.iter().all(|path| !open.contains(path));
-            index.add(None, members, closed);
+            index.add(start, false, members, closed);
         }
         Arc::new(index)
     }
 
-    fn add(&mut self, root: Option<&Path>, members: BTreeSet<&Path>, closed: bool) {
+    fn add(&mut self, anchor: &Path, rooted: bool, members: BTreeSet<&Path>, closed: bool) {
         let id = self.scopes.len();
         let members: Vec<_> = members.into_iter().map(Path::to_path_buf).collect();
         for member in &members {
             self.membership.entry(member.clone()).or_default().push(id);
         }
         self.scopes.push(DocumentScope {
-            root: root.map(Path::to_path_buf),
+            root: rooted.then(|| anchor.to_path_buf()),
             members,
             closed,
+            anchor: anchor.to_path_buf(),
         });
     }
 
@@ -309,14 +312,49 @@ pub(crate) fn forward_members<'a>(
     members
 }
 
-#[salsa::tracked(returns(ref), no_eq, unsafe(non_salsa_values))]
-pub(crate) fn document_scopes(db: &dyn IncrementalDb) -> Arc<DocumentScopes> {
-    DocumentScopes::build(
+/// A scope's identity follows its anchor. Membership and completeness can
+/// change independently while indexes for other scopes stay valid.
+#[salsa::tracked]
+pub(crate) struct TrackedDocumentScope<'db> {
+    #[returns(copy)]
+    pub anchor: SourceFile,
+    #[tracked]
+    #[returns(ref)]
+    pub files: Vec<SourceFile>,
+    #[tracked]
+    #[returns(copy)]
+    pub closed: bool,
+}
+
+#[derive(salsa::SalsaValue)]
+pub(crate) struct TrackedDocumentScopes<'db> {
+    pub scopes: Arc<DocumentScopes>,
+    pub inputs: Vec<TrackedDocumentScope<'db>>,
+}
+
+#[salsa::tracked(returns(ref), no_eq)]
+pub(crate) fn document_scopes(db: &dyn IncrementalDb) -> TrackedDocumentScopes<'_> {
+    let project = workspace_project(db);
+    let scopes = DocumentScopes::build(
         project_graph(db),
-        workspace_project(db)
+        project
             .members
             .iter()
             .filter(|member| member.kind.is_latex())
             .map(|member| (member.path.as_path(), *file_document_root(db, member.file))),
-    )
+    );
+    let inputs = scopes
+        .scopes
+        .iter()
+        .map(|scope| {
+            let file = |path| project.member(path).expect("document scope member").file;
+            TrackedDocumentScope::new(
+                db,
+                file(&scope.anchor),
+                scope.members.iter().map(|path| file(path)).collect(),
+                scope.closed,
+            )
+        })
+        .collect();
+    TrackedDocumentScopes { scopes, inputs }
 }

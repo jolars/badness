@@ -20,7 +20,9 @@ pub mod package;
 pub mod scopes;
 pub mod texmf;
 
-pub use citations::{CiteFileFacts, ResolvedCitations, document_cite_names, resolved_citations};
+pub use citations::{
+    CitationResolution, CiteFileFacts, ResolvedCitations, document_cite_names, resolved_citations,
+};
 pub use graph::{
     FileFacts, IncludeGraph, PackageFileFacts, PackageGraph, Project, ProjectMember,
     ResolvedInclude, ResolvedLoad, UnresolvedInclude, UnresolvedLoad, package_graph, project_graph,
@@ -30,7 +32,7 @@ pub use include::{
     BibTarget, IncludeEdge, IncludeEdgeKey, IncludeKind, IncludeTarget,
     collect_bib_resource_targets, collect_include_edge_keys, collect_include_edges,
 };
-pub use labels::{EquationRangeFacts, ResolvedLabels, resolved_labels};
+pub use labels::{EquationRangeFacts, LabelResolution, ResolvedLabels, resolved_labels};
 pub use options::{
     PackageOptionFacts, ResolvedPackageOptions, package_option_facts, resolved_package_options,
 };

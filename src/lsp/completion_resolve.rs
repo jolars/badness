@@ -68,7 +68,7 @@ pub(crate) fn resolve(snapshot: &Analysis, mut item: CompletionItem) -> Completi
 /// Resolve a key in the citing file's bibliography and render its inline
 /// summary and hover card.
 fn citation_detail(snapshot: &Analysis, lint_path: &Path, key: &str) -> Option<(String, String)> {
-    let (_, citations) = snapshot.resolve_project();
+    let citations = snapshot.resolve_citations();
     for bib_path in citations.bib_definers(lint_path) {
         let Some(file) = snapshot.lookup_file(&bib_path) else {
             continue;

@@ -1,9 +1,10 @@
 //! Resolve label definitions and references within each document's
 //! inclusion scope. Shared files can belong to several scopes. The CLI
-//! and the Salsa query both use [`ResolvedLabels::build`] so they agree
-//! about which references and duplicates to report.
+//! builds all scopes at once, and the LSP builds each scope on demand.
 
-use super::scopes::{DocumentRoot, DocumentScopes, document_scopes};
+use super::scopes::{
+    DocumentRoot, DocumentScopes, TrackedDocumentScope, TrackedDocumentScopes, document_scopes,
+};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -77,6 +78,29 @@ struct Component {
     /// only (order-free), so a `HashSet`: `unreferenced-label` asks "is this
     /// label referenced somewhere in the namespace?", the mirror of `defs`.
     refs: HashSet<SmolStr>,
+}
+
+impl Component {
+    fn add_file(&mut self, path: &Path, names: &[SmolStr], refs: &[SmolStr]) {
+        for name in names {
+            self.defs
+                .entry(name.clone())
+                .or_default()
+                .push(path.to_path_buf());
+        }
+        self.refs.extend(refs.iter().cloned());
+    }
+
+    fn sort_definers(&mut self) {
+        for definers in self.defs.values_mut() {
+            definers.sort_unstable();
+            definers.dedup();
+        }
+    }
+
+    fn definers(&self, name: &str) -> &[PathBuf] {
+        self.defs.get(name).map_or(&[], Vec::as_slice)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -298,7 +322,7 @@ impl EquationRangeFacts {
         }
     }
 
-    pub(crate) fn local_inferred(&self, resolution: &ResolvedLabels) -> HashSet<usize> {
+    pub(crate) fn local_inferred(&self, resolution: &dyn LabelResolution) -> HashSet<usize> {
         let mut stream = Vec::new();
         for event in &self.events {
             if !event.clean_before {
@@ -314,7 +338,7 @@ impl EquationRangeFacts {
         }
         let counts = label_counts(std::iter::once(self));
         resolution
-            .scopes
+            .scopes()
             .containing(&self.path)
             .iter()
             .flat_map(|&id| {
@@ -494,11 +518,7 @@ fn walk_range_source(
     true
 }
 
-/// The resolved cross-file label model over a set of analyzed files.
-///
-/// Holds `HashMap`s/`PathBuf`s, so (like [`IncludeGraph`]) it is neither `Eq` nor
-/// `salsa::SalsaValue`; the [`crate::project::resolved_labels`] query is therefore
-/// `no_eq`. Built by [`ResolvedLabels::build`].
+/// The resolved cross-file label model for one-shot linting.
 #[derive(Debug, Default)]
 pub struct ResolvedLabels {
     pub scopes: Arc<DocumentScopes>,
@@ -539,24 +559,14 @@ impl ResolvedLabels {
             .collect();
         for (path, names, refs, _) in files {
             for &id in scopes.containing(path) {
-                let comp = &mut components[id];
-                for name in names {
-                    comp.defs
-                        .entry(name.clone())
-                        .or_default()
-                        .push(path.clone());
-                }
-                comp.refs.extend(refs.iter().cloned());
+                components[id].add_file(path, names, refs);
             }
         }
 
         // Deduplicate definer lists so repeated labels in one file do not count
         // as cross-file duplicates.
         for comp in &mut components {
-            for definers in comp.defs.values_mut() {
-                definers.sort_unstable();
-                definers.dedup();
-            }
+            comp.sort_definers();
         }
 
         Self {
@@ -654,32 +664,57 @@ impl ResolvedLabels {
         }
         resolved
     }
+}
 
-    /// Whether a particular label definition is used by a proven equation
-    /// range. Explicit reference membership remains in `is_referenced`.
-    pub fn is_range_referenced(&self, file: &Path, label_offset: usize) -> bool {
+impl LabelResolution for ResolvedLabels {
+    fn scopes(&self) -> &Arc<DocumentScopes> {
+        &self.scopes
+    }
+
+    fn is_range_referenced(&self, file: &Path, label_offset: usize) -> bool {
         self.inferred_ranges
             .get(file)
             .is_some_and(|offsets| offsets.contains(&label_offset))
     }
 
-    pub(crate) fn has_range_facts(&self, file: &Path) -> bool {
+    fn has_range_facts(&self, file: &Path) -> bool {
         self.range_fact_paths.contains(file)
     }
 
-    pub(crate) fn display_path<'a>(&'a self, path: &'a Path) -> &'a Path {
+    fn display_path<'a>(&'a self, path: &'a Path) -> &'a Path {
         self.display_paths.get(path).map_or(path, PathBuf::as_path)
     }
 
-    pub fn definers_in(&self, id: usize, name: &str) -> &[PathBuf] {
-        self.components[id]
-            .defs
-            .get(name)
-            .map_or(&[], Vec::as_slice)
+    fn definers_in(&self, id: usize, name: &str) -> &[PathBuf] {
+        self.components[id].definers(name)
     }
 
-    pub fn definers(&self, file: &Path, name: &str) -> Vec<PathBuf> {
-        self.scopes
+    fn is_referenced_in(&self, id: usize, name: &str) -> bool {
+        self.components[id].refs.contains(name)
+    }
+}
+
+/// Cross-file label facts shared by the batch and incremental resolvers.
+pub trait LabelResolution {
+    fn scopes(&self) -> &Arc<DocumentScopes>;
+    fn definers_in(&self, id: usize, name: &str) -> &[PathBuf];
+    fn is_referenced_in(&self, id: usize, name: &str) -> bool;
+
+    /// Whether a label definition is used by a proven equation range.
+    fn is_range_referenced(&self, _file: &Path, _label_offset: usize) -> bool {
+        false
+    }
+
+    fn has_range_facts(&self, _file: &Path) -> bool {
+        false
+    }
+
+    fn display_path<'a>(&'a self, path: &'a Path) -> &'a Path {
+        path
+    }
+
+    fn definers(&self, file: &Path, name: &str) -> Vec<PathBuf> {
+        self.scopes()
             .containing(file)
             .iter()
             .flat_map(|&id| self.definers_in(id, name))
@@ -689,79 +724,81 @@ impl ResolvedLabels {
             .collect()
     }
 
-    pub fn is_defined(&self, file: &Path, name: &str) -> bool {
-        self.scopes
+    fn is_defined(&self, file: &Path, name: &str) -> bool {
+        self.scopes()
             .containing(file)
             .iter()
             .any(|&id| !self.definers_in(id, name).is_empty())
     }
 
-    pub fn is_referenced_in(&self, id: usize, name: &str) -> bool {
-        self.components[id].refs.contains(name)
-    }
-
-    pub fn is_referenced(&self, file: &Path, name: &str) -> bool {
-        self.scopes
+    fn is_referenced(&self, file: &Path, name: &str) -> bool {
+        self.scopes()
             .containing(file)
             .iter()
             .any(|&id| self.is_referenced_in(id, name))
     }
 
-    pub fn namespace_members(&self, file: &Path) -> Vec<&Path> {
-        self.scopes
-            .members(self.scopes.containing(file).iter().copied())
+    fn namespace_members(&self, file: &Path) -> Vec<&Path> {
+        let scopes = self.scopes();
+        scopes.members(scopes.containing(file).iter().copied())
     }
 
-    pub fn is_closed(&self, file: &Path) -> bool {
-        let ids = self.scopes.containing(file);
-        !ids.is_empty() && ids.iter().all(|&id| self.scopes.scopes[id].closed)
+    fn is_closed(&self, file: &Path) -> bool {
+        let scopes = self.scopes();
+        let ids = scopes.containing(file);
+        !ids.is_empty() && ids.iter().all(|&id| scopes.scopes[id].closed)
     }
 
-    pub fn is_root_component(&self, file: &Path) -> bool {
-        self.scopes
+    fn is_root_component(&self, file: &Path) -> bool {
+        let scopes = self.scopes();
+        scopes
             .containing(file)
             .iter()
-            .any(|&id| self.scopes.scopes[id].root.is_some())
+            .any(|&id| scopes.scopes[id].root.is_some())
     }
 }
 
-/// The cross-file label resolution for `project`, built from the per-file
-/// [`file_labels`] firewall and the [`crate::project::project_graph`].
-///
-/// `no_eq` + `unsafe(non_salsa_values)` for the same reason as [`crate::project::project_graph`]:
-/// [`ResolvedLabels`] holds `HashMap`s (not `Eq`/`salsa::SalsaValue`) and is a pure
-/// function of the backdated [`Project`] plus the backdated per-file facts, so it
-/// carries no salsa references. The firewall pays off here: a prose edit leaves
-/// `file_labels`, `file_refs`, `file_is_document_root`, and `include_edges` all
-/// backdated, so neither [`crate::project::project_graph`] nor this query re-executes. A `\ref`
-/// edit *does* rebuild this query (it changes `file_refs`), because
-/// `unreferenced-label` depends on the cross-file reference union - but a pure
-/// prose edit still backdates both firewalls.
+struct ScopedLabels<'db> {
+    db: &'db dyn IncrementalDb,
+    scopes: &'db TrackedDocumentScopes<'db>,
+}
+
+impl LabelResolution for ScopedLabels<'_> {
+    fn scopes(&self) -> &Arc<DocumentScopes> {
+        &self.scopes.scopes
+    }
+
+    fn definers_in(&self, id: usize, name: &str) -> &[PathBuf] {
+        scope_labels(self.db, self.scopes.inputs[id]).definers(name)
+    }
+
+    fn is_referenced_in(&self, id: usize, name: &str) -> bool {
+        scope_labels(self.db, self.scopes.inputs[id])
+            .refs
+            .contains(name)
+    }
+}
+
+pub fn resolved_labels(db: &dyn IncrementalDb) -> impl LabelResolution + '_ {
+    ScopedLabels {
+        db,
+        scopes: document_scopes(db),
+    }
+}
+
+/// Build one scope from its members' range-free label and reference names.
 #[salsa::tracked(returns(ref), no_eq, unsafe(non_salsa_values))]
-pub fn resolved_labels(db: &dyn IncrementalDb) -> ResolvedLabels {
+fn scope_labels<'db>(db: &'db dyn IncrementalDb, scope: TrackedDocumentScope<'db>) -> Component {
     db.record_query(QueryLogEntry {
         kind: QueryKind::ResolvedLabels,
-        file: None,
+        file: Some(scope.anchor(db)),
     });
-
-    let project = crate::project::workspace_project(db);
-    // Labels live in LaTeX files (`.tex`/`.sty`/`.cls`); `.bib` members carry none
-    // and are not part of the include-graph namespace.
-    let files: Vec<(PathBuf, Vec<SmolStr>, Vec<SmolStr>, bool)> = project
-        .members
-        .iter()
-        .filter(|member| member.kind.is_latex())
-        .map(|member| {
-            (
-                member.path.clone(),
-                file_labels(db, member.file).clone(),
-                file_refs(db, member.file).clone(),
-                false,
-            )
-        })
-        .collect();
-
-    ResolvedLabels::build_in_scopes(&files, document_scopes(db).clone())
+    let mut component = Component::default();
+    for &file in scope.files(db) {
+        component.add_file(file.path(db), file_labels(db, file), file_refs(db, file));
+    }
+    component.sort_definers();
+    component
 }
 
 #[cfg(test)]

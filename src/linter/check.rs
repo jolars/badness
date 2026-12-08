@@ -6,7 +6,7 @@ use std::path::Path;
 
 use crate::declarations::ResolvedDeclarations;
 use crate::parser::{LexConfig, parse_with_declarations};
-use crate::project::{ResolvedCitations, ResolvedLabels, ResolvedPackageOptions};
+use crate::project::{CitationResolution, LabelResolution, ResolvedPackageOptions};
 use crate::semantic::SemanticModel;
 use crate::syntax::SyntaxNode;
 
@@ -63,8 +63,8 @@ pub fn lint_document(
     path: &Path,
     root: &SyntaxNode,
     model: &SemanticModel,
-    resolution: Option<&ResolvedLabels>,
-    citations: Option<&ResolvedCitations>,
+    resolution: Option<&dyn LabelResolution>,
+    citations: Option<&dyn CitationResolution>,
     packages: Option<&ResolvedPackageOptions>,
 ) -> Vec<Diagnostic> {
     lint_with(
@@ -87,8 +87,8 @@ fn lint_with(
     path: &Path,
     root: &SyntaxNode,
     model: &SemanticModel,
-    resolution: Option<&ResolvedLabels>,
-    citations: Option<&ResolvedCitations>,
+    resolution: Option<&dyn LabelResolution>,
+    citations: Option<&dyn CitationResolution>,
     packages: Option<&ResolvedPackageOptions>,
 ) -> Vec<Diagnostic> {
     let ctx = RuleContext::new(path, root, model, resolution, citations, packages);

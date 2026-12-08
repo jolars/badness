@@ -452,6 +452,16 @@ pub struct Project {
     pub members: Vec<ProjectMember>,
 }
 
+impl Project {
+    /// Find a member by its normalized path.
+    pub(crate) fn member(&self, path: &Path) -> Option<&ProjectMember> {
+        self.members
+            .binary_search_by(|member| member.path.as_path().cmp(path))
+            .ok()
+            .map(|index| &self.members[index])
+    }
+}
+
 /// Derive the current membership from the explicit [`ProjectFiles`] input.
 ///
 /// The writer publishes files in normalized path order. The query remains pure:

@@ -114,7 +114,10 @@ mod tests {
         )
     }
 
-    fn findings(src: &str, citations: Option<&ResolvedCitations>) -> Vec<Diagnostic> {
+    fn findings(
+        src: &str,
+        citations: Option<&dyn crate::project::CitationResolution>,
+    ) -> Vec<Diagnostic> {
         let root = SyntaxNode::new_root(parse(src).green);
         let model = SemanticModel::build(&root);
         let ctx = RuleContext::new(

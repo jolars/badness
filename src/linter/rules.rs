@@ -14,7 +14,7 @@ use std::sync::OnceLock;
 use rowan::{TextRange, TextSize};
 
 use crate::ast::{AstNode, Environment};
-use crate::project::{ResolvedCitations, ResolvedLabels, ResolvedPackageOptions};
+use crate::project::{CitationResolution, LabelResolution, ResolvedPackageOptions};
 use crate::semantic::define::scan_definitions;
 use crate::semantic::signature::SignatureDb;
 use crate::semantic::{Mode, ModeIndex, SemanticModel};
@@ -125,11 +125,11 @@ pub struct RuleContext<'a> {
     pub model: &'a SemanticModel,
     /// Cross-file label facts keyed by `path`. Rules requiring those facts
     /// stay inactive without a project view.
-    pub resolution: Option<&'a ResolvedLabels>,
+    pub resolution: Option<&'a dyn LabelResolution>,
     /// Cross-file citation resolution (cite keys reachable via the project's
     /// `.bib` resources), or `None` when there is no project view. Gates
     /// `undefined-citation`, the bibliographic analog of `resolution`.
-    pub citations: Option<&'a ResolvedCitations>,
+    pub citations: Option<&'a dyn CitationResolution>,
     /// The project's package-option model (each analyzed `.sty` member's
     /// statically-declared options), or `None` when there is no project view.
     /// Gates `unknown-option`, the load-graph analog of `resolution`.
@@ -164,8 +164,8 @@ impl<'a> RuleContext<'a> {
         path: &'a Path,
         root: &'a SyntaxNode,
         model: &'a SemanticModel,
-        resolution: Option<&'a ResolvedLabels>,
-        citations: Option<&'a ResolvedCitations>,
+        resolution: Option<&'a dyn LabelResolution>,
+        citations: Option<&'a dyn CitationResolution>,
         packages: Option<&'a ResolvedPackageOptions>,
     ) -> Self {
         Self {

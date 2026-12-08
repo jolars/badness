@@ -522,11 +522,17 @@ membership input has `MEDIUM`. Typing can then invalidate text-dependent queries
 without making stable project data appear changed.
 
 `workspace_project` derives an equality-comparable project value from
-`ProjectFiles`. Keyless queries use it for include and package graphs, label and
-citation resolution, package options, and signature scopes. Membership belongs
-in an input so each database snapshot contains the right file set. Keeping one
-current project value also avoids retaining interned copies of every historical
-membership and their dependent query results.
+`ProjectFiles`. The workspace graphs use that value to assemble document scopes,
+which can overlap when documents share includes. The label and citation queries
+index each scope on demand. A tracked scope keeps its identity as long as its
+anchor file remains part of that scope, including when unrelated membership
+changes. The citation resolver tracks which bibliographies a scope uses
+separately from their key sets. Navigation reads the resource paths, and
+citation checks load the key index on demand.
+
+Signature and expl3 completion queries share the ordered list of local packages
+loaded by each document. Changes elsewhere in the package graph leave those
+queries reusable when the list stays equal.
 
 ### Intra-file reparse
 

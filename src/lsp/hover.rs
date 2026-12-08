@@ -98,14 +98,14 @@ fn build_hover(
     }
 
     if let Some((name, key_range)) = citation_at(model, offset) {
-        let (_, citations) = snapshot.resolve_project();
-        let value = render_citation(snapshot, citations, lint_path, &name)?;
+        let citations = snapshot.resolve_citations();
+        let value = render_citation(snapshot, &citations, lint_path, &name)?;
         return Some(markup_hover(value, key_range, idx));
     }
 
     if let Some((name, key_range)) = label_target_at(model, offset) {
-        let (resolution, _) = snapshot.resolve_project();
-        let value = render_label(snapshot, resolution, lint_path, root, model, &name, build)?;
+        let resolution = snapshot.resolve_labels();
+        let value = render_label(snapshot, &resolution, lint_path, root, model, &name, build)?;
         return Some(markup_hover(value, key_range, idx));
     }
 
@@ -582,7 +582,7 @@ fn citation_at(model: &SemanticModel, offset: usize) -> Option<(SmolStr, TextRan
 /// [`super::resolve_citation_locations`]'s namespace walk.
 fn render_citation(
     snapshot: &Analysis,
-    citations: &ResolvedCitations,
+    citations: &dyn CitationResolution,
     lint_path: &Path,
     name: &SmolStr,
 ) -> Option<String> {
@@ -666,15 +666,15 @@ fn label_target_at(model: &SemanticModel, offset: usize) -> Option<(SmolStr, Tex
 /// there is neither a classifiable definition site nor a compiled number.
 fn render_label(
     snapshot: &Analysis,
-    resolution: &ResolvedLabels,
+    resolution: &dyn LabelResolution,
     lint_path: &Path,
     root: &SyntaxNode,
     model: &SemanticModel,
     name: &SmolStr,
     build: &BuildConfig,
 ) -> Option<String> {
-    let document =
-        super::document_selection(snapshot, resolution, lint_path, build.root.as_deref());
+    let scopes = resolution.scopes();
+    let document = super::document_selection(snapshot, scopes, lint_path, build.root.as_deref());
     let definers = resolution.definers(lint_path, name);
     let context = model
         .labels()
@@ -700,7 +700,7 @@ fn render_label(
                 })
         });
 
-    let aux = document.and_then(|document| document.aux_data(snapshot, resolution, build));
+    let aux = document.and_then(|document| document.aux_data(snapshot, scopes, build));
     let number = aux.as_ref().and_then(|aux| aux.labels.get(name.as_str()));
     render_label_markdown(context.as_ref(), number.map(String::as_str))
 }

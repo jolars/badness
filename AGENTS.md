@@ -268,6 +268,9 @@ comparison, not a byte target.
 - Publish declarations for each source from its governing configuration. Keep
   resolution in the dispatcher and filesystem discovery, and make cross-file
   queries read declarations from the source they analyze.
+- Keep label and citation indexes scoped to document membership from the
+  include graph. Shared sources can belong to several scopes. Use the tracked
+  scope identity as the index key so adding an earlier root preserves indexes.
 - Parse `.aux` with its line scanner, not the LaTeX parser.
 - Discover TEXMF roots with `kpsewhich -var-value`.
 

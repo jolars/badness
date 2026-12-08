@@ -102,7 +102,7 @@ impl Rule for DuplicateLabel {
 /// lets prose edits reuse the cross-file resolution.
 fn cross_file_finding(
     ctx: &RuleContext<'_>,
-    resolution: &crate::project::ResolvedLabels,
+    resolution: &dyn crate::project::LabelResolution,
     name: &str,
 ) -> Option<(String, Vec<RelatedInfo>)> {
     let others: Vec<PathBuf> = resolution
@@ -121,7 +121,7 @@ fn cross_file_finding(
             .collect::<Vec<_>>()
             .join(", ")
     );
-    let ids = resolution.scopes.containing(ctx.path);
+    let ids = resolution.scopes().containing(ctx.path);
     if ids.len() > 1 {
         let roots: Vec<_> = ids
             .iter()
@@ -132,7 +132,7 @@ fn cross_file_finding(
                     .filter(|path| *path != ctx.path)
                     .eq(&others)
             })
-            .filter_map(|&id| resolution.scopes.scopes[id].root.as_deref())
+            .filter_map(|&id| resolution.scopes().scopes[id].root.as_deref())
             .map(|root| format!("`{}`", resolution.display_path(root).display()))
             .collect();
         if !roots.is_empty() {

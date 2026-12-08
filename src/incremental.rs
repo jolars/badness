@@ -22,9 +22,10 @@ use crate::parser::{
 use crate::project::citations::document_cite_names;
 use crate::project::labels::{document_glossary_keys, document_label_names, document_ref_names};
 use crate::project::options::resolved_package_options;
+use crate::project::scopes::{DocumentScopes, document_scopes};
 use crate::project::{
-    BibTarget, IncludeEdgeKey, PackageEdgeKey, PackageOptionFacts, ProjectMember,
-    ResolvedCitations, ResolvedLabels, ResolvedPackageOptions, collect_bib_resource_targets,
+    BibTarget, CitationResolution, IncludeEdgeKey, LabelResolution, PackageEdgeKey,
+    PackageOptionFacts, ProjectMember, ResolvedPackageOptions, collect_bib_resource_targets,
     collect_include_edge_keys, collect_package_edge_keys, package_graph, package_option_facts,
     resolved_citations, resolved_labels, workspace_project,
 };
@@ -155,8 +156,7 @@ pub enum QueryKind {
     /// A file's merged signature scope -- its own definitions plus those of its
     /// transitively loaded local packages ([`scope_signatures`]).
     ScopeSignatures,
-    /// The cross-file label resolution ([`crate::project::resolved_labels`]); a
-    /// project-level query, not keyed on a single file.
+    /// Label definitions and uses in the document scope anchored at this file.
     ResolvedLabels,
     /// A `.bib` file's parse tree ([`parsed_bib_document`]).
     ParsedBibDocument,
@@ -169,8 +169,7 @@ pub enum QueryKind {
     /// A `.tex` file's bibliography-resource targets + `\nocite{*}` flag
     /// ([`file_cite_facts`]) -- the per-file citation firewall.
     FileCiteFacts,
-    /// The cross-file citation resolution ([`crate::project::resolved_citations`]);
-    /// a project-level query, not keyed on a single file.
+    /// Cite keys in the document scope anchored at this file.
     ResolvedCitations,
     /// A `.sty` file's statically-declared option surface
     /// ([`file_package_option_facts`]) -- the firewall the cross-file
@@ -460,6 +459,18 @@ pub fn document_signatures(db: &dyn IncrementalDb, file: SourceFile) -> Signatur
     scan_definitions(&parsed_tree_root(db, file))
 }
 
+/// The ordered local package inputs visible to this file. Keep equal load
+/// lists valid when the workspace's package graph changes elsewhere.
+#[salsa::tracked(returns(ref))]
+fn loaded_packages(db: &dyn IncrementalDb, file: SourceFile) -> Vec<SourceFile> {
+    let project = workspace_project(db);
+    package_graph(db)
+        .transitively_loaded(file.path(db))
+        .iter()
+        .filter_map(|path| project.member(path).map(|member| member.file))
+        .collect()
+}
+
 /// Merge local package signatures in load order, then document definitions,
 /// then explicit project declarations. This lets users override inferred
 /// signatures. The equality check prevents unrelated text edits from causing
@@ -471,26 +482,12 @@ pub fn scope_signatures(db: &dyn IncrementalDb, file: SourceFile) -> SignatureDb
         file: Some(file),
     });
 
-    let project = workspace_project(db);
-    let graph = package_graph(db);
-    let by_path: HashMap<&Path, SourceFile> = project
-        .members
-        .iter()
-        .map(|member| (member.path.as_path(), member.file))
-        .collect();
-
     let mut merged = SignatureDb::default();
-    for loaded in graph.transitively_loaded(file.path(db)) {
-        if let Some(&member) = by_path.get(loaded.as_path()) {
-            // Tag each merged name with the package's file stem, so hover can
-            // name the defining package (mirrors `semantic::load`).
-            match loaded.file_stem().and_then(|s| s.to_str()) {
-                Some(origin) => {
-                    merged.merge_from(document_signatures(db, member), Some(origin));
-                }
-                None => merged.merge_from(document_signatures(db, member), None),
-            }
-        }
+    for &member in loaded_packages(db, file) {
+        // Tag each merged name with the package's file stem, so hover can name
+        // the defining package (mirrors `semantic::load`).
+        let origin = member.path(db).file_stem().and_then(|stem| stem.to_str());
+        merged.merge_from(document_signatures(db, member), origin);
     }
     merged.merge_from(document_signatures(db, file), None);
     // Use the same precedence as the disk-backed signature collector.
@@ -530,19 +527,10 @@ pub fn scope_expl3_symbols(db: &dyn IncrementalDb, file: SourceFile) -> Vec<Expl
         kind: QueryKind::ScopeExpl3Symbols,
         file: Some(file),
     });
-    let project = workspace_project(db);
-    let graph = package_graph(db);
-    let by_path: HashMap<&Path, SourceFile> = project
-        .members
-        .iter()
-        .map(|member| (member.path.as_path(), member.file))
-        .collect();
     let mut names = std::collections::BTreeMap::new();
-    for loaded in graph.transitively_loaded(file.path(db)) {
-        if let Some(&member) = by_path.get(loaded.as_path()) {
-            for symbol in document_expl3_symbols(db, member) {
-                names.insert(symbol.name.clone(), symbol.kind);
-            }
+    for &member in loaded_packages(db, file) {
+        for symbol in document_expl3_symbols(db, member) {
+            names.insert(symbol.name.clone(), symbol.kind);
         }
     }
     for symbol in document_expl3_symbols(db, file) {
@@ -1297,11 +1285,16 @@ impl Analysis {
         &workspace_project(&self.0).members
     }
 
-    /// Resolve the current project's cross-file label and citation models (the
-    /// inputs the cross-file lint rules consume). The returned references borrow
-    /// the snapshot's salsa storage, so they live as long as this `Analysis`.
-    pub fn resolve_project(&self) -> (&ResolvedLabels, &ResolvedCitations) {
-        (resolved_labels(&self.0), resolved_citations(&self.0))
+    pub fn resolve_labels(&self) -> impl LabelResolution + '_ {
+        resolved_labels(&self.0)
+    }
+
+    pub fn resolve_citations(&self) -> impl CitationResolution + '_ {
+        resolved_citations(&self.0)
+    }
+
+    pub fn document_scopes(&self) -> &DocumentScopes {
+        &document_scopes(&self.0).scopes
     }
 
     /// Compute `file`'s merged signature scope ([`scope_signatures`]): its own

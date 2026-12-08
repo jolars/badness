@@ -11,21 +11,15 @@
     "npm/badness/package.json",
     "docs/package.json"
   ],
-  "platformAutomerge": false,
+  "platformAutomerge": true,
   "automergeType": "pr",
   "automergeStrategy": "squash",
-  "rebaseWhen": "automerging",
-  "prConcurrentLimit": 3,
+  "rebaseWhen": "conflicted",
   "semanticCommits": "enabled",
-  "semanticCommitType": "chore",
   "vulnerabilityAlerts": {
-    "enabled": false
+    "enabled": true
   },
   "packageRules": [
-    {
-      "matchManagers": ["github-actions"],
-      "semanticCommitType": "ci"
-    },
     {
       "matchManagers": ["github-actions"],
       "matchUpdateTypes": ["minor", "patch"],

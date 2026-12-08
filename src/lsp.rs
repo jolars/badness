@@ -98,7 +98,9 @@ use crate::formatter::{
     FormatOptions, FormatStyle, SentenceOptions, declared_scope, format_node_selection,
     format_node_with_signatures_sentence, format_with_declarations_sentence,
 };
-use crate::incremental::{Analysis, IncrementalDatabase, IncrementalDb, file_cite_facts};
+use crate::incremental::{
+    Analysis, IncrementalDatabase, IncrementalDb, SourceFile, file_cite_facts,
+};
 use crate::linter::{RuleSelection, Severity, lint_document};
 use crate::parser::{Edit, parse, parse_with_declarations};
 use crate::project::aux::AuxData;
@@ -423,18 +425,17 @@ fn config_file_stamp(path: &Path) -> Option<ConfigFileStamp> {
     })
 }
 
-fn canonical_anchor_is_current(anchor: &Path, canonical: &Path) -> bool {
+fn canonical_path_is_current(path: &Path, canonical: &Path) -> bool {
     #[cfg(target_os = "linux")]
-    if anchor == canonical {
+    if path.is_absolute() && path == canonical {
         use rustix::fs::{CWD, Mode, OFlags, ResolveFlags, openat2};
 
         // Success proves that no component redirects the already canonical
-        // spelling. Unlike O_NOFOLLOW, this checks ancestors too. The temporary
-        // O_PATH descriptor neither reads the directory nor retains a handle.
+        // spelling. Unlike O_NOFOLLOW, this checks ancestors too.
         if openat2(
             CWD,
-            anchor,
-            OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
+            path,
+            OFlags::PATH | OFlags::CLOEXEC,
             Mode::empty(),
             ResolveFlags::NO_SYMLINKS,
         )
@@ -445,7 +446,7 @@ fn canonical_anchor_is_current(anchor: &Path, canonical: &Path) -> bool {
     }
     // Symlinks, unsupported kernels, and failed probes use the same proof as
     // ordinary discovery. Other platforms always take this path.
-    anchor.canonicalize().is_ok_and(|path| path == canonical)
+    path.canonicalize().is_ok_and(|path| path == canonical)
 }
 
 /// The discovery predicates are fixed until a candidate or the canonical anchor
@@ -487,7 +488,7 @@ impl ProjectConfigFingerprint {
     fn is_fresh(&self, anchor: &Path) -> bool {
         // Equal stamps alone cannot detect a symlink redirecting discovery to
         // another directory, whose config also supplies relative path settings.
-        canonical_anchor_is_current(anchor, &self.canonical_anchor)
+        canonical_path_is_current(anchor, &self.canonical_anchor)
             && self
                 .candidates
                 .iter()
@@ -534,7 +535,11 @@ impl CachedSettings {
                 .iter()
                 .all(|(path, canonical, stamp)| {
                     *stamp == config_file_stamp(path)
-                        && *canonical == canonical_config_event_path(path)
+                        && if stamp.is_some() {
+                            canonical_path_is_current(path, canonical)
+                        } else {
+                            *canonical == canonical_config_event_path(path)
+                        }
                 })
     }
 }
@@ -690,7 +695,7 @@ impl GlobalState {
                         } else {
                             anchor
                                 .ancestors()
-                                .find(|ancestor| canonical_anchor_is_current(ancestor, root))
+                                .find(|ancestor| canonical_path_is_current(ancestor, root))
                                 .unwrap_or(root)
                         };
                         resolved.build.root = Some(root.join(build_root));
@@ -5568,14 +5573,12 @@ enum CursorTarget {
     Citations(Vec<SmolStr>),
 }
 
-/// The renameable key under the cursor: which name(s) to rewrite project-wide
-/// ([`target`](Self::target)), the precise key-token span the cursor sits on (for
-/// the `prepareRename` range), and the current key text as the rename placeholder.
+/// The key under the cursor and the span of its token.
 #[derive(Debug)]
-struct RenameTarget {
-    target: CursorTarget,
+struct KeyTarget<'a> {
+    name: &'a str,
     span: TextRange,
-    placeholder: SmolStr,
+    citation: bool,
 }
 
 /// Compute the definition locations for a go-to-definition at `position`, preferring
@@ -5922,17 +5925,17 @@ fn references_target_under_cursor(model: &SemanticModel, offset: usize) -> Optio
 /// what makes `prepareRename` decline outside a key. Precedence mirrors
 /// [`reference_under_cursor`] (refs, then citations, then label defs); the spans are
 /// disjoint, so at most one matches.
-fn rename_target_under_cursor(model: &SemanticModel, offset: usize) -> Option<RenameTarget> {
+fn key_target_under_cursor(model: &SemanticModel, offset: usize) -> Option<KeyTarget<'_>> {
     let at = TextSize::new(offset as u32);
     if let Some(r) = model
         .refs()
         .iter()
         .find(|r| r.key_range.contains_inclusive(at))
     {
-        return Some(RenameTarget {
-            target: CursorTarget::Labels(vec![r.name.clone()]),
+        return Some(KeyTarget {
+            name: &r.name,
             span: r.key_range,
-            placeholder: r.name.clone(),
+            citation: false,
         });
     }
     if let Some(c) = model
@@ -5940,20 +5943,20 @@ fn rename_target_under_cursor(model: &SemanticModel, offset: usize) -> Option<Re
         .iter()
         .find(|c| c.key_range.contains_inclusive(at))
     {
-        return Some(RenameTarget {
-            target: CursorTarget::Citations(vec![c.name.clone()]),
+        return Some(KeyTarget {
+            name: &c.name,
             span: c.key_range,
-            placeholder: c.name.clone(),
+            citation: true,
         });
     }
     let label = model
         .labels()
         .iter()
         .find(|l| l.key_range.contains_inclusive(at))?;
-    Some(RenameTarget {
-        target: CursorTarget::Labels(vec![label.name.clone()]),
+    Some(KeyTarget {
+        name: &label.name,
         span: label.key_range,
-        placeholder: label.name.clone(),
+        citation: false,
     })
 }
 
@@ -6044,32 +6047,26 @@ fn compute_document_highlight(
         };
         let collect = |root: &SyntaxNode, model: &SemanticModel| -> Vec<DocumentHighlight> {
             // A cross-reference key takes precedence when the cursor is on one.
-            if let Some(target) = rename_target_under_cursor(model, offset) {
-                return match &target.target {
-                    CursorTarget::Labels(_) => {
-                        let name = &target.placeholder;
-                        let defs = model
-                            .labels()
-                            .iter()
-                            .filter(|l| &l.name == name)
-                            .map(|l| highlight(l.key_range, DocumentHighlightKind::WRITE));
-                        let uses = model
-                            .refs()
-                            .iter()
-                            .filter(|r| &r.name == name)
-                            .map(|r| highlight(r.key_range, DocumentHighlightKind::READ));
-                        defs.chain(uses).collect()
-                    }
-                    CursorTarget::Citations(_) => {
-                        let name = &target.placeholder;
-                        model
-                            .citations()
-                            .iter()
-                            .filter(|c| &c.name == name)
-                            .map(|c| highlight(c.key_range, DocumentHighlightKind::READ))
-                            .collect()
-                    }
-                };
+            if let Some(target) = key_target_under_cursor(model, offset) {
+                if target.citation {
+                    return model
+                        .citations()
+                        .iter()
+                        .filter(|c| c.name == target.name)
+                        .map(|c| highlight(c.key_range, DocumentHighlightKind::READ))
+                        .collect();
+                }
+                let defs = model
+                    .labels()
+                    .iter()
+                    .filter(|l| l.name == target.name)
+                    .map(|l| highlight(l.key_range, DocumentHighlightKind::WRITE));
+                let uses = model
+                    .refs()
+                    .iter()
+                    .filter(|r| r.name == target.name)
+                    .map(|r| highlight(r.key_range, DocumentHighlightKind::READ));
+                return defs.chain(uses).collect();
             }
             // Otherwise, a `\begin`/`\end` delimiter pair.
             environment_pair_ranges(root, offset)
@@ -6100,51 +6097,72 @@ fn compute_prepare_rename(
     let offset = idx.offset_at(position.line, position.character);
 
     let computed = salsa::Cancelled::catch(AssertUnwindSafe(|| {
-        // `.bib` origin: the `@entry` key under the cursor.
-        if file_kind_for(path) == FileKind::Bib {
-            let (key, key_range) = bib_entry_under_cursor(snapshot, path, text, offset)?;
-            let file = snapshot.lookup_file(path)?;
-            snapshot.text_is_current(file, text).then_some(())?;
-            key_rename_sites(snapshot, path, key_range, &key, true, None)?;
-            return Some((lsp_range(&idx, key_range), key.to_string()));
-        }
-        // `.tex` origin: a `\ref`/`\cite` use or a `\label` definition. The parsed
-        // `root` is kept for the command/environment name fallback below.
-        let (root, target) = match snapshot.lookup_file(path) {
-            Some(file) if snapshot.text_is_current(file, text) => (
-                snapshot.parsed_tree(file),
-                rename_target_under_cursor(snapshot.semantic_model(file), offset),
-            ),
-            _ => {
-                let (root, model) = fallback_tex_model(snapshot, path, text);
-                let target = rename_target_under_cursor(&model, offset);
-                (root, target)
+        match symbol_rename_target(snapshot, path, text, offset)? {
+            SymbolRenameTarget::Key(file, target) => {
+                key_rename_sites(
+                    snapshot,
+                    file,
+                    target.span,
+                    target.name,
+                    target.citation,
+                    None,
+                )?;
+                Some((lsp_range(&idx, target.span), target.name.to_owned()))
             }
-        };
-        if let Some(target) = target {
-            let file = snapshot.lookup_file(path)?;
-            snapshot.text_is_current(file, text).then_some(())?;
-            key_rename_sites(
-                snapshot,
-                path,
-                target.span,
-                &target.placeholder,
-                matches!(target.target, CursorTarget::Citations(_)),
-                None,
-            )?;
-            return Some((lsp_range(&idx, target.span), target.placeholder.to_string()));
+            SymbolRenameTarget::Name(_, target) => {
+                Some((lsp_range(&idx, target.span), target.name.to_string()))
+            }
         }
-        // Not a key: a command or environment name, gated to user-defined names
-        // (a project definition site must exist -- renaming `\textbf` or
-        // `verbatim` over a partial namespace view is a footgun).
-        let sites = scan_definition_sites(&root);
-        let target = name_refs::name_target_under_cursor(&root, offset, &sites)?;
-        if !name_rename_allowed(snapshot, path, &sites, &target) {
-            return None;
-        }
-        Some((lsp_range(&idx, target.span), target.name.to_string()))
     }));
     computed.ok().flatten()
+}
+
+enum SymbolRenameTarget<'a> {
+    Key(SourceFile, KeyTarget<'a>),
+    Name(&'a Path, NameTarget),
+}
+
+/// Key renames require a current snapshot. Command and environment renames
+/// can also use definitions found in the live buffer.
+fn symbol_rename_target<'a>(
+    snapshot: &'a Analysis,
+    path: &'a Path,
+    text: &TextBuffer,
+    offset: usize,
+) -> Option<SymbolRenameTarget<'a>> {
+    let current = snapshot
+        .lookup_file(path)
+        .filter(|&file| snapshot.text_is_current(file, text));
+    if file_kind_for(path) == FileKind::Bib {
+        let file = current?;
+        let entry = bib_entry_at_offset(snapshot.bib_semantic_model(file), offset)?;
+        return Some(SymbolRenameTarget::Key(
+            file,
+            KeyTarget {
+                name: &entry.key,
+                span: entry.key_range,
+                citation: true,
+            },
+        ));
+    }
+
+    let (root, origin) = if let Some(file) = current {
+        if let Some(target) = key_target_under_cursor(snapshot.semantic_model(file), offset) {
+            return Some(SymbolRenameTarget::Key(file, target));
+        }
+        (snapshot.parsed_tree(file), snapshot.file_path(file))
+    } else {
+        let (root, model) = fallback_tex_model(snapshot, path, text);
+        // A key in the live buffer still takes precedence if its snapshot is stale.
+        if key_target_under_cursor(&model, offset).is_some() {
+            return None;
+        }
+        (root, path)
+    };
+    let sites = scan_definition_sites(&root);
+    let target = name_refs::name_target_under_cursor(&root, offset, &sites)?;
+    name_rename_allowed(snapshot, path, &sites, &target)
+        .then_some(SymbolRenameTarget::Name(origin, target))
 }
 
 /// The user-defined rename gate: `target` is renameable when a matching
@@ -6194,59 +6212,21 @@ fn compute_rename(
     let offset = idx.offset_at(position.line, position.character);
 
     let changes = salsa::Cancelled::catch(AssertUnwindSafe(|| {
-        if file_kind_for(path) == FileKind::Bib {
-            if !snapshot
-                .lookup_file(path)
-                .is_some_and(|file| snapshot.text_is_current(file, text))
-            {
-                return HashMap::new();
+        let (origin, target) = match symbol_rename_target(snapshot, path, text, offset) {
+            Some(SymbolRenameTarget::Key(file, target)) => {
+                return key_rename_edits(
+                    snapshot,
+                    file,
+                    target.span,
+                    target.name,
+                    target.citation,
+                    new_name,
+                    enc,
+                );
             }
-            let Some((key, span)) = bib_entry_under_cursor(snapshot, path, text, offset) else {
-                return HashMap::new();
-            };
-            return key_rename_edits(snapshot, path, span, &key, true, new_name, enc);
-        }
-
-        // `.tex` origin: a `\ref`/`\cite` use or a `\label` definition. The parsed
-        // `root` is kept for the command/environment name fallback below.
-        let (root, target, origin) = match snapshot.lookup_file(path) {
-            Some(file) if snapshot.text_is_current(file, text) => (
-                snapshot.parsed_tree(file),
-                rename_target_under_cursor(snapshot.semantic_model(file), offset),
-                snapshot.file_path(file).to_path_buf(),
-            ),
-            _ => {
-                let (root, model) = fallback_tex_model(snapshot, path, text);
-                let target = rename_target_under_cursor(&model, offset);
-                (root, target, path.to_path_buf())
-            }
+            Some(SymbolRenameTarget::Name(origin, target)) => (origin, target),
+            None => return HashMap::new(),
         };
-        if let Some(target) = target {
-            if !snapshot
-                .lookup_file(path)
-                .is_some_and(|file| snapshot.text_is_current(file, text))
-            {
-                return HashMap::new();
-            }
-            return key_rename_edits(
-                snapshot,
-                &origin,
-                target.span,
-                &target.placeholder,
-                matches!(target.target, CursorTarget::Citations(_)),
-                new_name,
-                enc,
-            );
-        }
-        // Not a key: a command or environment name, gated to user-defined names
-        // like `compute_prepare_rename` (a client may skip prepareRename).
-        let sites = scan_definition_sites(&root);
-        let Some(target) = name_refs::name_target_under_cursor(&root, offset, &sites) else {
-            return HashMap::new();
-        };
-        if !name_rename_allowed(snapshot, path, &sites, &target) {
-            return HashMap::new();
-        }
         let packages = snapshot.package_graph();
         match target.kind {
             NameKind::Command => {
@@ -6256,13 +6236,13 @@ fn compute_rename(
                 if !is_valid_command_name(bare, &target.name) {
                     return HashMap::new();
                 }
-                rename_command_edits(snapshot, packages, &origin, &target.name, bare, enc)
+                rename_command_edits(snapshot, packages, origin, &target.name, bare, enc)
             }
             NameKind::Environment => {
                 if !is_valid_key(new_name) {
                     return HashMap::new();
                 }
-                rename_environment_edits(snapshot, packages, &origin, &target, new_name, enc)
+                rename_environment_edits(snapshot, packages, origin, &target, new_name, enc)
             }
         }
     }))
@@ -6270,22 +6250,24 @@ fn compute_rename(
     finalize_rename(changes)
 }
 
-/// The cite key of the `@entry` whose key range covers `offset` in a `.bib`
-/// buffer, with that key's byte range. Reads the cached model when current, else a
-/// fresh bib parse (the bib analog of [`compute_references`]'s `.tex` guard).
+fn bib_entry_at_offset(model: &BibModel, offset: usize) -> Option<&crate::bib::semantic::Entry> {
+    let at = TextSize::new(offset as u32);
+    model
+        .entries()
+        .iter()
+        .find(|entry| entry.key_range.contains_inclusive(at))
+}
+
+/// The cite key and byte range under the cursor, using the cached model when
+/// current and a fresh parse otherwise.
 fn bib_entry_under_cursor(
     snapshot: &Analysis,
     path: &Path,
     text: &str,
     offset: usize,
 ) -> Option<(SmolStr, TextRange)> {
-    let at = TextSize::new(offset as u32);
     let find = |model: &BibModel| {
-        model
-            .entries()
-            .iter()
-            .find(|e| e.key_range.contains_inclusive(at))
-            .map(|e| (e.key.clone(), e.key_range))
+        bib_entry_at_offset(model, offset).map(|entry| (entry.key.clone(), entry.key_range))
     };
     match snapshot.lookup_file(path) {
         Some(file) if snapshot.text_is_current(file, text) => {
@@ -6384,7 +6366,7 @@ fn reference_citation_locations(
                 citations.scopes.members(
                     definitions
                         .iter()
-                        .flat_map(|(path, _)| citations.bib_scopes(path)),
+                        .flat_map(|site| citations.bib_scopes(snapshot.file_path(site.file))),
                 )
             }
         };
@@ -6494,7 +6476,11 @@ fn lsp_range(idx: &LineIndex, range: TextRange) -> Range {
     byte_range_to_lsp(idx, usize::from(range.start()), usize::from(range.end()))
 }
 
-type KeySite = (PathBuf, TextRange);
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct KeySite {
+    file: SourceFile,
+    range: TextRange,
+}
 
 fn key_definitions(
     snapshot: &Analysis,
@@ -6514,7 +6500,10 @@ fn key_definitions(
                     .entries()
                     .iter()
                     .filter(|entry| entry.key.eq_ignore_ascii_case(key))
-                    .map(|entry| (path.clone(), entry.key_range)),
+                    .map(|entry| KeySite {
+                        file,
+                        range: entry.key_range,
+                    }),
             );
         } else {
             sites.extend(
@@ -6523,7 +6512,10 @@ fn key_definitions(
                     .labels()
                     .iter()
                     .filter(|label| label.name == key)
-                    .map(|label| (path.clone(), label.key_range)),
+                    .map(|label| KeySite {
+                        file,
+                        range: label.key_range,
+                    }),
             );
         }
     }
@@ -6535,14 +6527,13 @@ fn key_definitions(
 /// A missing key can be corrected when all its occurrences share one scope.
 fn key_rename_sites(
     snapshot: &Analysis,
-    origin: &Path,
+    origin_file: SourceFile,
     span: TextRange,
     key: &str,
     citation: bool,
     new_name: Option<&str>,
 ) -> Option<Vec<KeySite>> {
     let (labels, citations) = snapshot.resolve_project();
-    let origin_file = snapshot.lookup_file(origin)?;
     let origin = snapshot.file_path(origin_file);
     let bib_origin = citation && file_kind_for(origin) == FileKind::Bib;
     let scopes = if citation {
@@ -6574,7 +6565,7 @@ fn key_rename_sites(
         paths == selected_paths || key_definitions(snapshot, paths, key, citation) == selected
     };
     if bib_origin {
-        if selected.len() != 1 || selected[0].1 != span {
+        if selected.len() != 1 || selected[0].range != span {
             return None;
         }
     } else {
@@ -6589,11 +6580,18 @@ fn key_rename_sites(
     let ids: Vec<_> = if selected.is_empty() {
         origin_scopes.to_vec()
     } else if citation {
-        citations.bib_scopes(&selected[0].0).collect()
+        citations
+            .bib_scopes(snapshot.file_path(selected[0].file))
+            .collect()
     } else {
         selected
             .iter()
-            .flat_map(|(path, _)| scopes.containing(path).iter().copied())
+            .flat_map(|site| {
+                scopes
+                    .containing(snapshot.file_path(site.file))
+                    .iter()
+                    .copied()
+            })
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect()
@@ -6601,7 +6599,7 @@ fn key_rename_sites(
     if bib_origin
         && ids.is_empty()
         && new_name.is_some_and(|name| {
-            key_definitions(snapshot, std::slice::from_ref(&selected[0].0), name, true)
+            key_definitions(snapshot, selected_paths, name, true)
                 .iter()
                 .any(|site| !selected.contains(site))
         })
@@ -6632,7 +6630,7 @@ fn key_rename_sites(
         };
         if !uses.is_empty() {
             affected.extend(scopes.containing(path));
-            sites.extend(uses.into_iter().map(|range| (path.to_path_buf(), range)));
+            sites.extend(uses.into_iter().map(|range| KeySite { file, range }));
         }
     }
 
@@ -6682,24 +6680,29 @@ fn key_rename_has_alias(snapshot: &Analysis, sites: &[KeySite]) -> bool {
     #[cfg(not(unix))]
     let file_identity = |path: &Path| path.canonicalize().ok();
 
-    let edited: HashSet<_> = sites.iter().map(|(path, _)| path.as_path()).collect();
-    let identities: HashMap<_, _> = edited
-        .into_iter()
-        .filter_map(|path| file_identity(path).map(|identity| (identity, path)))
-        .collect();
+    let edited: HashSet<_> = sites.iter().map(|site| site.file).collect();
+    let mut identities = HashSet::with_capacity(edited.len());
+    for &file in &edited {
+        if let Some(identity) = file_identity(snapshot.file_path(file))
+            && !identities.insert(identity)
+        {
+            return true;
+        }
+    }
+
+    // The edited files were already checked. Read each remaining member's
+    // identity for this request so on-disk aliases are visible right away.
     !identities.is_empty()
         && snapshot.project_members().iter().any(|member| {
-            file_identity(&member.path).is_some_and(|identity| {
-                identities
-                    .get(&identity)
-                    .is_some_and(|&path| path != member.path)
-            })
+            !edited.contains(&member.file)
+                && file_identity(&member.path)
+                    .is_some_and(|identity| identities.contains(&identity))
         })
 }
 
 fn key_rename_edits(
     snapshot: &Analysis,
-    origin: &Path,
+    origin_file: SourceFile,
     span: TextRange,
     key: &str,
     citation: bool,
@@ -6709,13 +6712,13 @@ fn key_rename_edits(
     if !is_valid_key(new_name) {
         return HashMap::new();
     }
-    let Some(sites) = key_rename_sites(snapshot, origin, span, key, citation, Some(new_name))
+    let Some(sites) = key_rename_sites(snapshot, origin_file, span, key, citation, Some(new_name))
     else {
         return HashMap::new();
     };
     let mut changes = HashMap::new();
-    for (path, range) in sites {
-        let (Some(file), Some(uri)) = (snapshot.lookup_file(&path), path_to_uri(&path)) else {
+    for KeySite { file, range } in sites {
+        let Some(uri) = path_to_uri(snapshot.file_path(file)) else {
             return HashMap::new();
         };
         push_edit(
@@ -7182,8 +7185,11 @@ fn strip_drive_letter_slash(path: &str) -> &str {
 
 /// Percent-decode a URI path component (`%20` -> space, ...), leaving any malformed
 /// escape verbatim. ASCII-oriented but UTF-8-safe for well-formed input.
-fn percent_decode(s: &str) -> String {
+fn percent_decode(s: &str) -> std::borrow::Cow<'_, str> {
     let bytes = s.as_bytes();
+    if !bytes.contains(&b'%') {
+        return std::borrow::Cow::Borrowed(s);
+    }
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
@@ -7201,7 +7207,7 @@ fn percent_decode(s: &str) -> String {
             i += 1;
         }
     }
-    String::from_utf8_lossy(&out).into_owned()
+    std::borrow::Cow::Owned(String::from_utf8_lossy(&out).into_owned())
 }
 
 /// Build a `file://` URI from a filesystem path -- the inverse of [`uri_to_fs_path`],
@@ -8304,6 +8310,28 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
+    fn cached_settings_detects_external_source_replaced_by_symlink() {
+        let project = tempfile::tempdir().unwrap();
+        let external = tempfile::tempdir().unwrap();
+        let source = external.path().join("config.toml");
+        let target = external.path().join("target.toml");
+        std::fs::write(&source, "[format]\nline-width = 40\n").unwrap();
+        let cached = CachedSettings::new(
+            ResolvedSettings::from_editor(&EditorSettings::default()),
+            project.path(),
+            vec![source.clone()],
+        );
+        assert!(cached.is_fresh(project.path()));
+
+        let stamp = config_file_stamp(&source);
+        std::fs::rename(&source, &target).unwrap();
+        std::os::unix::fs::symlink(&target, &source).unwrap();
+        assert_eq!(config_file_stamp(&source), stamp);
+        assert!(!cached.is_fresh(project.path()));
+    }
+
+    #[test]
     fn resolve_settings_refreshes_when_extended_config_changes() {
         let dir = tempfile::tempdir().unwrap();
         let base = dir.path().join("shared.toml");
@@ -8330,10 +8358,10 @@ mod tests {
         let anchor = dir.path().join("chapters");
         std::fs::create_dir(&anchor).unwrap();
         let canonical = anchor.canonicalize().unwrap();
-        assert!(canonical_anchor_is_current(&anchor, &canonical));
-        assert!(!canonical_anchor_is_current(&anchor, dir.path()));
+        assert!(canonical_path_is_current(&anchor, &canonical));
+        assert!(!canonical_path_is_current(&anchor, dir.path()));
         std::fs::remove_dir(&anchor).unwrap();
-        assert!(!canonical_anchor_is_current(&anchor, &canonical));
+        assert!(!canonical_path_is_current(&anchor, &canonical));
     }
 
     #[test]
@@ -8347,18 +8375,18 @@ mod tests {
         let anchor = parent.join("chapters");
         std::fs::create_dir_all(&anchor).unwrap();
         let canonical = anchor.canonicalize().unwrap();
-        assert!(canonical_anchor_is_current(&anchor, &canonical));
+        assert!(canonical_path_is_current(&anchor, &canonical));
         // The anchor keeps its inode, but its physical ancestors have changed.
         std::fs::rename(&parent, &moved).unwrap();
         symlink(&moved, &parent).unwrap();
-        assert!(!canonical_anchor_is_current(&anchor, &canonical));
-        assert!(canonical_anchor_is_current(
+        assert!(!canonical_path_is_current(&anchor, &canonical));
+        assert!(canonical_path_is_current(
             &anchor,
             &anchor.canonicalize().unwrap()
         ));
 
         let unnormalized = parent.join("..").join("original").join("chapters");
-        assert!(canonical_anchor_is_current(
+        assert!(canonical_path_is_current(
             &unnormalized,
             &unnormalized.canonicalize().unwrap()
         ));
@@ -8775,7 +8803,7 @@ mod tests {
         for _ in 0..2 {
             let changes = key_rename_edits(
                 &snapshot,
-                &main,
+                snapshot.lookup_file(&main).unwrap(),
                 TextRange::default(),
                 "key",
                 true,
@@ -8794,6 +8822,30 @@ mod tests {
             .collect();
         assert_eq!(indexed.len(), 2);
         assert!(!indexed.contains(&db.lookup_file(&unrelated)));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn key_rename_detects_hard_link_created_between_requests() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("main.tex");
+        let other = dir.path().join("other.tex");
+        let text = "\\label{old}\\ref{old}\n";
+        std::fs::write(&source, text).unwrap();
+        std::fs::write(&other, "").unwrap();
+        let mut db = IncrementalDatabase::default();
+        let origin = db.upsert_file(&source, text);
+        db.reparse_stage_edits(origin, None);
+        let file = db.upsert_file(&other, "");
+        db.reparse_stage_edits(file, None);
+        let snapshot = db.snapshot();
+        let sites =
+            || key_rename_sites(&snapshot, origin, TextRange::default(), "old", false, None);
+
+        assert_eq!(sites().unwrap().len(), 2);
+        std::fs::remove_file(&other).unwrap();
+        std::fs::hard_link(&source, &other).unwrap();
+        assert!(sites().is_none());
     }
 
     #[test]

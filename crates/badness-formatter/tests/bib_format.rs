@@ -9,17 +9,15 @@ use badness_formatter::bib::syntax::SyntaxKind;
 use badness_formatter::bib::{ast, format, format_with_style, parse, reconstruct};
 use badness_formatter::formatter::{FormatStyle, LineEnding};
 
-/// Compare entry types, citation keys, and string macro bindings across a
-/// formatting pass. Sorting and omitting byte ranges allow the formatter to
-/// move entries and fields.
+/// Compare entry types and citation keys in source order. Compare string macro
+/// bindings without byte ranges or use order since fields can move.
 fn meaning(text: &str) -> (Vec<(String, String)>, Vec<String>, Vec<String>) {
     let model = Model::build(&parse(text).syntax());
-    let mut entries: Vec<(String, String)> = model
+    let entries: Vec<(String, String)> = model
         .entries()
         .iter()
         .map(|e| (e.entry_type.to_string(), e.key.to_string()))
         .collect();
-    entries.sort();
     let mut defs: Vec<String> = model
         .string_defs()
         .iter()
@@ -37,7 +35,7 @@ fn meaning(text: &str) -> (Vec<(String, String)>, Vec<String>, Vec<String>) {
 
 /// Compare field content across a formatting pass. Normalize value
 /// delimiters and whitespace so the check allows reflow and brace changes.
-/// Sort the signatures to allow field and entry reordering. The sort
+/// Sort the signatures to allow field reordering. The sort
 /// fixtures check the relative order of duplicate fields separately.
 ///
 /// [`comments`] checks comments inside values because the formatter may

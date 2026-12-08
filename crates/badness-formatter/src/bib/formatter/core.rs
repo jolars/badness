@@ -114,15 +114,12 @@ fn format_root(root: &SyntaxNode, style: FormatStyle) -> String {
         let index = protected.partition_point(|span| span.end() <= start);
         protected.get(index).filter(|span| span.contains(start))
     };
-    let blocks = super::sort::sorted_blocks(root, |block| {
-        protection(block.text_range().start()).is_some()
-    });
     let ending = if style.line_ending == LineEnding::Auto {
         let text = root.text();
         // A leading protected span can supply the first output break before we
         // emit any separators. Detect from that span so the next pass agrees.
-        let leading_protected = blocks
-            .first()
+        let leading_protected = root
+            .first_child()
             .and_then(|block| protection(block.text_range().start()))
             .map(|span| text.slice(*span - root.text_range().start()))
             .filter(|span| span.contains_char('\n'));
@@ -137,9 +134,9 @@ fn format_root(root: &SyntaxNode, style: FormatStyle) -> String {
     let mut previous_verb = None;
     let mut verbatim_until = root.text_range().start();
     let mut previous_raw_junk = false;
-    for (index, block) in blocks.iter().enumerate() {
+    for (index, block) in root.children().enumerate() {
         let start = block.text_range().start();
-        let verb = lint_directive_verb(block);
+        let verb = lint_directive_verb(&block);
         if let Some(span) = protection(start) {
             if start < verbatim_until {
                 previous_verb = verb;
@@ -169,7 +166,7 @@ fn format_root(root: &SyntaxNode, style: FormatStyle) -> String {
                     Ir::empty_line()
                 });
             }
-            pending.push(lower_block(block, cx));
+            pending.push(lower_block(&block, cx));
             previous_raw_junk = false;
         }
         previous_verb = verb;
@@ -884,10 +881,10 @@ mod suppression_tests {
     }
 
     #[test]
-    fn skip_pins_the_next_entry_through_stacked_comments() {
+    fn skip_preserves_the_next_entry_through_stacked_comments() {
         assert_format(
             "@comment{badness-format skip}\n@comment{ordinary}\n@MISC{z}\n@MISC{b}\n@MISC{a}",
-            "@comment{badness-format skip}\n\n@comment{ordinary}\n\n@MISC{z}\n\n@misc{a}\n\n@misc{b}\n",
+            "@comment{badness-format skip}\n\n@comment{ordinary}\n\n@MISC{z}\n\n@misc{b}\n\n@misc{a}\n",
         );
     }
 

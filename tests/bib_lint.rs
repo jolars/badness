@@ -128,7 +128,7 @@ fn comment_directive_suppresses_following_entry() {
 }
 
 #[test]
-fn formatting_preserves_comment_directive_target_during_sort() {
+fn formatting_preserves_comment_directive_target() {
     let src = "\
 @comment{badness-lint skip unknown-field: intentional}
 @book{zulu, title={Z}, unknown={U}}

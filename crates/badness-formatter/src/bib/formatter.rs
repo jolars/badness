@@ -9,7 +9,7 @@ mod sort;
 
 pub use core::{FormatError, format, format_node, format_with_style};
 
-/// Lint directives keep their attachment during formatting and sorting.
+/// Lint directives keep their attachment during formatting.
 fn lint_directive_verb(node: &SyntaxNode) -> Option<Verb> {
     comment_directive(node)
         .and_then(|directive| directive.axis.covers_lint().then_some(directive.verb))

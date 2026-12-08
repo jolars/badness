@@ -52,7 +52,7 @@ Keep these boundaries intact:
 ## Development workflow
 
 - All crates in the main workspace use Rust edition 2024. Keep the supported
-  Rust 1.89 floor in `workspace.package.rust-version`, its per-crate inheritance,
+  Rust 1.95 floor in `workspace.package.rust-version`, its per-crate inheritance,
   and the MSRV CI job in lockstep; `rust-toolchain.toml` separately pins the
   current development and release compiler.
 - Use `go-task` through `Taskfile.yml` for project tasks.

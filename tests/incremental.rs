@@ -473,6 +473,8 @@ fn has_verbatim_body(db: &IncrementalDatabase, file: badness_dev::incremental::S
 fn declaring_an_environment_reparses_the_file() {
     let mut db = IncrementalDatabase::default();
     let file = db.upsert_file(Path::new("main.tex"), MYCODE_DOC.to_owned());
+    let other = db.upsert_file(Path::new("other.tex"), MYCODE_DOC.to_owned());
+    assert!(!has_verbatim_body(&db, other));
     db.clear_query_log();
 
     // Declaration-blind, `mycode` is an unknown environment with an ordinary body.
@@ -480,11 +482,12 @@ fn declaring_an_environment_reparses_the_file() {
     assert_eq!(parse_count(&db), 1);
 
     db.clear_query_log();
-    assert!(db.set_declarations(declared(MYCODE_VERBATIM)));
+    assert!(db.set_file_declarations(file, declared(MYCODE_VERBATIM)));
 
     // Editing the declarations reparses: the memo may not survive a change to
     // the one non-text input the parse is allowed to read.
     assert!(has_verbatim_body(&db, file));
+    assert!(!has_verbatim_body(&db, other));
     assert_eq!(parse_count(&db), 1);
 }
 
@@ -492,14 +495,13 @@ fn declaring_an_environment_reparses_the_file() {
 fn unchanged_declarations_do_not_reparse() {
     let mut db = IncrementalDatabase::default();
     let file = db.upsert_file(Path::new("main.tex"), MYCODE_DOC.to_owned());
-    assert!(db.set_declarations(declared(MYCODE_VERBATIM)));
+    assert!(db.set_file_declarations(file, declared(MYCODE_VERBATIM)));
     let _ = db.parsed_tree(file);
 
     db.clear_query_log();
-    // Re-publishing the same block is what the language server does on every
-    // dispatch, so it must not bump the revision -- a write here would reparse
-    // the whole database per keystroke.
-    assert!(!db.set_declarations(declared(MYCODE_VERBATIM)));
+    // Text updates can carry the same declarations, so comparing equal blocks
+    // must leave the cached parse valid.
+    assert!(!db.set_file_declarations(file, declared(MYCODE_VERBATIM)));
     let _ = db.parsed_tree(file);
 
     assert_eq!(parse_count(&db), 0);
@@ -510,19 +512,19 @@ fn unchanged_declarations_do_not_reparse() {
 ///
 /// The two tiers share one salsa input, so without the
 /// `parse_declarations`/`semantic_declarations` split this write would bump the
-/// revision for every parse in the project, and `parsed_document` (`no_eq`)
+/// revision seen by the file's parse, and `parsed_document` (`no_eq`)
 /// could never backdate its way out.
 #[test]
 fn command_declarations_do_not_reparse() {
     let mut db = IncrementalDatabase::default();
     let file = db.upsert_file(Path::new("main.tex"), MYCODE_DOC.to_owned());
-    assert!(db.set_declarations(declared(MYCODE_VERBATIM)));
+    assert!(db.set_file_declarations(file, declared(MYCODE_VERBATIM)));
     assert!(has_verbatim_body(&db, file));
 
     db.clear_query_log();
     // The environment half is byte-for-byte what it was; only a command is added.
     let both = format!("{MYCODE_VERBATIM}\n[commands.myref]\nlike = 'cref'\n");
-    assert!(db.set_declarations(declared(&both)));
+    assert!(db.set_file_declarations(file, declared(&both)));
 
     assert!(
         has_verbatim_body(&db, file),
@@ -545,7 +547,7 @@ fn command_declarations_rebuild_the_semantic_model() {
     assert!(db.semantic_model(file).refs().is_empty());
 
     db.clear_query_log();
-    assert!(db.set_declarations(declared("[commands.eqrefs]\nlike = 'cref'\n")));
+    assert!(db.set_file_declarations(file, declared("[commands.eqrefs]\nlike = 'cref'\n")));
     let model = db.semantic_model(file);
     assert_eq!(
         model
@@ -586,7 +588,7 @@ fn declarations_are_the_top_tier_of_the_signature_scope() {
     assert_eq!(scanned.args.len(), 1);
     assert!(!scanned.verbatim_body);
 
-    db.set_declarations(declared(MYCODE_VERBATIM));
+    db.set_file_declarations(main, declared(MYCODE_VERBATIM));
     let scope = db.snapshot();
     let declared_sig = scope
         .scope_signatures(main)
@@ -856,7 +858,7 @@ fn the_reparse_base_carries_the_declarations_it_was_parsed_under() {
     let before = db.reparse_prev(file).expect("a base");
     assert_eq!(before.declared, ResolvedDeclarations::default());
 
-    db.set_declarations(declared(MYCODE_VERBATIM));
+    db.set_file_declarations(file, declared(MYCODE_VERBATIM));
     db.parsed_tree(file);
     let after = db.reparse_prev(file).expect("a base");
     assert_ne!(

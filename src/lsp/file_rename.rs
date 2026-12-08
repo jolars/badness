@@ -14,7 +14,6 @@ use lsp_types::{
 use super::file_reference::{FileReference, SourceLoad, file_references};
 use super::*;
 use crate::file_discovery::{FileDiscoveryError, disk_file_kind, is_pgf_image};
-use crate::incremental::normalize_path;
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct Capabilities {
@@ -74,6 +73,7 @@ pub(super) struct OpenFile {
     path: PathBuf,
     text: Arc<TextBuffer>,
     version: i32,
+    declarations: Arc<ResolvedDeclarations>,
 }
 
 pub(super) struct Context {
@@ -85,7 +85,7 @@ pub(super) struct Context {
     declarations: Arc<ResolvedDeclarations>,
 }
 
-pub(super) fn settings_uri(path: &Path) -> Option<Uri> {
+fn settings_uri(path: &Path) -> Option<Uri> {
     if path.is_dir() {
         path_to_uri(&path.join("__badness_rename__.tex"))
     } else {
@@ -94,19 +94,8 @@ pub(super) fn settings_uri(path: &Path) -> Option<Uri> {
 }
 
 impl Context {
-    /// The dispatcher has already resolved and published this request's declarations.
-    pub fn from_request(state: &GlobalState, anchor: &Path) -> Self {
-        Self::with_declarations(state, anchor, Arc::clone(&state.declarations))
-    }
-
-    fn capture(state: &mut GlobalState, anchor: &Path) -> Self {
-        let settings = settings_uri(anchor)
-            .map(|uri| state.resolve_settings(&uri))
-            .unwrap_or_else(|| ResolvedSettings::from_editor(&state.editor_settings));
-        Self::with_declarations(state, anchor, settings.declarations)
-    }
-
-    fn with_declarations(
+    /// Build a context with the request document's resolved declarations.
+    pub fn from_request(
         state: &GlobalState,
         anchor: &Path,
         declarations: Arc<ResolvedDeclarations>,
@@ -132,6 +121,13 @@ impl Context {
             files: HashMap::new(),
             declarations,
         }
+    }
+
+    fn capture(state: &mut GlobalState, anchor: &Path) -> Self {
+        let settings = settings_uri(anchor)
+            .map(|uri| state.resolve_settings(&uri))
+            .unwrap_or_else(|| ResolvedSettings::from_editor(&state.editor_settings));
+        Self::from_request(state, anchor, settings.declarations)
     }
 
     fn uri(&self, path: &Path) -> Option<Uri> {
@@ -198,14 +194,14 @@ impl Context {
     }
 
     pub fn seed(&self, db: &mut IncrementalDatabase) -> Result<(), String> {
-        for path in self.files.keys() {
+        for (path, declarations) in &self.files {
             if self.open.iter().any(|doc| &doc.path == path) {
                 continue;
             }
             let text = std::fs::read_to_string(path).map_err(|error| {
                 format!("Cannot read workspace source {}: {error}", path.display())
             })?;
-            let file = db.upsert_file(path, text);
+            let file = db.upsert_file_with_declarations(path, text, Arc::clone(declarations));
             db.reparse_stage_edits(file, None);
         }
         Ok(())
@@ -222,6 +218,7 @@ fn open_files(state: &GlobalState) -> Vec<OpenFile> {
                 path: normalize_path(&uri_to_fs_path(uri)?),
                 text: doc.text.clone(),
                 version: doc.version,
+                declarations: Arc::clone(&doc.declarations),
             })
         })
         .collect()
@@ -394,9 +391,6 @@ pub(super) fn discover(
         )));
         return;
     }
-    // Other requests may publish a different project's singleton declaration
-    // block while discovery is making its round trip through the main loop.
-    state.publish_resolved_declarations(Arc::clone(&job.context.declarations), jobs);
     let _ = jobs.send(WorkerJob::PlanFileRename(Box::new(job)));
 }
 
@@ -427,7 +421,8 @@ fn tree(
 ) -> SyntaxNode {
     match snapshot.lookup_file(path) {
         Some(file)
-            if snapshot.text_is_current(file, text) && snapshot.declarations() == declarations =>
+            if snapshot.text_is_current(file, text)
+                && snapshot.declarations(file) == declarations =>
         {
             snapshot.parsed_tree(file)
         }
@@ -1262,7 +1257,8 @@ fn completed_moves(
         }
     }
     for (old, new) in replacements {
-        if let Some(doc) = state.documents.remove(&old) {
+        if let Some(mut doc) = state.documents.remove(&old) {
+            doc.declarations = state.resolve_settings(&new).declarations;
             state.documents.entry(new).or_insert(doc);
             if !state.supports_pull_diagnostics {
                 send_diagnostics(connection, old, Vec::new(), None);
@@ -1284,20 +1280,26 @@ fn completed_moves(
 
 pub(super) fn update_database(worker: &mut Worker, moves: &[Move], context: &mut Context) {
     let files = worker.db.tracked_files();
+    let mut by_directory = HashMap::new();
     for (old, _) in files {
         let new = moved(&old, moves);
         if old == new {
             continue;
         }
         worker.db.remove_file(&old);
-        let text = context
-            .open
-            .iter()
-            .find(|doc| doc.path == new)
+        let open = context.open.iter().find(|doc| doc.path == new);
+        let text = open
             .map(|doc| doc.text.text_arc())
             .or_else(|| std::fs::read_to_string(&new).ok().map(Arc::from));
         if let Some(text) = text {
-            let file = worker.db.upsert_file(&new, text);
+            let declarations = open
+                .map(|doc| &doc.declarations)
+                .or_else(|| context.files.get(&new))
+                .cloned()
+                .unwrap_or_else(|| disk_declarations(&new, &mut by_directory));
+            let file = worker
+                .db
+                .upsert_file_with_declarations(&new, text, declarations);
             worker.db.reparse_stage_edits(file, None);
         }
     }
@@ -1316,7 +1318,7 @@ pub(super) fn update_database(worker: &mut Worker, moves: &[Move], context: &mut
 
 pub(super) fn will_rename(
     connection: &Connection,
-    state: &GlobalState,
+    state: &mut GlobalState,
     jobs: &Sender<WorkerJob>,
     req: Request,
 ) {
@@ -1341,7 +1343,7 @@ pub(super) fn will_rename(
         )));
         return;
     };
-    let context = Context::from_request(state, &anchor);
+    let context = Context::capture(state, &anchor);
     let _ = jobs.send(WorkerJob::FileRename(Box::new(Job {
         id,
         context,
@@ -1359,7 +1361,6 @@ mod tests {
             documents: HashMap::new(),
             editor_settings: EditorSettings::default(),
             config_cache: HashMap::new(),
-            declarations: Arc::new(ResolvedDeclarations::default()),
             supports_pull_diagnostics: false,
             supports_diagnostic_refresh: false,
             supports_dynamic_watchers: false,
@@ -1421,6 +1422,7 @@ mod tests {
                 Document {
                     text: Arc::new(TextBuffer::new("\\input{foo}\n", PositionEncoding::Utf16)),
                     version: 1,
+                    declarations: Arc::default(),
                 },
             );
         }
@@ -1433,78 +1435,24 @@ mod tests {
     }
 
     #[test]
-    fn discovery_restores_declarations_after_an_interleaved_request() {
-        let declared = tempfile::tempdir().unwrap();
-        let plain = tempfile::tempdir().unwrap();
+    fn discovery_seeds_declarations_for_disk_sources() {
+        let project = tempfile::tempdir().unwrap();
         std::fs::write(
-            declared.path().join("badness.toml"),
+            project.path().join("badness.toml"),
             "[environments.mycode]\nlike = 'lstlisting'\n",
         )
         .unwrap();
-        let main = declared.path().join("main.tex");
-        let source = "\\input{foo}\n\\begin{mycode}\n\\input{foo}\n\\end{mycode}\n";
-        std::fs::write(&main, source).unwrap();
-        std::fs::write(declared.path().join("foo.tex"), "text").unwrap();
-        let uri = path_to_uri(&main).unwrap();
+        let main = project.path().join("main.tex");
+        std::fs::write(&main, "\\begin{mycode}\n\\label{hidden}\n\\end{mycode}\n").unwrap();
         let mut state = state();
-        state.workspace_roots.push(declared.path().to_owned());
-        let (jobs, incoming) = crossbeam_channel::unbounded();
+        state.workspace_roots.push(project.path().to_owned());
+        let mut context = Context::capture(&mut state, &main);
+        context.discover_files(&mut state).unwrap();
+
         let mut db = IncrementalDatabase::default();
-        let request = Request::new(
-            1.into(),
-            "workspace/willRenameFiles".into(),
-            serde_json::json!({"files":[{
-                "oldUri":path_to_uri(&declared.path().join("foo.tex")),
-                "newUri":path_to_uri(&declared.path().join("bar.tex"))
-            }]}),
-        );
-        publish_declarations_for_request(&mut state, &request, &jobs);
-        let context = Context::capture(&mut state, &main);
-        publish_declarations_for_request(
-            &mut state,
-            &Request::new(
-                2.into(),
-                "textDocument/documentSymbol".into(),
-                serde_json::json!({"textDocument":{"uri":path_to_uri(&plain.path().join("main.tex"))}}),
-            ),
-            &jobs,
-        );
-        for job in incoming.try_iter() {
-            if let WorkerJob::Declarations { declarations } = job {
-                db.set_declarations((*declarations).clone());
-            }
-        }
-        let (connection, _client) = Connection::memory();
-        discover(
-            &connection,
-            &mut state,
-            &jobs,
-            Job {
-                id: request.id,
-                context,
-                operation: Operation::WillRename(serde_json::from_value(request.params).unwrap()),
-            },
-        );
-        let mut planned = false;
-        for job in incoming.try_iter() {
-            match job {
-                WorkerJob::Declarations { declarations } => {
-                    db.set_declarations((*declarations).clone());
-                }
-                WorkerJob::PlanFileRename(job) => {
-                    job.context.seed(&mut db).unwrap();
-                    let (edit, _) =
-                        compute(&db.snapshot(), &job.context, job.operation, &mut Vec::new())
-                            .unwrap();
-                    let edits = edit["changes"][uri.as_str()].as_array().unwrap();
-                    assert_eq!(edits.len(), 1, "protected examples must remain unchanged");
-                    assert_eq!(edits[0]["range"]["start"]["line"], 0);
-                    planned = true;
-                }
-                _ => panic!("unexpected discovery job"),
-            }
-        }
-        assert!(planned);
+        context.seed(&mut db).unwrap();
+        let file = db.lookup_file(&main).unwrap();
+        assert!(db.semantic_model(file).labels().is_empty());
     }
 
     #[test]
@@ -1518,6 +1466,7 @@ mod tests {
             Document {
                 text: before.clone(),
                 version: 1,
+                declarations: Arc::default(),
             },
         );
         let captured = open_files(&state);
@@ -1526,6 +1475,7 @@ mod tests {
             Document {
                 text: Arc::new(TextBuffer::new("\\input{other}", PositionEncoding::Utf16)),
                 version: 2,
+                declarations: Arc::default(),
             },
         );
         let (server, client) = Connection::memory();
@@ -1566,6 +1516,7 @@ mod tests {
                         PositionEncoding::Utf16,
                     )),
                     version: 1,
+                    declarations: Arc::default(),
                 },
             );
             let (server, client) = Connection::memory();

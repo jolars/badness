@@ -38,8 +38,9 @@ pub(crate) fn compute_signature_help(
         // Untracked or stale: a fresh parse + scan (no cross-package scope),
         // like hover's fallback.
         _ => {
-            let root = SyntaxNode::new_root(parse(text).green);
-            let scanned = crate::semantic::scan_definitions(&root);
+            let root = fallback_tex_root(snapshot, path, text);
+            let mut scanned = crate::semantic::scan_definitions(&root);
+            scanned.merge_declarations(snapshot.buffer_declarations(path));
             signature_help_at(&root, &scanned, offset, enc)
         }
     }));

@@ -2859,6 +2859,78 @@ fn definition(client: &Connection, id: i32, uri: &Uri, position: Position) -> Ve
 }
 
 #[test]
+fn lsp_definition_uses_the_included_files_declarations() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("main.tex");
+    let other = dir.path().join("other");
+    std::fs::create_dir(&other).unwrap();
+    let child = other.join("child.tex");
+    let source = "\\documentclass{article}\n\\begin{document}\n\\input{other/child}\n\\ref{inner}\n\\ref{visible}\n\\end{document}\n";
+    let included = "\\begin{mycode}\n\\label{inner}\n\\end{mycode}\n\\label{visible}\n";
+    let config = other.join("badness.toml");
+    let extension = other.join("shared.toml");
+    std::fs::write(&main, source).unwrap();
+    std::fs::write(&child, included).unwrap();
+    std::fs::write(&config, "extend = 'shared.toml'\n").unwrap();
+    std::fs::write(&extension, "[environments.mycode]\nlike = 'lstlisting'\n").unwrap();
+
+    let (client, thread) = start_server(None);
+    let main_uri = path_to_file_uri(&main);
+    let child_uri = path_to_file_uri(&child);
+    did_open(&client, &main_uri, 1, source);
+    let _ = recv_diagnostics(&client);
+
+    // The closed child is parsed with its own config as part of disk discovery.
+    let visible = definition(&client, 2, &main_uri, Position::new(4, 6));
+    assert_eq!(visible.len(), 1);
+    assert_eq!(visible[0].uri, child_uri);
+    assert!(definition(&client, 3, &main_uri, Position::new(3, 6)).is_empty());
+
+    // Only the closed child's config extends this file.
+    std::fs::write(&extension, "").unwrap();
+    did_change_watched_files(
+        &client,
+        &[(path_to_file_uri(&extension), FileChangeType::CHANGED)],
+    );
+    let inner = definition(&client, 4, &main_uri, Position::new(3, 6));
+    assert_eq!(inner.len(), 1);
+    assert_eq!(inner[0].uri, child_uri);
+
+    std::fs::write(&extension, "[environments.mycode]\nlike = 'lstlisting'\n").unwrap();
+    did_open(&client, &child_uri, 1, included);
+    assert!(definition(&client, 5, &main_uri, Position::new(3, 6)).is_empty());
+    shutdown(&client, thread);
+}
+
+#[test]
+fn lsp_definition_refreshes_inherited_declarations_without_a_watcher() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("main.tex");
+    let subdir = dir.path().join("chapters");
+    std::fs::create_dir(&subdir).unwrap();
+    let child = subdir.join("child.tex");
+    let source = "\\documentclass{article}\n\\begin{document}\n\\input{chapters/child}\n\\ref{inner}\n\\end{document}\n";
+    std::fs::write(&main, source).unwrap();
+    std::fs::write(&child, "\\begin{mycode}\n\\label{inner}\n\\end{mycode}\n").unwrap();
+
+    let (client, thread) = start_server(None);
+    let uri = path_to_file_uri(&main);
+    did_open(&client, &uri, 1, source);
+    let _ = recv_diagnostics(&client);
+    assert_eq!(definition(&client, 2, &uri, Position::new(3, 6)).len(), 1);
+
+    // Both files now inherit the new declaration. The next request sees the
+    // config change even though the client sent no watched-file notification.
+    std::fs::write(
+        dir.path().join("badness.toml"),
+        "[environments.mycode]\nlike = 'lstlisting'\n",
+    )
+    .unwrap();
+    assert!(definition(&client, 3, &uri, Position::new(3, 6)).is_empty());
+    shutdown(&client, thread);
+}
+
+#[test]
 fn lsp_definition_same_file_ref_to_label() {
     let (client, server_thread) = start_server(None);
     // Build the URI from a platform-absolute path: go-to-definition re-derives the
@@ -7013,13 +7085,8 @@ fn lsp_requests_reload_declarations_without_watcher_notifications() {
 
 #[test]
 fn lsp_a_request_is_answered_under_its_own_workspace_declarations() {
-    // The declarations ride a project-wide *singleton* salsa input, so a session
-    // holding two workspaces overwrites it as attention crosses between them. A
-    // request must therefore republish before its job runs -- which is why the
-    // dispatcher does it for every request rather than each handler doing it for
-    // itself. `documentSymbol` is the case that pins it: it reads a tree but
-    // resolves settings only for `[build]`, so nothing in its own handler would
-    // have.
+    // Alternate outlines in a session with two workspaces. Each source's
+    // declarations govern how the same environment body is parsed.
     let declaring = tempfile::tempdir().expect("temp dir");
     let plain = tempfile::tempdir().expect("temp dir");
     std::fs::write(
@@ -7041,8 +7108,6 @@ fn lsp_a_request_is_answered_under_its_own_workspace_declarations() {
     let plain_uri = path_to_file_uri(&plain_path);
     did_open(&client, &declared_uri, 1, doc);
     let _ = recv_diagnostics(&client);
-    // The undeclaring workspace is opened *second*, so its (empty) block is what
-    // the worker's input holds when the request below arrives.
     did_open(&client, &plain_uri, 1, doc);
     let _ = recv_diagnostics(&client);
 
@@ -7082,11 +7147,9 @@ fn lsp_a_request_is_answered_under_its_own_workspace_declarations() {
         sections(3, &plain_uri).contains(&"Inside".to_owned()),
         "an undeclaring workspace must still read the body as document content"
     );
-    // Back again, so the crossing is exercised in both directions rather than
-    // once on the way out.
     assert!(
         !sections(4, &declared_uri).contains(&"Inside".to_owned()),
-        "crossing back must republish too"
+        "the declaring workspace must still protect its verbatim body"
     );
 
     shutdown(&client, server_thread);

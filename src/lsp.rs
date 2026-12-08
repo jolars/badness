@@ -99,10 +99,12 @@ use crate::formatter::{
     format_node_with_signatures_sentence, format_with_declarations_sentence,
 };
 use crate::incremental::{
-    Analysis, IncrementalDatabase, IncrementalDb, SourceFile, file_cite_facts,
+    Analysis, IncrementalDatabase, IncrementalDb, SourceFile, file_cite_facts, normalize_path,
 };
 use crate::linter::{RuleSelection, Severity, lint_document};
-use crate::parser::{Edit, parse, parse_with_declarations};
+#[cfg(test)]
+use crate::parser::parse;
+use crate::parser::{Edit, parse_with_declarations};
 use crate::project::aux::AuxData;
 use crate::project::scopes::{DocumentScope, forward_members};
 use crate::project::texmf::{TexmfConfig, TexmfIndex};
@@ -252,6 +254,7 @@ fn server_capabilities(
 struct Document {
     text: Arc<TextBuffer>,
     version: i32,
+    declarations: Arc<ResolvedDeclarations>,
 }
 
 /// The main loop's state: open-document buffers and the client's editor settings.
@@ -266,12 +269,6 @@ struct GlobalState {
     /// cannot register watched files still notice config changes on normal activity.
     /// The cache is also cleared wholesale on `didChangeConfiguration`.
     config_cache: HashMap<PathBuf, CachedSettings>,
-    /// The declarations the worker's salsa input currently holds -- the last value
-    /// [`GlobalState::analysis_settings`] sent it. The main loop keeps the mirror
-    /// so it can send a [`WorkerJob::Declarations`] only when the value actually
-    /// changes: writing that input reparses the whole database, so a redundant
-    /// write per keystroke would defeat every memo salsa holds.
-    declarations: Arc<ResolvedDeclarations>,
     /// Use one diagnostic delivery mode per client to avoid duplicate reports.
     supports_pull_diagnostics: bool,
     /// The client advertised `workspace.diagnostic.refreshSupport`, so a cross-file
@@ -714,35 +711,54 @@ impl GlobalState {
         resolved
     }
 
-    /// Publish the document's declarations before a job can read its tree. The
-    /// database has one declaration block, and FIFO job delivery ensures the
-    /// write reaches the worker before the job that needs it.
-    fn publish_declarations(&mut self, uri: &Uri, job_tx: &Sender<WorkerJob>) {
-        let declarations = self.resolve_settings(uri).declarations;
-        self.publish_resolved_declarations(declarations, job_tx);
-    }
-
     /// Resolve settings once for notifications that need both declarations and
     /// analysis options. The dispatcher handles declaration publishing for requests.
     fn analysis_settings(&mut self, uri: &Uri, job_tx: &Sender<WorkerJob>) -> ResolvedSettings {
         let resolved = self.resolve_settings(uri);
-        self.publish_resolved_declarations(Arc::clone(&resolved.declarations), job_tx);
+        if self.publish_document_declarations(uri, &resolved.declarations, job_tx) {
+            // A config edit may also govern other buffers and discovered files.
+            self.refresh_declarations(job_tx);
+        }
         resolved
     }
 
-    fn publish_resolved_declarations(
+    /// Publish a changed declaration block ahead of the read or edit that uses it.
+    fn publish_document_declarations(
         &mut self,
-        declarations: Arc<ResolvedDeclarations>,
+        uri: &Uri,
+        declarations: &Arc<ResolvedDeclarations>,
         job_tx: &Sender<WorkerJob>,
-    ) {
-        // `resolve_settings` hands back a clone of a cached value, so the common
-        // case is the same allocation it returned last time and the pointer
-        // check settles it without walking two signature databases.
-        if Arc::ptr_eq(&declarations, &self.declarations) || declarations == self.declarations {
-            return;
+    ) -> bool {
+        let Some(doc) = self.documents.get_mut(uri) else {
+            return false;
+        };
+        if Arc::ptr_eq(declarations, &doc.declarations) || *declarations == doc.declarations {
+            return false;
         }
-        self.declarations = Arc::clone(&declarations);
-        let _ = job_tx.send(WorkerJob::Declarations { declarations });
+        doc.declarations = Arc::clone(declarations);
+        let _ = job_tx.send(WorkerJob::Declarations {
+            path: uri_to_path(uri),
+            declarations: Arc::clone(declarations),
+        });
+        true
+    }
+
+    fn refresh_declarations(&mut self, job_tx: &Sender<WorkerJob>) {
+        let uris: Vec<_> = self.documents.keys().cloned().collect();
+        for uri in uris {
+            let declarations = self.resolve_settings(&uri).declarations;
+            self.publish_document_declarations(&uri, &declarations, job_tx);
+        }
+        self.refresh_disk_declarations(job_tx, true);
+    }
+
+    fn refresh_disk_declarations(&self, job_tx: &Sender<WorkerJob>, relint: bool) {
+        let open = self
+            .documents
+            .keys()
+            .map(|uri| normalize_path(&uri_to_path(uri)))
+            .collect();
+        let _ = job_tx.send(WorkerJob::RefreshDiskDeclarations { open, relint });
     }
 }
 
@@ -761,29 +777,17 @@ fn publish_declarations_for_request(
             .and_then(serde_json::Value::as_str)
             .and_then(|uri| uri.parse::<Uri>().ok())
     };
-    let Some(uri) = document_uri(&req.params)
-        .or_else(|| {
-            let uri = req
-                .params
-                .get("files")?
-                .as_array()?
-                .first()?
-                .get("oldUri")?
-                .as_str()?
-                .parse::<Uri>()
-                .ok()?;
-            file_rename::settings_uri(&uri_to_fs_path(&uri)?)
-        })
-        .or_else(|| {
-            req.params
-                .get("arguments")
-                .and_then(|args| args.get(0))
-                .and_then(document_uri)
-        })
-    else {
+    let Some(uri) = document_uri(&req.params).or_else(|| {
+        req.params
+            .get("arguments")
+            .and_then(|args| args.get(0))
+            .and_then(document_uri)
+    }) else {
         return;
     };
-    state.publish_declarations(&uri, job_tx);
+    if state.documents.contains_key(&uri) {
+        state.analysis_settings(&uri, job_tx);
+    }
 }
 
 /// A job from the main loop to the worker thread.
@@ -809,21 +813,24 @@ enum WorkerJob {
         kind: FileKind,
         rules: RuleSelection,
         /// The document's resolved exclude filter, applied to sibling discovery
-        /// ([`Worker::seed_dir`]). Built on the main side because the worker holds
-        /// no config; exclude-nothing when no `badness.toml` governs.
+        /// ([`Worker::seed_dir`]). Built from the open buffer's settings on the
+        /// main side. Excludes nothing when no `badness.toml` governs.
         exclude: ExcludeFilter,
+        declarations: Arc<ResolvedDeclarations>,
         /// Replay this transform against the old text to incrementally reparse
         /// the new version. `None` clears the chain when no transform is known.
         edits: Option<Vec<Edit>>,
     },
-    /// The project's declarations changed (or arrived): write them into the
-    /// worker's salsa input, invalidating every parse that read the old ones.
-    ///
-    /// Sent by [`GlobalState::analysis_settings`] ahead of the parse-bearing job
-    /// it governs, and only when the value actually differs from what the worker
-    /// holds -- the write reparses the whole database.
+    /// Apply a configuration change to an open file before the next request.
     Declarations {
+        path: PathBuf,
         declarations: Arc<ResolvedDeclarations>,
+    },
+    /// Re-resolve declarations for sources loaded from disk. Open buffers
+    /// receive declaration updates from the dispatcher.
+    RefreshDiskDeclarations {
+        open: HashSet<PathBuf>,
+        relint: bool,
     },
     /// `didClose`: evict the file from the db. Diagnostics are cleared directly by
     /// the main loop.
@@ -839,6 +846,7 @@ enum WorkerJob {
         path: PathBuf,
         deleted: bool,
         exclude: ExcludeFilter,
+        declarations: Arc<ResolvedDeclarations>,
     },
     Format {
         id: RequestId,
@@ -1243,9 +1251,6 @@ fn main_loop(
         documents: HashMap::new(),
         editor_settings,
         config_cache: HashMap::new(),
-        // Matches the worker's freshly-built database, which starts out declaring
-        // nothing; the mirror is only ever compared, never read for a parse.
-        declarations: Arc::new(ResolvedDeclarations::default()),
         supports_pull_diagnostics,
         supports_diagnostic_refresh,
         supports_dynamic_watchers,
@@ -1339,7 +1344,7 @@ fn main_loop(
                                 on_prepare_rename(&connection, &state, &job_tx, req)
                             }
                             Rename::METHOD => on_rename(&connection, &state, &job_tx, req),
-                            "workspace/willRenameFiles" => file_rename::will_rename(&connection, &state, &job_tx, req),
+                            "workspace/willRenameFiles" => file_rename::will_rename(&connection, &mut state, &job_tx, req),
                             FoldingRangeRequest::METHOD => {
                                 on_folding_range(&connection, &state, &job_tx, req)
                             }
@@ -1419,16 +1424,17 @@ fn on_notification(
             let doc = params.text_document;
             let uri = doc.uri;
             let text = Arc::new(TextBuffer::new(doc.text, state.position_encoding));
+            let resolved = state.resolve_settings(&uri);
             state.documents.insert(
                 uri.clone(),
                 Document {
                     text: text.clone(),
                     version: doc.version,
+                    declarations: Arc::clone(&resolved.declarations),
                 },
             );
             let path = uri_to_path(&uri);
             let kind = file_kind_for(&path);
-            let resolved = state.analysis_settings(&uri, job_tx);
             let _ = job_tx.send(WorkerJob::Edit {
                 path,
                 uri,
@@ -1437,6 +1443,7 @@ fn on_notification(
                 kind,
                 rules: resolved.rule_selection(),
                 exclude: resolved.exclude,
+                declarations: resolved.declarations,
                 // A whole buffer arriving fresh: no transform to describe.
                 edits: None,
             });
@@ -1466,6 +1473,7 @@ fn on_notification(
                 kind,
                 rules: resolved.rule_selection(),
                 exclude: resolved.exclude,
+                declarations: resolved.declarations,
                 edits,
             });
         }
@@ -1502,7 +1510,7 @@ fn on_notification(
             if let Ok(params) =
                 not.extract::<DidChangeWatchedFilesParams>(DidChangeWatchedFiles::METHOD)
             {
-                on_watched_files_change(connection, state, job_tx, params);
+                on_watched_files_change(state, job_tx, params);
             }
         }
         _ => {}
@@ -1562,12 +1570,12 @@ fn register_file_watchers(connection: &Connection, state: &mut GlobalState) {
 /// docs. A source change is forwarded to the worker to update the project and
 /// re-lint.
 fn on_watched_files_change(
-    connection: &Connection,
     state: &mut GlobalState,
     job_tx: &Sender<WorkerJob>,
     params: DidChangeWatchedFilesParams,
 ) {
     let mut config_changed = false;
+    let mut toml_changed = false;
     for event in params.changes {
         let path = uri_to_path(&event.uri);
         // An open buffer's truth is the editor overlay, not disk -- leave it to
@@ -1577,7 +1585,9 @@ fn on_watched_files_change(
             continue;
         }
         let canonical_path = canonical_config_event_path(&path);
-        let config_dependency_changed = path.extension().is_some_and(|ext| ext == "toml")
+        let is_toml = path.extension().is_some_and(|ext| ext == "toml");
+        toml_changed |= is_toml;
+        let config_dependency_changed = is_toml
             && state.config_cache.values().any(|cached| {
                 cached
                     .source_fingerprints
@@ -1592,11 +1602,12 @@ fn on_watched_files_change(
                 .iter()
                 .any(|watched| ext.eq_ignore_ascii_case(watched))
         }) {
-            let exclude = state.resolve_settings(&event.uri).exclude;
+            let resolved = state.resolve_settings(&event.uri);
             let _ = job_tx.send(WorkerJob::WatchedChange {
                 path,
                 deleted: event.typ == FileChangeType::DELETED,
-                exclude,
+                exclude: resolved.exclude,
+                declarations: resolved.declarations,
             });
         }
     }
@@ -1605,7 +1616,10 @@ fn on_watched_files_change(
         // next analyze re-reads it, then re-lint open docs (mirrors
         // `didChangeConfiguration`, plus the relint a fresh config implies).
         state.config_cache.clear();
-        relint_all_open(connection, state, job_tx);
+        state.refresh_declarations(job_tx);
+    } else if toml_changed {
+        // A config extension may belong only to a document discovered on disk.
+        state.refresh_disk_declarations(job_tx, false);
     }
 }
 
@@ -2462,7 +2476,8 @@ fn on_prepare_rename(
     };
     if state.file_rename_capabilities.resource_rename {
         let text = doc.text.clone();
-        let context = file_rename::Context::from_request(state, &path);
+        let context =
+            file_rename::Context::from_request(state, &path, Arc::clone(&doc.declarations));
         let _ = job_tx.send(WorkerJob::FileRename(Box::new(file_rename::Job {
             id,
             context,
@@ -2515,7 +2530,8 @@ fn on_rename(
     };
     if state.file_rename_capabilities.resource_rename {
         let text = doc.text.clone();
-        let context = file_rename::Context::from_request(state, &path);
+        let context =
+            file_rename::Context::from_request(state, &path, Arc::clone(&doc.declarations));
         let _ = job_tx.send(WorkerJob::FileRename(Box::new(file_rename::Job {
             id,
             context,
@@ -2758,6 +2774,7 @@ fn relint_all_open(connection: &Connection, state: &mut GlobalState, job_tx: &Se
             kind,
             rules: resolved.rule_selection(),
             exclude: resolved.exclude,
+            declarations: resolved.declarations,
             // The same text at the same version: nothing moved, so there is no
             // transform to describe. Clearing costs nothing -- the base already is
             // this text, so `parsed_document` answers from it without a chain.
@@ -2879,6 +2896,27 @@ struct Worker {
     bib_lookups: HashMap<PathBuf, Option<PathBuf>>,
 }
 
+/// Resolve the declarations of a source discovered on disk. A batch can share
+/// the resolution among files in the same directory.
+fn disk_declarations(
+    path: &Path,
+    by_directory: &mut HashMap<PathBuf, Arc<ResolvedDeclarations>>,
+) -> Arc<ResolvedDeclarations> {
+    let Some(dir) = path.parent().filter(|_| file_kind_for(path).is_latex()) else {
+        return Arc::default();
+    };
+    if let Some(declared) = by_directory.get(dir) {
+        return Arc::clone(declared);
+    }
+    let declared = Arc::new(
+        Config::resolve(None, false, dir)
+            .map(|(config, _)| config.resolved_declarations())
+            .unwrap_or_default(),
+    );
+    by_directory.insert(dir.to_path_buf(), Arc::clone(&declared));
+    declared
+}
+
 /// Load bibliography resources referenced by tracked LaTeX files but located
 /// outside ordinary sibling discovery. `resolve` owns all environment/filesystem
 /// search policy; the database receives only explicit files and aliases, keeping
@@ -2984,7 +3022,11 @@ impl Worker {
         let enc = self.encoding;
         match job {
             WorkerJob::FileRename(job) => {
-                let snapshot = self.db.snapshot();
+                let snapshot = match &job.operation {
+                    file_rename::Operation::Prepare { path, .. }
+                    | file_rename::Operation::Rename { path, .. } => self.db.snapshot_for(path),
+                    file_rename::Operation::WillRename(_) => self.db.snapshot(),
+                };
                 let out = self.out_tx.clone();
                 self.read_spawner
                     .spawn(move || file_rename::dispatch(&snapshot, *job, &out));
@@ -3014,15 +3056,20 @@ impl Worker {
                 kind,
                 rules,
                 exclude,
+                declarations,
                 edits,
             } => {
-                let file = self.db.upsert_file(&path, text.text_arc());
+                let file = self.db.upsert_file_with_declarations(
+                    &path,
+                    text.text_arc(),
+                    Arc::clone(&declarations),
+                );
                 // Stage after the upsert, even if it skipped the write, so the reparser sees every edit.
                 self.db.reparse_stage_edits(file, edits);
                 // Lazily pull the rest of the project off disk so cross-file rules
                 // can fire. If this grows the member set, every open document's
                 // resolution may have changed -- re-lint them all.
-                let mut membership_grew = self.seed_dir(&path, &exclude);
+                let mut membership_grew = self.seed_dir(&path, &exclude, declarations);
                 membership_grew |= seed_bibliographies_with(
                     &mut self.db,
                     &mut self.bib_lookups,
@@ -3039,10 +3086,25 @@ impl Worker {
                     rules,
                 });
             }
-            WorkerJob::Declarations { declarations } => {
-                // `set_declarations` no-ops on an unchanged value, so this is safe
-                // to send defensively; the main loop's own mirror keeps it rare.
-                self.db.set_declarations((*declarations).clone());
+            WorkerJob::Declarations { path, declarations } => {
+                if let Some(file) = self.db.lookup_file(&path) {
+                    self.db.set_file_declarations(file, declarations);
+                }
+            }
+            WorkerJob::RefreshDiskDeclarations { open, relint } => {
+                let mut by_directory = HashMap::new();
+                let mut changed = false;
+                for (path, file) in self.db.tracked_files() {
+                    if !open.contains(&path) && file_kind_for(&path).is_latex() {
+                        changed |= self.db.set_file_declarations(
+                            file,
+                            disk_declarations(&path, &mut by_directory),
+                        );
+                    }
+                }
+                if changed || relint {
+                    self.out_tx.send(Outbound::RelintAll);
+                }
             }
             WorkerJob::Close { path } => {
                 self.db.remove_file(&path);
@@ -3051,8 +3113,9 @@ impl Worker {
                 path,
                 deleted,
                 exclude,
+                declarations,
             } => {
-                if self.apply_watched_change(&path, deleted, exclude) {
+                if self.apply_watched_change(&path, deleted, exclude, declarations) {
                     self.out_tx.send(Outbound::RelintAll);
                 }
             }
@@ -3065,7 +3128,7 @@ impl Worker {
                 sentence_lang,
                 sentence_no_break,
             } => {
-                let snapshot = self.db.snapshot();
+                let snapshot = self.db.snapshot_for(&path);
                 let out_tx = self.out_tx.clone();
                 self.read_spawner.spawn(move || {
                     let sentence =
@@ -3083,7 +3146,7 @@ impl Worker {
                 sentence_lang,
                 sentence_no_break,
             } => {
-                let snapshot = self.db.snapshot();
+                let snapshot = self.db.snapshot_for(&path);
                 let out_tx = self.out_tx.clone();
                 self.read_spawner.spawn(move || {
                     let sentence =
@@ -3103,7 +3166,7 @@ impl Worker {
                 sentence_lang,
                 sentence_no_break,
             } => {
-                let snapshot = self.db.snapshot();
+                let snapshot = self.db.snapshot_for(&path);
                 let out_tx = self.out_tx.clone();
                 self.read_spawner.spawn(move || {
                     let sentence =
@@ -3120,7 +3183,7 @@ impl Worker {
                 kind,
                 build,
             } => {
-                let snapshot = self.db.snapshot();
+                let snapshot = self.db.snapshot_for(&path);
                 let out_tx = self.out_tx.clone();
                 self.read_spawner
                     .spawn(move || run_symbols(&snapshot, id, &path, &text, kind, &build, &out_tx));
@@ -3137,7 +3200,7 @@ impl Worker {
                 text,
                 kind,
             } => {
-                let snapshot = self.db.snapshot();
+                let snapshot = self.db.snapshot_for(&path);
                 let out_tx = self.out_tx.clone();
                 self.read_spawner
                     .spawn(move || run_folding(&snapshot, id, &path, &text, kind, &out_tx));
@@ -3149,7 +3212,7 @@ impl Worker {
                 kind,
                 positions,
             } => {
-                let snapshot = self.db.snapshot();
+                let snapshot = self.db.snapshot_for(&path);
                 let out_tx = self.out_tx.clone();
                 self.read_spawner.spawn(move || {
                     run_selection_range(&snapshot, id, &path, &text, kind, &positions, &out_tx)
@@ -3162,7 +3225,7 @@ impl Worker {
                 kind,
                 texmf,
             } => {
-                let snapshot = self.db.snapshot();
+                let snapshot = self.db.snapshot_for(&path);
                 let out_tx = self.out_tx.clone();
                 self.read_spawner.spawn(move || {
                     run_document_link(&snapshot, id, &path, &text, kind, &texmf, &out_tx)
@@ -3176,7 +3239,7 @@ impl Worker {
                 texmf,
                 supports_label_details,
             } => {
-                let snapshot = self.db.snapshot();
+                let snapshot = self.db.snapshot_for(&uri_to_path(&uri));
                 let out_tx = self.out_tx.clone();
                 self.read_spawner.spawn(move || {
                     run_completion(
@@ -3204,7 +3267,7 @@ impl Worker {
                 position,
                 build,
             } => {
-                let snapshot = self.db.snapshot();
+                let snapshot = self.db.snapshot_for(&path);
                 let out_tx = self.out_tx.clone();
                 self.read_spawner.spawn(move || {
                     run_hover(&snapshot, id, &path, &text, position, &build, &out_tx)
@@ -3239,7 +3302,7 @@ impl Worker {
                 text,
                 position,
             } => {
-                let snapshot = self.db.snapshot();
+                let snapshot = self.db.snapshot_for(&path);
                 let out_tx = self.out_tx.clone();
                 self.read_spawner.spawn(move || {
                     run_signature_help(&snapshot, id, &path, &text, position, enc, &out_tx)
@@ -3252,7 +3315,7 @@ impl Worker {
                 position,
                 texmf,
             } => {
-                let snapshot = self.db.snapshot();
+                let snapshot = self.db.snapshot_for(&path);
                 let out_tx = self.out_tx.clone();
                 self.read_spawner.spawn(move || {
                     run_goto_definition(&snapshot, id, &path, &text, position, &texmf, enc, &out_tx)
@@ -3265,7 +3328,7 @@ impl Worker {
                 position,
                 include_declaration,
             } => {
-                let snapshot = self.db.snapshot();
+                let snapshot = self.db.snapshot_for(&path);
                 let out_tx = self.out_tx.clone();
                 self.read_spawner.spawn(move || {
                     run_references(
@@ -3286,7 +3349,7 @@ impl Worker {
                 text,
                 position,
             } => {
-                let snapshot = self.db.snapshot();
+                let snapshot = self.db.snapshot_for(&path);
                 let out_tx = self.out_tx.clone();
                 self.read_spawner.spawn(move || {
                     run_document_highlight(&snapshot, id, &path, &text, position, &out_tx)
@@ -3298,7 +3361,7 @@ impl Worker {
                 text,
                 position,
             } => {
-                let snapshot = self.db.snapshot();
+                let snapshot = self.db.snapshot_for(&path);
                 let out_tx = self.out_tx.clone();
                 self.read_spawner.spawn(move || {
                     run_prepare_rename(&snapshot, id, &path, &text, position, &out_tx)
@@ -3311,7 +3374,7 @@ impl Worker {
                 position,
                 new_name,
             } => {
-                let snapshot = self.db.snapshot();
+                let snapshot = self.db.snapshot_for(&path);
                 let out_tx = self.out_tx.clone();
                 self.read_spawner.spawn(move || {
                     run_rename(
@@ -3327,7 +3390,7 @@ impl Worker {
                 position,
                 new_name,
             } => {
-                let snapshot = self.db.snapshot();
+                let snapshot = self.db.snapshot_for(&path);
                 let out_tx = self.out_tx.clone();
                 self.read_spawner.spawn(move || {
                     run_change_environment(
@@ -3344,7 +3407,7 @@ impl Worker {
                 rules,
             } => {
                 // Pulls carry request IDs and must receive replies independently of coalesced pushes.
-                let snapshot = self.db.snapshot();
+                let snapshot = self.db.snapshot_for(&path);
                 let out_tx = self.out_tx.clone();
                 self.read_spawner.spawn(move || {
                     run_document_diagnostic(
@@ -3370,7 +3433,7 @@ impl Worker {
                 only,
                 rules,
             } => {
-                let snapshot = self.db.snapshot();
+                let snapshot = self.db.snapshot_for(&path);
                 let out_tx = self.out_tx.clone();
                 self.read_spawner.spawn(move || {
                     run_code_action(
@@ -3401,10 +3464,15 @@ impl Worker {
     /// it back from disk). Each directory is walked at most once (`seeded_dirs`).
     ///
     /// `exclude` is the document's resolved [`ExcludeFilter`] (built on the main
-    /// side, where the config lives, and threaded through [`WorkerJob::Edit`]), so
+    /// side and threaded through [`WorkerJob::Edit`]), so
     /// a `badness.toml` `exclude`/`extend-exclude` prunes the same siblings here as
     /// it does for the CLI. It is exclude-nothing when no config governs.
-    fn seed_dir(&mut self, path: &Path, exclude: &ExcludeFilter) -> bool {
+    fn seed_dir(
+        &mut self,
+        path: &Path,
+        exclude: &ExcludeFilter,
+        declarations: Arc<ResolvedDeclarations>,
+    ) -> bool {
         if !path.is_file() {
             return false;
         }
@@ -3420,19 +3488,23 @@ impl Worker {
             return false; // already walked
         }
         // A discovered `badness.toml` governs sibling discovery here too: the
-        // document's resolved exclude filter is built on the main side (where the
-        // config lives) and threaded in via `WorkerJob::Edit`, so the same
+        // document's resolved exclude filter is built on the main side and
+        // threaded in via `WorkerJob::Edit`, so the same
         // `exclude`/`extend-exclude` that scope the CLI's walk prune these siblings.
-        let Ok(files) = collect_lint_files(&[dir], exclude) else {
+        let Ok(files) = collect_lint_files(std::slice::from_ref(&dir), exclude) else {
             return false;
         };
+        let mut by_directory = HashMap::from([(dir, declarations)]);
         let mut grew = false;
         for (sibling, _kind) in files {
             if self.db.lookup_file(&sibling).is_some() {
                 continue; // open buffer or already seeded -- keep its live text
             }
             if let Ok(text) = std::fs::read_to_string(&sibling) {
-                let file = self.db.upsert_file(&sibling, text);
+                let declarations = disk_declarations(&sibling, &mut by_directory);
+                let file = self
+                    .db
+                    .upsert_file_with_declarations(&sibling, text, declarations);
                 // A whole file off disk: no transform to describe. Pairing every
                 // `upsert_file` with a stage is what keeps the rule exceptionless --
                 // and clearing a chain a fresh file never had is a no-op, entry
@@ -3458,7 +3530,13 @@ impl Worker {
     /// the seed path keeps a tracked file's text precisely to avoid clobbering a live
     /// buffer, but the main loop has already excluded open buffers before dispatching
     /// here, so the file's truth is the disk.
-    fn apply_watched_change(&mut self, path: &Path, deleted: bool, exclude: ExcludeFilter) -> bool {
+    fn apply_watched_change(
+        &mut self,
+        path: &Path,
+        deleted: bool,
+        exclude: ExcludeFilter,
+        declarations: Arc<ResolvedDeclarations>,
+    ) -> bool {
         let tracked = self.db.lookup_file(path);
         let in_seeded_dir = path
             .parent()
@@ -3481,10 +3559,12 @@ impl Worker {
         // Skip the relint when the content is identical to what we already track
         // (a `touch` or a metadata-only event), so we don't re-lint every open doc for
         // nothing. `upsert_file` itself also no-ops the salsa write on equal text.
-        if tracked.is_some_and(|file| self.db.text_is_current(file, &text)) {
-            return false;
+        if let Some(file) = tracked.filter(|&file| self.db.text_is_current(file, &text)) {
+            return self.db.set_file_declarations(file, declarations);
         }
-        let file = self.db.upsert_file(path, text);
+        let file = self
+            .db
+            .upsert_file_with_declarations(path, text, declarations);
         // A disk re-read carries no edits, so any chain this file holds describes a
         // transform out of a text it no longer has. Drop it.
         self.db.reparse_stage_edits(file, None);
@@ -3782,7 +3862,9 @@ fn compute_diagnostics(
     match cached {
         Ok(Some(items)) => items,
         // Single-file fallback omits project findings until a later pull can use the database.
-        Ok(None) | Err(_) => fallback_diagnostics(path, text, kind, rules, snapshot.declarations()),
+        Ok(None) | Err(_) => {
+            fallback_diagnostics(path, text, kind, rules, snapshot.buffer_declarations(path))
+        }
     }
 }
 
@@ -3871,11 +3953,16 @@ fn run_code_action(
         &findings, text, uri, path, range, enc, link_docs, &resolve,
     );
     if !matches!(kind, FileKind::Bib) {
-        let parsed = parse_with_declarations(text, kind.lex_config(), snapshot.declarations());
+        let parsed =
+            parse_with_declarations(text, kind.lex_config(), snapshot.buffer_declarations(path));
         let root = SyntaxNode::new_root(parsed.green);
         actions.extend(code_action::table_column_actions(&root, text, uri, range));
         if code_action_kind_requested(&CodeActionKind::REFACTOR_INLINE, only)
-            && snapshot.declarations().as_db().command("input").is_none()
+            && snapshot
+                .buffer_declarations(path)
+                .as_db()
+                .command("input")
+                .is_none()
         {
             let resolve_input = |target: &Path| {
                 snapshot
@@ -3929,7 +4016,7 @@ fn compute_lint_findings(
     match cached {
         Ok(Some(items)) => items,
         Ok(None) | Err(_) => {
-            fallback_lint_findings(path, text, kind, rules, snapshot.declarations())
+            fallback_lint_findings(path, text, kind, rules, snapshot.buffer_declarations(path))
         }
     }
 }
@@ -4000,14 +4087,23 @@ fn fallback_lint_findings(
     retain_active(findings, rules)
 }
 
-/// Parse and analyze a captured LaTeX buffer under the snapshot's declarations.
+fn fallback_tex_root(snapshot: &Analysis, path: &Path, text: &str) -> SyntaxNode {
+    SyntaxNode::new_root(
+        parse_with_declarations(
+            text,
+            file_kind_for(path).lex_config(),
+            snapshot.buffer_declarations(path),
+        )
+        .green,
+    )
+}
+
+/// Parse and analyze a captured LaTeX buffer under its own declarations.
 /// Read-job fallbacks use this when the cached file is absent or stale, so they
 /// cannot silently lose configured ref/cite aliases.
 fn fallback_tex_model(snapshot: &Analysis, path: &Path, text: &str) -> (SyntaxNode, SemanticModel) {
-    let declared = snapshot.declarations();
-    let root = SyntaxNode::new_root(
-        parse_with_declarations(text, file_kind_or_tex(path).lex_config(), declared).green,
-    );
+    let declared = snapshot.buffer_declarations(path);
+    let root = fallback_tex_root(snapshot, path, text);
     let model = SemanticModel::build_with_declarations(&root, declared);
     (root, model)
 }
@@ -4115,7 +4211,7 @@ fn compute_format(
                 style,
                 kind.lex_config(),
                 sentence,
-                snapshot.declarations(),
+                snapshot.buffer_declarations(path),
             )
             .ok(),
             FileKind::Bib => bib_format_with_style(text, style.style).ok(),
@@ -4217,7 +4313,7 @@ fn compute_range_format(
         Ok(Some(Some(edits))) => edits,
         Ok(Some(None)) => None,
         Ok(None) | Err(_) => {
-            let declared = snapshot.declarations();
+            let declared = snapshot.buffer_declarations(path);
             let parsed = parse_with_declarations(text, kind.lex_config(), declared);
             if !parsed.errors.is_empty() {
                 return None;
@@ -4346,7 +4442,7 @@ fn compute_on_type_format(
         Ok(Some(Some(edits))) => edits,
         Ok(Some(None)) => None,
         Ok(None) | Err(_) => {
-            let declared = snapshot.declarations();
+            let declared = snapshot.buffer_declarations(path);
             let parsed = parse_with_declarations(text, kind.lex_config(), declared);
             if !parsed.errors.is_empty() {
                 return None;
@@ -4451,7 +4547,8 @@ fn compute_symbols(
         // by file kind so a `.dtx`'s docstrip vocabulary (and thus its documented
         // macros) still surfaces off the fallback path.
         Ok(None) | Err(_) => outline(&SyntaxNode::new_root(
-            parse_with_declarations(text, kind.lex_config(), snapshot.declarations()).green,
+            parse_with_declarations(text, kind.lex_config(), snapshot.buffer_declarations(path))
+                .green,
         )),
     };
     let aux = salsa::Cancelled::catch(AssertUnwindSafe(|| {
@@ -4595,7 +4692,7 @@ fn compute_folding(
     match cached {
         Ok(Some(ranges)) => ranges,
         Ok(None) | Err(_) => {
-            folding::folding_ranges(&SyntaxNode::new_root(parse(text).green), &idx)
+            folding::folding_ranges(&fallback_tex_root(snapshot, path, text), &idx)
         }
     }
 }
@@ -4646,7 +4743,7 @@ fn compute_selection_range(
     match cached {
         Ok(Some(ranges)) => ranges,
         Ok(None) | Err(_) => selection_range::selection_ranges(
-            &SyntaxNode::new_root(parse(text).green),
+            &fallback_tex_root(snapshot, path, text),
             &idx,
             positions,
         ),
@@ -4700,7 +4797,7 @@ fn compute_document_link(
             }
             // Cache miss or stale snapshot: reparse the buffer.
             None => document_link::document_links(
-                &SyntaxNode::new_root(parse(text).green),
+                &fallback_tex_root(snapshot, path, text),
                 base_dir,
                 index,
             ),
@@ -5121,7 +5218,7 @@ fn compute_tex_completion(
             let ctx = crate::completion::classify_context_with_modes(
                 &root,
                 offset,
-                snapshot.declarations(),
+                snapshot.declarations(file),
                 Some(snapshot.expl3_modes(file)),
             );
             return match ctx {
@@ -5140,7 +5237,7 @@ fn compute_tex_completion(
                     // The merged scope folds in loaded local packages' macros.
                     snapshot.scope_signatures(file),
                     snapshot.semantic_model(file),
-                    snapshot.declarations(),
+                    snapshot.declarations(file),
                     uri,
                     texmf,
                     text,
@@ -5152,10 +5249,24 @@ fn compute_tex_completion(
                 )),
             };
         }
-        reparse_tex_completion(text, offset, uri, path, texmf, snapshot.declarations())
+        reparse_tex_completion(
+            text,
+            offset,
+            uri,
+            path,
+            texmf,
+            snapshot.buffer_declarations(path),
+        )
     }))
     .unwrap_or_else(|_| {
-        reparse_tex_completion(text, offset, uri, path, texmf, snapshot.declarations())
+        reparse_tex_completion(
+            text,
+            offset,
+            uri,
+            path,
+            texmf,
+            snapshot.buffer_declarations(path),
+        )
     });
 
     match resolved {
@@ -5560,7 +5671,7 @@ fn compute_change_environment(
         Some(file) if snapshot.text_is_current(file, text) => {
             environment_change_target(&snapshot.parsed_tree(file), offset)
         }
-        _ => environment_change_target(&SyntaxNode::new_root(parse(text).green), offset),
+        _ => environment_change_target(&fallback_tex_root(snapshot, path, text), offset),
     }));
     computed.ok().flatten()
 }
@@ -8005,7 +8116,6 @@ mod tests {
             documents: HashMap::new(),
             editor_settings: editor,
             config_cache: HashMap::new(),
-            declarations: Arc::new(ResolvedDeclarations::default()),
             supports_pull_diagnostics: false,
             supports_diagnostic_refresh: false,
             supports_dynamic_watchers: false,
@@ -8727,6 +8837,7 @@ mod tests {
             kind: FileKind::Tex,
             rules: RuleSelection::resolve(None, &[], &[]).0,
             exclude: ExcludeFilter::none(),
+            declarations: Arc::default(),
             edits: None,
         });
         worker.handle_job(WorkerJob::Rename {

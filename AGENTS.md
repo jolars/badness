@@ -265,7 +265,9 @@ comparison, not a byte target.
 - Launching a configured PDF viewer for forward search is the sole sanctioned
   outbound effect. Do not run TeX engines or parse `.synctex.gz`.
 - Keep the TEXMF index disconnected from formatter signature resolution.
-- Keep declaration publishing centralized in dispatcher and request flow.
+- Publish declarations for each source from its governing configuration. Keep
+  resolution in the dispatcher and filesystem discovery, and make cross-file
+  queries read declarations from the source they analyze.
 - Parse `.aux` with its line scanner, not the LaTeX parser.
 - Discover TEXMF roots with `kpsewhich -var-value`.
 

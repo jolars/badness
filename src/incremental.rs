@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use salsa::Setter;
 use smol_str::SmolStr;
@@ -50,16 +50,9 @@ pub struct SourceFile {
     /// Readers can usually check staleness by pointer before comparing bytes.
     #[returns(ref)]
     pub text: Arc<str>,
-}
-
-/// One declaration block per database. The LSP publishes the current
-/// document's block when switching between projects with different declarations.
-/// Readers project out the part they need through [`parse_declarations`] or
-/// [`semantic_declarations`], so edits to the other part leave their memos valid.
-#[salsa::input(singleton)]
-pub struct DeclarationsInput {
+    /// The file's effective project declarations. Empty blocks share the default.
     #[returns(ref)]
-    pub declarations: ResolvedDeclarations,
+    pub declarations: Option<Arc<ResolvedDeclarations>>,
 }
 
 /// The explicit workspace membership as a salsa singleton input.
@@ -89,26 +82,35 @@ pub struct BibliographyAliasesInput {
 /// environment declarations are unchanged, Salsa keeps downstream parses and
 /// their reparse bases valid even when command aliases change.
 #[salsa::tracked(returns(ref))]
-fn parse_declarations(db: &dyn IncrementalDb, input: DeclarationsInput) -> ResolvedDeclarations {
-    input.declarations(db).parse_tier()
+fn parse_declarations(
+    db: &dyn IncrementalDb,
+    file: SourceFile,
+) -> Option<Box<ResolvedDeclarations>> {
+    let declared = file.declarations(db).as_ref()?.parse_tier();
+    (!declared.is_empty()).then(|| Box::new(declared))
 }
 
 /// Project command aliases separately so environment declarations do not
 /// directly invalidate the semantic model. The model still rebuilds if its
 /// syntax tree changes.
 #[salsa::tracked(returns(ref))]
-fn semantic_declarations(db: &dyn IncrementalDb, input: DeclarationsInput) -> ResolvedDeclarations {
-    input.declarations(db).semantic_tier()
+fn semantic_declarations(
+    db: &dyn IncrementalDb,
+    file: SourceFile,
+) -> Option<Box<ResolvedDeclarations>> {
+    let declared = file.declarations(db).as_ref()?.semantic_tier();
+    (!declared.is_empty()).then(|| Box::new(declared))
 }
 
-/// Read declarations through the tracked query so an environment declaration
-/// change invalidates cached parses.
-fn parse_declarations_of(db: &dyn IncrementalDb) -> &ResolvedDeclarations {
-    parse_declarations(db, DeclarationsInput::get(db))
+fn empty_declarations() -> &'static ResolvedDeclarations {
+    static EMPTY: OnceLock<ResolvedDeclarations> = OnceLock::new();
+    EMPTY.get_or_init(ResolvedDeclarations::default)
 }
 
-fn semantic_declarations_of(db: &dyn IncrementalDb) -> &ResolvedDeclarations {
-    semantic_declarations(db, DeclarationsInput::get(db))
+fn declarations(db: &dyn IncrementalDb, file: SourceFile) -> &ResolvedDeclarations {
+    file.declarations(db)
+        .as_deref()
+        .unwrap_or_else(|| empty_declarations())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -331,7 +333,9 @@ pub fn parsed_document(db: &dyn IncrementalDb, file: SourceFile) -> ParsedDocume
     let config = file_kind_or_tex(file.path(db)).lex_config();
     // Depend only on parse-facing declarations. A command alias cannot affect
     // pairing or lexer modes.
-    let declared = parse_declarations_of(db);
+    let declared = parse_declarations(db, file)
+        .as_deref()
+        .unwrap_or_else(|| empty_declarations());
     let text = file.text(db);
 
     let staged = db.reparse_pending_edits(file);
@@ -439,7 +443,9 @@ pub fn semantic_model(db: &dyn IncrementalDb, file: SourceFile) -> SemanticModel
     });
     SemanticModel::build_with_declarations(
         &parsed_tree_root(db, file),
-        semantic_declarations_of(db),
+        semantic_declarations(db, file)
+            .as_deref()
+            .unwrap_or_else(|| empty_declarations()),
     )
 }
 
@@ -489,7 +495,9 @@ pub fn scope_signatures(db: &dyn IncrementalDb, file: SourceFile) -> SignatureDb
     merged.merge_from(document_signatures(db, file), None);
     // Use the same precedence as the disk-backed signature collector.
     // Command aliases do not change argument signatures.
-    merged.merge_declarations(parse_declarations_of(db));
+    if let Some(declared) = parse_declarations(db, file).as_deref() {
+        merged.merge_declarations(declared);
+    }
     merged
 }
 
@@ -804,12 +812,7 @@ impl Default for IncrementalDatabase {
             files: Arc::new(Mutex::new(HashMap::new())),
             reparse_cache: Arc::new(Mutex::new(ReparseCache::default())),
         };
-        // Create the singleton before any parse. Falling back to defaults
-        // before it exists would leave the parse without a tracked dependency.
-        let _ = DeclarationsInput::builder(ResolvedDeclarations::default())
-            .declarations_durability(salsa::Durability::HIGH)
-            .new(&db);
-        // Project queries likewise read their membership unconditionally; the
+        // Project queries read their membership unconditionally; the
         // explicit empty value is the workspace before its first path arrives.
         let _ = ProjectFiles::builder(Vec::new())
             .files_durability(salsa::Durability::MEDIUM)
@@ -881,8 +884,9 @@ impl IncrementalDatabase {
     pub fn add_file(&self, text: impl Into<Arc<str>>) -> SourceFile {
         let n = MEM_FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
         let path = PathBuf::from(format!("<mem>/{n}.tex"));
-        SourceFile::builder(path, text.into())
+        SourceFile::builder(path, text.into(), None)
             .path_durability(salsa::Durability::HIGH)
+            .declarations_durability(salsa::Durability::HIGH)
             .new(self)
     }
 
@@ -890,23 +894,19 @@ impl IncrementalDatabase {
         file.set_text(self).to(text.into());
     }
 
-    pub fn declarations(&self) -> &ResolvedDeclarations {
-        DeclarationsInput::get(self).declarations(self)
-    }
-
-    /// Replace declarations and return whether the input changed. Skip equal
-    /// values because a Salsa write bumps the revision even when the value is
-    /// unchanged. Separate parse and semantic projections limit invalidation
-    /// when just one declaration tier changes.
-    pub fn set_declarations(&mut self, declared: ResolvedDeclarations) -> bool {
-        let input = DeclarationsInput::get(self);
-        if input.declarations(self) == &declared {
+    /// Publish this file's declarations, leaving its memos warm on equal values.
+    pub fn set_file_declarations(
+        &mut self,
+        file: SourceFile,
+        declared: impl Into<Arc<ResolvedDeclarations>>,
+    ) -> bool {
+        let declared = declared.into();
+        let current = declarations(self, file);
+        if std::ptr::eq(current, declared.as_ref()) || *current == *declared {
             return false;
         }
-        input
-            .set_declarations(self)
-            .with_durability(salsa::Durability::HIGH)
-            .to(declared);
+        file.set_declarations(self)
+            .to((!declared.is_empty()).then_some(declared));
         true
     }
 
@@ -944,8 +944,26 @@ impl IncrementalDatabase {
     /// updates the text of an existing input so unchanged downstream queries stay
     /// cached.
     pub fn upsert_file(&mut self, path: &Path, text: impl Into<Arc<str>>) -> SourceFile {
+        self.upsert_file_inner(path, text.into(), None)
+    }
+
+    /// Insert or update a source using declarations resolved by the filesystem layer.
+    pub fn upsert_file_with_declarations(
+        &mut self,
+        path: &Path,
+        text: impl Into<Arc<str>>,
+        declared: Arc<ResolvedDeclarations>,
+    ) -> SourceFile {
+        self.upsert_file_inner(path, text.into(), Some(declared))
+    }
+
+    fn upsert_file_inner(
+        &mut self,
+        path: &Path,
+        text: Arc<str>,
+        declared: Option<Arc<ResolvedDeclarations>>,
+    ) -> SourceFile {
         let key = normalize_path(path);
-        let text = text.into();
         let existing = self
             .files
             .lock()
@@ -963,15 +981,20 @@ impl IncrementalDatabase {
                 if !unchanged {
                     file.set_text(self).to(text);
                 }
+                if let Some(declared) = declared {
+                    self.set_file_declarations(file, declared);
+                }
                 file
             }
             None => {
                 // Store the normalized key as the input's path so `\input`/bib
                 // resolution (which joins onto `file.path(db).parent()`) lands in
                 // the same normalized space as the member set.
-                let file = SourceFile::builder(key.clone(), text)
-                    .path_durability(salsa::Durability::HIGH)
-                    .new(self);
+                let file =
+                    SourceFile::builder(key.clone(), text, declared.filter(|d| !d.is_empty()))
+                        .path_durability(salsa::Durability::HIGH)
+                        .declarations_durability(salsa::Durability::HIGH)
+                        .new(self);
                 self.files
                     .lock()
                     .unwrap_or_else(recover_poison)
@@ -1044,6 +1067,14 @@ impl IncrementalDatabase {
         if let Some(file) = removed {
             self.sync_project_files();
             self.reparse_evict(file);
+            // Salsa retains the input handle after removal. Release the project
+            // declarations it owned so closed projects do not keep them alive.
+            if file.declarations(self).is_some() {
+                file.set_declarations(self).to(None);
+                // Release the declaration values held by the two projections.
+                let _ = parse_declarations(self, file);
+                let _ = semantic_declarations(self, file);
+            }
         }
         removed
     }
@@ -1153,13 +1184,21 @@ impl IncrementalDatabase {
 
     /// Take a read-only snapshot. An outstanding snapshot delays writes.
     pub fn snapshot(&self) -> Analysis {
-        Analysis(self.clone())
+        Analysis(self.clone(), None)
+    }
+
+    /// Capture the request's declaration block before its buffer can close.
+    pub(crate) fn snapshot_for(&self, path: &Path) -> Analysis {
+        let declared = self
+            .lookup_file(path)
+            .and_then(|file| file.declarations(self).clone());
+        Analysis(self.clone(), declared)
     }
 }
 
 /// Read-only database handle. Restrict writes to the worker that owns the
 /// [`IncrementalDatabase`], and drop snapshots promptly so writes can proceed.
-pub struct Analysis(IncrementalDatabase);
+pub struct Analysis(IncrementalDatabase, Option<Arc<ResolvedDeclarations>>);
 
 impl Analysis {
     /// Allow diagnostics supersession to cancel this reader without affecting other snapshots.
@@ -1195,10 +1234,16 @@ impl Analysis {
         self.0.tracked_files()
     }
 
-    /// Fallback parses use these declarations so a stale snapshot still
-    /// applies project overrides.
-    pub fn declarations(&self) -> &ResolvedDeclarations {
-        self.0.declarations()
+    pub fn declarations(&self, file: SourceFile) -> &ResolvedDeclarations {
+        declarations(&self.0, file)
+    }
+
+    /// Use the request's captured declarations when reparsing its live buffer.
+    pub(crate) fn buffer_declarations(&self, path: &Path) -> &ResolvedDeclarations {
+        self.1
+            .as_deref()
+            .or_else(|| self.lookup_file(path).map(|file| self.declarations(file)))
+            .unwrap_or_else(|| empty_declarations())
     }
 
     /// Parse diagnostics for `file` (empty when it parses cleanly).

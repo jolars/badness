@@ -46,7 +46,7 @@ pub(crate) fn compute_hover(
             // completion's `reparse_tex_completion`. Cross-file `\cite` resolution
             // still runs against the snapshot's project resolvers, keyed by `path`.
             _ => {
-                let declared = snapshot.declarations();
+                let declared = snapshot.buffer_declarations(path);
                 let root = SyntaxNode::new_root(
                     parse_with_declarations(text, file_kind_or_tex(path).lex_config(), declared)
                         .green,

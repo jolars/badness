@@ -212,13 +212,15 @@ category and name so layered configuration can merge individual declarations.
 Once validated, declared entries take precedence over scanned and built-in
 entries.
 
-Both declaration categories share a high-durability salsa input, but reach their
-readers through separate queries: `parse_declarations` and
-`semantic_declarations`. Each query retains its previous result when the
-declarations it reads are unchanged. Renaming a citation alias therefore updates
-semantics without invalidating parses or their reparse caches. The LSP publishes
-declarations in the request dispatcher so switching between workspace roots
-cannot leave a handler using another project's configuration.
+The language server resolves configuration from each source file's directory and
+attaches the effective declarations to its salsa input, including sources
+discovered on disk. An include across project boundaries uses the included
+file's declarations. The dispatcher publishes changes for open buffers before
+their requests run.
+
+`parse_declarations` and `semantic_declarations` project the two declaration
+categories independently. Renaming a citation alias updates semantics while
+letting salsa reuse the file's parse and reparse cache.
 
 ## Syntax and semantics
 

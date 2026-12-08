@@ -1159,6 +1159,10 @@ Read jobs check the captured text against the database through
 requests can coalesce. The edit chain used for incremental parsing travels with
 the buffer update, as described under [Intra-file reparse](#intra-file-reparse).
 
+The worker discovers external bibliographies from changed or newly loaded
+sources. Bibliography eviction and file moves can affect existing resource
+paths, so they schedule a broader discovery pass.
+
 ### Expl3 completion
 
 The pinned TeXstudio `expl3-commands.cwl` contributes a sorted `expl3Names` list

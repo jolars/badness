@@ -2847,6 +2847,15 @@ fn definition(client: &Connection, id: i32, uri: &Uri, position: Position) -> Ve
         match recv(client) {
             Message::Response(resp) => break resp,
             Message::Notification(_) => continue,
+            Message::Request(req) if req.method == "workspace/diagnostic/refresh" => {
+                client
+                    .sender
+                    .send(Message::Response(Response::new_ok(
+                        req.id,
+                        serde_json::Value::Null,
+                    )))
+                    .unwrap();
+            }
             other => panic!("expected a response, got {other:?}"),
         }
     };
@@ -2927,6 +2936,35 @@ fn lsp_definition_refreshes_inherited_declarations_without_a_watcher() {
     )
     .unwrap();
     assert!(definition(&client, 3, &uri, Position::new(3, 6)).is_empty());
+    shutdown(&client, thread);
+}
+
+#[test]
+fn lsp_watched_source_discovers_external_bibliography_in_pull_mode() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("project");
+    std::fs::create_dir(&project).unwrap();
+    let main = project.join("main.tex");
+    let child = project.join("chapter.tex");
+    let bibliography = dir.path().join("refs.bib");
+    let source = "\\documentclass{article}\n\\begin{document}\n\\input{chapter}\n\\cite{present}\n\\end{document}\n";
+    std::fs::write(&main, source).unwrap();
+    std::fs::write(&child, "Chapter text.\n").unwrap();
+    std::fs::write(&bibliography, "@article{present, title={A title}}\n").unwrap();
+
+    let (client, thread) = start_server_pull();
+    let uri = path_to_file_uri(&main);
+    did_open(&client, &uri, 1, source);
+    assert!(definition(&client, 2, &uri, Position::new(3, 7)).is_empty());
+
+    std::fs::write(&child, "\\addbibresource{../refs.bib}\nChapter text.\n").unwrap();
+    did_change_watched_files(
+        &client,
+        &[(path_to_file_uri(&child), FileChangeType::CHANGED)],
+    );
+    let targets = definition(&client, 3, &uri, Position::new(3, 7));
+    assert_eq!(targets.len(), 1);
+    assert_eq!(targets[0].uri, path_to_file_uri(&bibliography));
     shutdown(&client, thread);
 }
 

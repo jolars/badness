@@ -1308,6 +1308,7 @@ pub(super) fn update_database(worker: &mut Worker, moves: &[Move], context: &mut
         .retain(|_, request| moved(&request.path, moves) == request.path);
     worker.seeded_dirs.clear();
     worker.bib_lookups.clear();
+    worker.bib_refresh_pending = true;
     // didClose may have evicted the old input before the rename notification.
     // Discovery must still find its new location, preserving any live overlays.
     if let Err(error) = context.seed(&mut worker.db) {

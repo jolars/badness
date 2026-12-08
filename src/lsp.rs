@@ -2864,6 +2864,7 @@ fn spawn_worker(
                 pending: HashMap::new(),
                 seeded_dirs: HashSet::new(),
                 bib_lookups: HashMap::new(),
+                bib_refresh_pending: false,
             };
             worker.run(&job_rx, &done_rx);
         })
@@ -2894,6 +2895,9 @@ struct Worker {
     /// reaches the database through watched-file events, so repeating a failed
     /// `kpsewhich` process on every keystroke would buy nothing.
     bib_lookups: HashMap<PathBuf, Option<PathBuf>>,
+    /// A bibliography was evicted or a file move changed the search paths.
+    /// Recheck existing sources at the next discovery pass.
+    bib_refresh_pending: bool,
 }
 
 /// Resolve the declarations of a source discovered on disk. A batch can share
@@ -2917,23 +2921,27 @@ fn disk_declarations(
     declared
 }
 
-/// Load bibliography resources referenced by tracked LaTeX files but located
+/// Load bibliography resources referenced by the supplied LaTeX files but
 /// outside ordinary sibling discovery. `resolve` owns all environment/filesystem
 /// search policy; the database receives only explicit files and aliases, keeping
 /// salsa queries deterministic.
 fn seed_bibliographies_with(
     db: &mut IncrementalDatabase,
+    sources: impl IntoIterator<Item = SourceFile>,
     lookups: &mut HashMap<PathBuf, Option<PathBuf>>,
     mut resolve: impl FnMut(&Path, Option<&Path>) -> Option<PathBuf>,
 ) -> bool {
     let mut grew = false;
-    let tracked = db.tracked_files();
-    for (source_path, source_file) in tracked {
-        if !file_kind_or_tex(&source_path).is_latex() {
+    for file in sources {
+        let source_path = db.file_path(file);
+        if !file_kind_or_tex(source_path).is_latex() {
             continue;
         }
-        let targets = file_cite_facts(db, source_file).bib_targets.clone();
-        let base_dir = source_path.parent();
+        let targets = file_cite_facts(db, file).bib_targets.clone();
+        if targets.is_empty() {
+            continue;
+        }
+        let base_dir = source_path.parent().map(Path::to_path_buf);
         for target in targets {
             let BibTarget::Path(requested) = target else {
                 continue;
@@ -2950,7 +2958,7 @@ fn seed_bibliographies_with(
             let actual = match lookups.get(&requested) {
                 Some(cached) => cached.clone(),
                 None => {
-                    let found = resolve(&requested, base_dir);
+                    let found = resolve(&requested, base_dir.as_deref());
                     lookups.insert(requested.clone(), found.clone());
                     found
                 }
@@ -2978,6 +2986,21 @@ fn seed_bibliographies_with(
 }
 
 impl Worker {
+    fn seed_bibliographies(&mut self, sources: impl IntoIterator<Item = SourceFile>) -> bool {
+        let resolve = crate::project::bibliography::resolve_bibliography_file;
+        if std::mem::take(&mut self.bib_refresh_pending) {
+            let tracked = self.db.tracked_files().into_iter().map(|(_, file)| file);
+            return seed_bibliographies_with(&mut self.db, tracked, &mut self.bib_lookups, resolve);
+        }
+        seed_bibliographies_with(&mut self.db, sources, &mut self.bib_lookups, resolve)
+    }
+
+    fn remove_source(&mut self, path: &Path) -> bool {
+        let removed = self.db.remove_file(path).is_some();
+        self.bib_refresh_pending |= removed && file_kind_for(path) == FileKind::Bib;
+        removed
+    }
+
     fn run(&mut self, job_rx: &Receiver<WorkerJob>, done_rx: &Receiver<AnalyzeDone>) {
         loop {
             select! {
@@ -3032,6 +3055,8 @@ impl Worker {
                     .spawn(move || file_rename::dispatch(&snapshot, *job, &out));
             }
             WorkerJob::PlanFileRename(job) => {
+                // Workspace discovery can add sources outside the seeded directories.
+                self.bib_refresh_pending = true;
                 if let Err(message) = job.context.seed(&mut self.db) {
                     self.out_tx.respond(Response::new_err(
                         job.id,
@@ -3069,12 +3094,11 @@ impl Worker {
                 // Lazily pull the rest of the project off disk so cross-file rules
                 // can fire. If this grows the member set, every open document's
                 // resolution may have changed -- re-lint them all.
-                let mut membership_grew = self.seed_dir(&path, &exclude, declarations);
-                membership_grew |= seed_bibliographies_with(
-                    &mut self.db,
-                    &mut self.bib_lookups,
-                    crate::project::bibliography::resolve_bibliography_file,
-                );
+                let mut sources = self.seed_dir(&path, &exclude, declarations);
+                let mut membership_grew = !sources.is_empty();
+                sources.push(file);
+                sources.sort_unstable_by(|&a, &b| self.db.file_path(a).cmp(self.db.file_path(b)));
+                membership_grew |= self.seed_bibliographies(sources);
                 if membership_grew {
                     self.out_tx.send(Outbound::RelintAll);
                 }
@@ -3087,27 +3111,36 @@ impl Worker {
                 });
             }
             WorkerJob::Declarations { path, declarations } => {
-                if let Some(file) = self.db.lookup_file(&path) {
-                    self.db.set_file_declarations(file, declarations);
+                if let Some(file) = self.db.lookup_file(&path)
+                    && self.db.set_file_declarations(file, declarations)
+                {
+                    self.seed_bibliographies([file]);
                 }
             }
             WorkerJob::RefreshDiskDeclarations { open, relint } => {
                 let mut by_directory = HashMap::new();
-                let mut changed = false;
+                let mut changed = Vec::new();
                 for (path, file) in self.db.tracked_files() {
-                    if !open.contains(&path) && file_kind_for(&path).is_latex() {
-                        changed |= self.db.set_file_declarations(
+                    if !open.contains(&path)
+                        && file_kind_for(&path).is_latex()
+                        && self.db.set_file_declarations(
                             file,
                             disk_declarations(&path, &mut by_directory),
-                        );
+                        )
+                    {
+                        changed.push(file);
                     }
                 }
-                if changed || relint {
+                let relint = relint || !changed.is_empty();
+                if !changed.is_empty() {
+                    self.seed_bibliographies(changed);
+                }
+                if relint {
                     self.out_tx.send(Outbound::RelintAll);
                 }
             }
             WorkerJob::Close { path } => {
-                self.db.remove_file(&path);
+                self.remove_source(&path);
             }
             WorkerJob::WatchedChange {
                 path,
@@ -3456,7 +3489,7 @@ impl Worker {
 
     /// Walk the active file's directory once for supported siblings, reading
     /// and upserting any not already tracked, so the cross-file resolvers see the
-    /// whole project. Returns whether the member set grew.
+    /// whole project. Returns the new members for bibliography discovery.
     ///
     /// Skips unsaved/synthetic buffers (whose path isn't a real file) and the
     /// filesystem root, so we never walk `/`. A sibling that is already tracked --
@@ -3472,30 +3505,30 @@ impl Worker {
         path: &Path,
         exclude: &ExcludeFilter,
         declarations: Arc<ResolvedDeclarations>,
-    ) -> bool {
+    ) -> Vec<SourceFile> {
         if !path.is_file() {
-            return false;
+            return Vec::new();
         }
         let Some(dir) = path.parent() else {
-            return false;
+            return Vec::new();
         };
         // Never walk the filesystem root (a `/foo.tex` would otherwise walk all of `/`).
         if dir.parent().is_none() {
-            return false;
+            return Vec::new();
         }
         let dir = dir.to_path_buf();
         if !self.seeded_dirs.insert(dir.clone()) {
-            return false; // already walked
+            return Vec::new(); // already walked
         }
         // A discovered `badness.toml` governs sibling discovery here too: the
         // document's resolved exclude filter is built on the main side and
         // threaded in via `WorkerJob::Edit`, so the same
         // `exclude`/`extend-exclude` that scope the CLI's walk prune these siblings.
         let Ok(files) = collect_lint_files(std::slice::from_ref(&dir), exclude) else {
-            return false;
+            return Vec::new();
         };
         let mut by_directory = HashMap::from([(dir, declarations)]);
-        let mut grew = false;
+        let mut discovered = Vec::new();
         for (sibling, _kind) in files {
             if self.db.lookup_file(&sibling).is_some() {
                 continue; // open buffer or already seeded -- keep its live text
@@ -3510,10 +3543,10 @@ impl Worker {
                 // and clearing a chain a fresh file never had is a no-op, entry
                 // included.
                 self.db.reparse_stage_edits(file, None);
-                grew = true;
+                discovered.push(file);
             }
         }
-        grew
+        discovered
     }
 
     /// Apply an on-disk change to a non-open project source (from a watched-files
@@ -3548,7 +3581,7 @@ impl Worker {
             || exclude.with_force_exclude(true).force_excludes(path)
             || disk_file_kind(path).is_none()
         {
-            return self.db.remove_file(path).is_some();
+            return self.remove_source(path);
         }
         if tracked.is_none() && !is_discoverable_sibling(path) {
             return false;
@@ -3560,7 +3593,11 @@ impl Worker {
         // (a `touch` or a metadata-only event), so we don't re-lint every open doc for
         // nothing. `upsert_file` itself also no-ops the salsa write on equal text.
         if let Some(file) = tracked.filter(|&file| self.db.text_is_current(file, &text)) {
-            return self.db.set_file_declarations(file, declarations);
+            let changed = self.db.set_file_declarations(file, declarations);
+            if changed {
+                self.seed_bibliographies([file]);
+            }
+            return changed;
         }
         let file = self
             .db
@@ -3568,6 +3605,7 @@ impl Worker {
         // A disk re-read carries no edits, so any chain this file holds describes a
         // transform out of a text it no longer has. Drop it.
         self.db.reparse_stage_edits(file, None);
+        self.seed_bibliographies([file]);
         true
     }
 
@@ -7563,13 +7601,19 @@ mod tests {
         std::fs::write(&actual_bib, "@article{present, title={Present}}\n").unwrap();
 
         let mut db = IncrementalDatabase::default();
-        db.upsert_file(
+        let main = db.upsert_file(
             &main_path,
             "\\documentclass{article}\n\\bibliography{shared}\n\\cite{present}\n".to_string(),
         );
+        db.reparse_stage_edits(main, None);
+        let other = db.upsert_file(
+            &project.path().join("other.tex"),
+            "\\bibliography{unused}\n",
+        );
+        db.reparse_stage_edits(other, None);
         let requested = project.path().join("shared.bib");
         let mut lookups = HashMap::new();
-        let grew = seed_bibliographies_with(&mut db, &mut lookups, |path, base| {
+        let grew = seed_bibliographies_with(&mut db, [main], &mut lookups, |path, base| {
             assert_eq!(path, requested);
             assert_eq!(base, Some(project.path()));
             Some(actual_bib.clone())
@@ -7585,6 +7629,7 @@ mod tests {
 
         assert!(!seed_bibliographies_with(
             &mut db,
+            [main],
             &mut lookups,
             |_, _| panic!("a published alias must not be looked up again")
         ));
@@ -8814,6 +8859,7 @@ mod tests {
             pending: HashMap::new(),
             seeded_dirs: HashSet::new(),
             bib_lookups: HashMap::new(),
+            bib_refresh_pending: false,
         };
         worker.start_analyze(AnalyzeRequest {
             uri: main_uri.clone(),

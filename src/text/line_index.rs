@@ -247,6 +247,11 @@ impl<'a> LineIndex<'a> {
         }
     }
 
+    /// The zero-based line containing a byte offset, regardless of column encoding.
+    pub(crate) fn byte_to_line(&self, offset: usize) -> u32 {
+        self.line_of(offset.min(self.text.len())) as u32
+    }
+
     /// Byte offset of the start of the 0-indexed `line`. A line past the end
     /// clamps to the buffer end, so `line_start(n)..line_start(n + 1)` is always
     /// a valid slice range covering line `n` *including* its terminator - which

@@ -84,6 +84,28 @@ pub fn outline(root: &SyntaxNode) -> Vec<OutlineItem> {
     nest_sections(raws, root.text_range().end())
 }
 
+/// Byte ranges for folding sections, in outline order. The start is the
+/// selection offset and the end is exclusive. Documentation associations add
+/// leaves to the outline, so they cannot affect section ranges.
+pub fn section_ranges(root: &SyntaxNode) -> Vec<TextRange> {
+    fn collect_ranges(items: &[OutlineItem], ranges: &mut Vec<TextRange>) {
+        for item in items {
+            if item.kind == OutlineSymbol::Section && !item.range.is_empty() {
+                ranges.push(TextRange::new(
+                    item.selection_range.start(),
+                    item.range.end(),
+                ));
+            }
+            collect_ranges(&item.children, ranges);
+        }
+    }
+
+    let items = nest_sections(collect(root), root.text_range().end());
+    let mut ranges = Vec::new();
+    collect_ranges(&items, &mut ranges);
+    ranges
+}
+
 /// Convert a `.dtx` [`DocAssociation`] into a leaf `Raw` (never a section, so
 /// `level: None`); `nest_sections` then attaches it to the deepest open section.
 fn doc_raw(assoc: DocAssociation) -> Raw {

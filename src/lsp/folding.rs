@@ -1,98 +1,86 @@
 //! Fold multi-line sections, environments, and runs of standalone comments.
 
 use lsp_types::{FoldingRange, FoldingRangeKind};
+use rowan::{GreenNodeData, Language as _, NodeOrToken, TextSize};
 
-use crate::semantic::{OutlineItem, OutlineSymbol, outline};
-use crate::syntax::{SyntaxKind, SyntaxNode};
+use crate::semantic::outline::section_ranges;
+use crate::syntax::{BadnessLang, SyntaxKind, SyntaxNode};
 use crate::text::LineIndex;
 
 /// The foldable regions of an already-parsed LaTeX `root`. `idx` must index the
 /// same buffer `root` was parsed from.
 pub(crate) fn folding_ranges(root: &SyntaxNode, idx: &LineIndex) -> Vec<FoldingRange> {
-    let line_of = |offset: usize| idx.position(offset).0;
     let mut ranges = Vec::new();
 
-    // The outline's end offset is exclusive. Subtract one byte to keep the
-    // next heading out of this fold.
-    collect_section_folds(&outline(root), &line_of, &mut ranges);
-
-    // Start at the `\begin` itself because the environment node can include
-    // leading comments. The end offset is already on the `\end` line.
-    for node in root
-        .descendants()
-        .filter(|n| n.kind() == SyntaxKind::ENVIRONMENT)
-    {
-        let begin = node
-            .children()
-            .find(|c| c.kind() == SyntaxKind::BEGIN)
-            .unwrap_or_else(|| node.clone());
+    for range in section_ranges(root) {
+        // The end is exclusive. Keep the next heading out of the fold.
         emit(
             &mut ranges,
-            line_of(begin.text_range().start().into()),
-            line_of(node.text_range().end().into()),
+            idx.byte_to_line(range.start().into()),
+            idx.byte_to_line(usize::from(range.end()) - 1),
             None,
         );
     }
 
-    let mut standalone: Vec<u32> = Vec::new();
-    let mut code_on_line = false;
-    for token in root
-        .descendants_with_tokens()
-        .filter_map(|el| el.into_token())
-    {
-        match token.kind() {
-            SyntaxKind::NEWLINE => code_on_line = false,
-            SyntaxKind::WHITESPACE => {}
-            SyntaxKind::COMMENT => {
-                if !code_on_line {
-                    standalone.push(line_of(token.text_range().start().into()));
-                }
-            }
-            _ => code_on_line = true,
-        }
-    }
-    let mut i = 0;
-    while i < standalone.len() {
-        let mut j = i + 1;
-        while j < standalone.len() && standalone[j] == standalone[j - 1] + 1 {
-            j += 1;
-        }
-        if j - i >= 2 {
-            ranges.push(FoldingRange {
-                start_line: standalone[i],
-                end_line: standalone[j - 1],
-                kind: Some(FoldingRangeKind::Comment),
-                ..Default::default()
-            });
-        }
-        i = j;
-    }
-
+    collect_syntax_folds(root, idx, &mut ranges);
     ranges
 }
 
-/// Descend into non-section items too, since they can contain sections.
-fn collect_section_folds(
-    items: &[OutlineItem],
-    line_of: &impl Fn(usize) -> u32,
-    ranges: &mut Vec<FoldingRange>,
-) {
-    for item in items {
-        if item.kind == OutlineSymbol::Section {
-            let range = item.range;
-            if range.end() > range.start() {
-                // Start at the heading itself. The command range can include leading
-                // comments, which fold separately.
-                emit(
-                    ranges,
-                    line_of(item.selection_range.start().into()),
-                    line_of(usize::from(range.end()) - 1),
-                    None,
-                );
+/// Read environments and standalone comments together from the green tree,
+/// carrying the byte offset so no syntax cursors are needed for this pass.
+fn collect_syntax_folds(root: &SyntaxNode, idx: &LineIndex, ranges: &mut Vec<FoldingRange>) {
+    let mut standalone: Vec<u32> = Vec::new();
+    let mut code_on_line = false;
+    let mut offset = root.text_range().start();
+    let mut stack = vec![root.green().children()];
+    while let Some(children) = stack.last_mut() {
+        match children.next() {
+            Some(NodeOrToken::Node(node)) => {
+                if node.kind() == SyntaxKind::ENVIRONMENT.into() {
+                    emit(
+                        ranges,
+                        idx.byte_to_line(environment_start(node, offset).into()),
+                        idx.byte_to_line((offset + node.text_len()).into()),
+                        None,
+                    );
+                }
+                stack.push(node.children());
+            }
+            Some(NodeOrToken::Token(token)) => {
+                match BadnessLang::kind_from_raw(token.kind()) {
+                    SyntaxKind::NEWLINE => code_on_line = false,
+                    SyntaxKind::COMMENT if !code_on_line => {
+                        standalone.push(idx.byte_to_line(offset.into()));
+                    }
+                    SyntaxKind::WHITESPACE | SyntaxKind::COMMENT => {}
+                    _ => code_on_line = true,
+                }
+                offset += token.text_len();
+            }
+            None => {
+                stack.pop();
             }
         }
-        collect_section_folds(&item.children, line_of, ranges);
     }
+
+    for lines in standalone.chunk_by(|previous, next| *next == previous + 1) {
+        if let [start, .., end] = lines {
+            emit(ranges, *start, *end, Some(FoldingRangeKind::Comment));
+        }
+    }
+}
+
+/// Leading comments belong to the environment node. Start at its opener so
+/// they can fold independently.
+fn environment_start(node: &GreenNodeData, start: TextSize) -> TextSize {
+    let mut offset = start;
+    for child in node.children() {
+        if child.kind() == SyntaxKind::BEGIN.into() {
+            return offset;
+        }
+        offset += child.text_len();
+    }
+    start
 }
 
 /// Push a fold spanning `[start_line, end_line]`, dropping single-line spans.
@@ -164,6 +152,16 @@ mod tests {
     }
 
     #[test]
+    fn section_inside_theorem_ends_with_theorem() {
+        let src =
+            "\\section{Outer}\n\\begin{theorem}\n\\section{Inner}\nbody\n\\end{theorem}\nmore\n";
+        assert_eq!(
+            triples(&folds(src)),
+            vec![(0, 5, None), (2, 4, None), (1, 4, None)]
+        );
+    }
+
+    #[test]
     fn multiline_environment_folds() {
         let src = "\\begin{itemize}\n\\item x\n\\end{itemize}\n";
         let t = triples(&folds(src));
@@ -218,5 +216,18 @@ mod tests {
         // not form a run.
         let src = "code % a\n% b\nmore\n";
         assert!(folds(src).is_empty(), "got {:?}", triples(&folds(src)));
+    }
+
+    #[test]
+    fn comment_runs_respect_line_endings_and_verbatim() {
+        let src = "  % first 😀\r\n\t% second\r\\begin{verbatim}\n% literal\n% still literal\n\\end{verbatim}\n\n% last\n% line";
+        assert_eq!(
+            triples(&folds(src)),
+            vec![
+                (2, 5, None),
+                (0, 1, Some(FoldingRangeKind::Comment)),
+                (7, 8, Some(FoldingRangeKind::Comment)),
+            ]
+        );
     }
 }

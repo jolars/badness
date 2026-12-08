@@ -10,13 +10,14 @@ use std::path::{Path, PathBuf};
 use badness_formatter::declarations::{Declarations, ResolvedDeclarations};
 use badness_formatter::formatter::{
     FormatError, FormatStyle, ItemIndent, LineEnding, MathWrap, SentenceOptions, WrapMode, format,
-    format_node_range_with_signatures, format_node_selection, format_with_declarations_sentence,
-    format_with_style, format_with_style_flavored, format_with_style_flavored_sentence, perturb,
+    format_node, format_node_range_with_signatures, format_node_selection,
+    format_with_declarations_sentence, format_with_style, format_with_style_flavored,
+    format_with_style_flavored_sentence, perturb,
 };
 use badness_formatter::parser::{LatexFlavor, LexConfig, parse, parse_with_flavor, reconstruct};
-use badness_formatter::rowan::{TextRange, TextSize};
+use badness_formatter::rowan::{GreenNodeBuilder, TextRange, TextSize};
 use badness_formatter::semantic::SignatureDb;
-use badness_formatter::syntax::SyntaxKind;
+use badness_formatter::syntax::{SyntaxKind, SyntaxNode};
 
 /// Every `%` comment in `text`, in document order, trailing whitespace trimmed
 /// (the printer may drop a comment's trailing spaces along with the line's).
@@ -4823,6 +4824,26 @@ fn format_rejects_unparseable_input() {
     assert!(
         format(input).is_err(),
         "formatter should refuse error input"
+    );
+}
+
+#[test]
+fn format_node_reports_the_first_error_token() {
+    let mut builder = GreenNodeBuilder::new();
+    builder.start_node(SyntaxKind::ROOT.into());
+    builder.start_node(SyntaxKind::PARAGRAPH.into());
+    builder.token(SyntaxKind::ERROR.into(), "first");
+    builder.finish_node();
+    builder.token(SyntaxKind::ERROR.into(), "second");
+    builder.finish_node();
+
+    let root = SyntaxNode::new_root(builder.finish());
+    assert_eq!(
+        format_node(&root, FormatStyle::default()),
+        Err(FormatError::UnsupportedConstruct {
+            kind: SyntaxKind::ERROR,
+            snippet: "first".into(),
+        })
     );
 }
 

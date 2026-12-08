@@ -5,7 +5,7 @@ use std::cell::{OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::iter::Peekable;
 
-use rowan::{TextRange, TextSize};
+use rowan::{Language, NodeOrToken, TextRange, TextSize};
 
 use super::colspec::{self, ColAlign};
 use crate::ast::{AstNode, Begin, Command, Environment, Group, command_name};
@@ -25,8 +25,8 @@ use crate::semantic::{
     scan_definitions,
 };
 use crate::syntax::{
-    SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken, is_collapsible_trivia, is_param_digit,
-    is_trivia,
+    BadnessLang, SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken, is_collapsible_trivia,
+    is_param_digit, is_trivia,
 };
 
 use super::context::FormatContext;
@@ -336,25 +336,44 @@ fn resolve_line_ending(root: &SyntaxNode, style: FormatStyle) -> LineEnding {
     }
 }
 
-/// Detect docstrip tokens while checking the whole tree for `ERROR` tokens.
-fn validate_and_detect_dtx(root: &SyntaxNode) -> Result<bool, FormatError> {
-    let mut is_dtx = false;
-    for token in root
-        .descendants_with_tokens()
-        .filter_map(|e| e.into_token())
-    {
-        match token.kind() {
-            SyntaxKind::ERROR => {
-                return Err(FormatError::UnsupportedConstruct {
-                    kind: token.kind(),
-                    snippet: token.text().to_string(),
-                });
+#[derive(Default)]
+struct DocumentFacts {
+    is_dtx: bool,
+    has_expl3_opener: bool,
+    has_comment_directive: bool,
+}
+
+/// Validate the leaves and check for tokens that need positional analysis. The
+/// green tree provides kinds and text without building syntax cursors.
+fn document_facts(root: &SyntaxNode) -> Result<DocumentFacts, FormatError> {
+    let mut facts = DocumentFacts::default();
+    let mut stack = vec![root.green().children()];
+    while let Some(children) = stack.last_mut() {
+        match children.next() {
+            Some(NodeOrToken::Node(node)) => stack.push(node.children()),
+            Some(NodeOrToken::Token(token)) => match BadnessLang::kind_from_raw(token.kind()) {
+                SyntaxKind::ERROR => {
+                    return Err(FormatError::UnsupportedConstruct {
+                        kind: SyntaxKind::ERROR,
+                        snippet: token.text().to_string(),
+                    });
+                }
+                SyntaxKind::DOC_MARGIN | SyntaxKind::GUARD => facts.is_dtx = true,
+                SyntaxKind::CONTROL_WORD if !facts.has_expl3_opener => {
+                    facts.has_expl3_opener = expl_toggle(token.text()) == Some(ExplToggle::On);
+                }
+                SyntaxKind::COMMENT if !facts.has_comment_directive => {
+                    facts.has_comment_directive =
+                        directives::parse_directive(token.text()).is_some();
+                }
+                _ => {}
+            },
+            None => {
+                stack.pop();
             }
-            SyntaxKind::DOC_MARGIN | SyntaxKind::GUARD => is_dtx = true,
-            _ => {}
         }
     }
-    Ok(is_dtx)
+    Ok(facts)
 }
 
 fn format_root(
@@ -363,7 +382,7 @@ fn format_root(
     external: &SignatureDb,
     range: Option<TextRange>,
 ) -> Result<String, FormatError> {
-    let is_dtx = validate_and_detect_dtx(root)?;
+    let facts = document_facts(root)?;
     // Class meanings depend only on the document's literal declaration. Loaded
     // local packages and document redefinitions override these curated defaults.
     let mut user = document_class_signatures(root).cloned().unwrap_or_default();
@@ -378,12 +397,20 @@ fn format_root(
     // lexer uses ([`expl_toggle`]). Inside them source whitespace is catcode-9
     // (ignored) and `~` is catcode-10 (a literal space), so the formatter fully owns
     // layout. Held by value for the whole lowering, like `user`.
-    let regions = expl3_regions(root);
+    let regions = if facts.has_expl3_opener {
+        expl3_regions(root)
+    } else {
+        Vec::new()
+    };
     // The spans the author turned layout off over, resolved from this file's own
     // comment directives (see [`crate::directives`]). A pure function of the
     // tree, held by value for the whole lowering like `regions`. Empty for the
     // overwhelming majority of documents, in which case every query is free.
-    let suppressed = directives::Suppressions::build(root);
+    let suppressed = if facts.has_comment_directive || facts.is_dtx {
+        directives::Suppressions::build(root)
+    } else {
+        directives::Suppressions::default()
+    };
     // The sentence-boundary profile for the sentence-based wrap modes,
     // resolved from the run's [`SentenceOptions`]. `Copy`, borrowing the merged
     // no-break slice `ctx` still owns for the whole call, so it rides `LowerCtx`
@@ -441,7 +468,7 @@ fn format_root(
         in_alignment_cell: false,
         absorbed_control_newline: None,
         omitted_leading_comment: None,
-        is_dtx,
+        is_dtx: facts.is_dtx,
     };
     let printer = Printer::new(FormatStyle {
         line_width: code_width,
@@ -1199,15 +1226,13 @@ fn lower_node_in_context(node: &SyntaxNode, cx: LowerCtx<'_>) -> Ir {
     // expl3 region. With no byte of the paragraph left in-region it never
     // reaches `lower_expl_paragraph`; the generic Preserve paragraph path
     // would otherwise normalize its whitespace and move guards off column 0.
-    if node.kind() == SyntaxKind::PARAGRAPH {
-        let text = node.text().to_string();
-        if text_is_fully_guarded(&text) {
-            // The surrounding environment owns the body-leading break; keeping
-            // the paragraph's leading newline inside an opaque IR would give
-            // the printer two competing boundary breaks and float the first
-            // guard onto the frame line.
-            return Ir::verbatim(text.trim_start_matches(['\r', '\n']));
-        }
+    if node.kind() == SyntaxKind::PARAGRAPH
+        && let Some(text) = fully_guarded_paragraph_text(node)
+    {
+        // The surrounding environment owns the body-leading break. Keeping
+        // the paragraph's leading newline would give the printer two
+        // competing boundary breaks and float the guard onto the frame line.
+        return Ir::verbatim(text.trim_start_matches(['\r', '\n']));
     }
     // expl3 code layout (catcode-9 whitespace / catcode-10 `~`) applies regardless
     // of `WrapMode`, so it is checked before the wrap-gated arms below. A paragraph
@@ -3461,6 +3486,23 @@ fn lower_expl_paragraph(node: &SyntaxNode, cx: LowerCtx<'_>) -> Ir {
         result.push(seg);
     }
     Ir::concat(result)
+}
+
+/// A guarded paragraph starts with `%` after any empty lines. Check that prefix
+/// before collecting the source of a paragraph, which can span an environment.
+fn fully_guarded_paragraph_text(node: &SyntaxNode) -> Option<String> {
+    let source = node.text();
+    let prefix = source.try_for_each_chunk(|chunk| {
+        match chunk.trim_start_matches(['\r', '\n']).as_bytes().first() {
+            Some(&first) => Err(first == b'%'),
+            None => Ok(()),
+        }
+    });
+    if prefix != Err(true) {
+        return None;
+    }
+    let text = source.to_string();
+    text_is_fully_guarded(&text).then_some(text)
 }
 
 /// Whether every nonempty physical line in `text` begins with a docstrip guard.

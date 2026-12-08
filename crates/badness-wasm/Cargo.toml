@@ -17,7 +17,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 badness-formatter = { path = "../badness-formatter" }
 badness-parser = { path = "../badness-parser" }
-wasm-bindgen = "0.2.106"
+wasm-bindgen = "0.2.130"
 
 # wasm-pack's bundled wasm-opt is a downloaded prebuilt binary that does not run
 # on NixOS; skip it so local builds and CI produce the same artifact.

@@ -5,7 +5,7 @@ use std::cell::{OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::iter::Peekable;
 
-use rowan::{Language, NodeOrToken, TextRange, TextSize};
+use rowan::{Direction, GreenNodeData, GreenTokenData, Language, NodeOrToken, TextRange, TextSize};
 
 use super::colspec::{self, ColAlign};
 use crate::ast::{AstNode, Begin, Command, Environment, Group, command_name};
@@ -11058,24 +11058,26 @@ fn lower_sized_math_atoms(
     iter: &mut impl Iterator<Item = SyntaxElement>,
     cx: LowerCtx<'_>,
     spacing: MathSpacing,
-) -> Vec<MathSurfaceAtom> {
-    let name = match &element {
+    surface: &mut Vec<MathSurfaceAtom>,
+) {
+    let head = match &element {
         SyntaxElement::Node(node) if node.kind() == SyntaxKind::COMMAND => {
             let mut children = node.children_with_tokens();
             match (children.next(), children.next()) {
-                (Some(SyntaxElement::Token(token)), None) => token.text().to_owned(),
-                _ => return lower_math_atoms(element, cx, spacing),
+                (Some(SyntaxElement::Token(token)), None) => token,
+                _ => return lower_math_atoms(element, cx, spacing, surface),
             }
         }
-        _ => return lower_math_atoms(element, cx, spacing),
+        _ => return lower_math_atoms(element, cx, spacing, surface),
     };
+    let name = head.text();
     let sized = ["big", "Big", "bigg", "Bigg"].iter().any(|prefix| {
         name.strip_prefix('\\')
             .and_then(|name| name.strip_prefix(prefix))
             .is_some_and(|suffix| matches!(suffix, "" | "l" | "r" | "m"))
     });
     if !sized {
-        return lower_math_atoms(element, cx, spacing);
+        return lower_math_atoms(element, cx, spacing, surface);
     }
     let mut next = element.next_sibling_or_token();
     let mut skip = 0;
@@ -11087,13 +11089,13 @@ fn lower_sized_math_atoms(
         skip += 1;
     }
     let Some(delimiter) = next else {
-        return lower_math_atoms(element, cx, spacing);
+        return lower_math_atoms(element, cx, spacing, surface);
     };
     let role = math_atoms(&delimiter)
         .next()
         .and_then(|atom| atom.delimiter);
     let Some(mut role) = role else {
-        return lower_math_atoms(element, cx, spacing);
+        return lower_math_atoms(element, cx, spacing, surface);
     };
     if name.ends_with('l') {
         role = DelimiterRole::Open;
@@ -11106,10 +11108,10 @@ fn lower_sized_math_atoms(
         iter.next();
     }
     let Some(delimiter) = iter.next() else {
-        return lower_math_atoms(element, cx, spacing);
+        return lower_math_atoms(element, cx, spacing, surface);
     };
-    let mut atoms = lower_math_atoms(delimiter, cx, spacing);
-    if let Some(first) = atoms.first_mut() {
+    lower_math_atoms(delimiter, cx, spacing, surface);
+    if let Some(first) = surface.first_mut() {
         let middle = name.ends_with('m');
         first.ir = Ir::concat([Ir::verbatim(name), first.ir.clone()]);
         first.starts_control_word_letter = false;
@@ -11123,7 +11125,6 @@ fn lower_sized_math_atoms(
             DelimiterRole::Fence => MathClass::Fence,
         };
     }
-    atoms
 }
 
 fn sized_delimiter_space(previous: Option<DelimiterRole>, current: Option<DelimiterRole>) -> bool {
@@ -11216,51 +11217,60 @@ fn lower_math_atoms(
     el: SyntaxElement,
     cx: LowerCtx<'_>,
     spacing: MathSpacing,
-) -> Vec<MathSurfaceAtom> {
-    let atoms: Vec<_> = math_atoms(&el).collect();
-    let break_kind = math_break_kind(&el);
-    let SyntaxElement::Token(token) = &el else {
-        let starts_control_word_letter = element_starts_control_word_letter(&el);
-        let ends_control_word = element_ends_control_word(&el);
-        let starts_with_equals = element_starts_with_token_text(&el, "=");
-        let atom = atoms
-            .into_iter()
-            .next()
-            .expect("a structural math element has one semantic atom");
-        let control_word_operator =
-            ends_control_word && matches!(atom.class, MathClass::Bin | MathClass::Rel);
-        let block_suffix = atom.class == MathClass::Punct
-            || atom.delimiter == Some(DelimiterRole::Close)
-            || el.kind() == SyntaxKind::LINE_BREAK;
-        // Comments can also make groups multiline, but only environment
-        // wrappers establish sibling block boundaries.
-        let block_shape = el.kind() == SyntaxKind::ENVIRONMENT
-            || matches!(
-                el.kind(),
-                SyntaxKind::LEFT_RIGHT | SyntaxKind::GROUP | SyntaxKind::SCRIPTED
-            ) && el.as_node().is_some_and(|node| {
-                node.descendants()
-                    .any(|child| child.kind() == SyntaxKind::ENVIRONMENT)
+    surface: &mut Vec<MathSurfaceAtom>,
+) {
+    debug_assert!(surface.is_empty());
+    let token = match &el {
+        SyntaxElement::Node(node) => {
+            let first_text = nontrivia_edge_token(node.green(), Direction::Next)
+                .map_or("", GreenTokenData::text);
+            let starts_control_word_letter = first_text
+                .chars()
+                .next()
+                .is_some_and(is_control_word_letter);
+            let ends_control_word = nontrivia_edge_token(node.green(), Direction::Prev)
+                .is_some_and(|token| token.kind() == SyntaxKind::CONTROL_WORD.into());
+            let atom = math_atoms(&el)
+                .next()
+                .expect("a structural math element has one semantic atom");
+            let break_kind = math_break_kind(&el);
+            let control_word_operator =
+                ends_control_word && matches!(atom.class, MathClass::Bin | MathClass::Rel);
+            let starts_equals_relation = atom.class == MathClass::Rel && first_text == "=";
+            let block_suffix = atom.class == MathClass::Punct
+                || atom.delimiter == Some(DelimiterRole::Close)
+                || node.kind() == SyntaxKind::LINE_BREAK;
+            // A multiline math atom establishes sibling block boundaries when
+            // it is or contains an environment.
+            let block_shape = node.kind() == SyntaxKind::ENVIRONMENT
+                || matches!(
+                    node.kind(),
+                    SyntaxKind::LEFT_RIGHT | SyntaxKind::GROUP | SyntaxKind::SCRIPTED
+                ) && node
+                    .descendants()
+                    .any(|child| child.kind() == SyntaxKind::ENVIRONMENT);
+            let ir = lower_math_element(el, cx, spacing);
+            let multiline_block = block_shape && ir.contains_forced_break();
+            surface.push(MathSurfaceAtom {
+                sized_delimiter: None,
+                ir,
+                multiline_block,
+                block_suffix,
+                class: atom.class,
+                break_kind,
+                delimiter: atom.delimiter,
+                colon_relation_prefix: false,
+                starts_equals_relation,
+                spaced_slash: false,
+                slash: false,
+                control_word_operator,
+                starts_control_word_letter,
+                ends_control_word,
+                postfix_left_limit: false,
             });
-        let ir = lower_math_element(el, cx, spacing);
-        let multiline_block = block_shape && ir.contains_forced_break();
-        return vec![MathSurfaceAtom {
-            sized_delimiter: None,
-            ir,
-            multiline_block,
-            block_suffix,
-            class: atom.class,
-            break_kind,
-            delimiter: atom.delimiter,
-            colon_relation_prefix: false,
-            starts_equals_relation: atom.class == MathClass::Rel && starts_with_equals,
-            spaced_slash: false,
-            slash: false,
-            control_word_operator,
-            starts_control_word_letter,
-            ends_control_word,
-            postfix_left_limit: false,
-        }];
+            return;
+        }
+        SyntaxElement::Token(token) => token,
     };
     if token.kind() != SyntaxKind::WORD {
         let starts_control_word_letter = token
@@ -11269,13 +11279,13 @@ fn lower_math_atoms(
             .next()
             .is_some_and(is_control_word_letter);
         let ends_control_word = token.kind() == SyntaxKind::CONTROL_WORD;
-        let atom = atoms
-            .into_iter()
+        let atom = math_atoms(&el)
             .next()
             .expect("a math token has one semantic atom");
+        let break_kind = math_break_kind(&el);
         let control_word_operator =
             ends_control_word && matches!(atom.class, MathClass::Bin | MathClass::Rel);
-        return vec![MathSurfaceAtom {
+        surface.push(MathSurfaceAtom {
             sized_delimiter: None,
             ir: lower_math_element(el, cx, spacing),
             multiline_block: false,
@@ -11292,12 +11302,12 @@ fn lower_math_atoms(
             starts_control_word_letter,
             ends_control_word,
             postfix_left_limit: false,
-        }];
+        });
+        return;
     }
 
     let token_start = token.text_range().start();
-    let mut surface: Vec<MathSurfaceAtom> = Vec::with_capacity(atoms.len());
-    for atom in atoms {
+    for atom in math_atoms(&el) {
         let start = usize::from(atom.range.start() - token_start);
         let end = usize::from(atom.range.end() - token_start);
         let text = &token.text()[start..end];
@@ -11362,11 +11372,14 @@ fn lower_math_atoms(
             .is_some_and(|atom| atom.delimiter == Some(DelimiterRole::Close))
     };
     for index in 0..surface.len() {
+        if !surface[index].postfix_left_limit {
+            continue;
+        }
         let followed_by_closer = surface
             .get(index + 1)
             .is_some_and(|next| next.delimiter == Some(DelimiterRole::Close))
             || index + 1 == surface.len() && following_token_closes();
-        surface[index].postfix_left_limit &= followed_by_closer;
+        surface[index].postfix_left_limit = followed_by_closer;
     }
     // Anticipate the gap the sequencer will add before a following operator;
     // otherwise that gap makes only the next pass recognize the slash as spaced.
@@ -11389,48 +11402,26 @@ fn lower_math_atoms(
             });
         surface[index].spaced_slash = next_operator;
     }
-    surface
 }
 
 fn is_control_word_letter(character: char) -> bool {
     character.is_alphabetic()
 }
 
-fn element_starts_control_word_letter(element: &SyntaxElement) -> bool {
-    let first = match element {
-        SyntaxElement::Node(node) => node
-            .descendants_with_tokens()
-            .filter_map(|element| element.into_token())
-            .find(|token| !is_collapsible_trivia(token.kind())),
-        SyntaxElement::Token(token) => Some(token.clone()),
+/// Read an atom's first or last non-whitespace token from the corresponding
+/// edge of its green subtree.
+fn nontrivia_edge_token(node: &GreenNodeData, direction: Direction) -> Option<&GreenTokenData> {
+    let edge = |child| match child {
+        NodeOrToken::Node(node) => nontrivia_edge_token(node, direction),
+        NodeOrToken::Token(token) => {
+            let kind = BadnessLang::kind_from_raw(GreenTokenData::kind(token));
+            (!is_collapsible_trivia(kind)).then_some(token)
+        }
     };
-    first
-        .as_ref()
-        .and_then(|token| token.text().chars().next())
-        .is_some_and(is_control_word_letter)
-}
-
-fn element_starts_with_token_text(element: &SyntaxElement, expected: &str) -> bool {
-    match element {
-        SyntaxElement::Node(node) => node
-            .descendants_with_tokens()
-            .filter_map(|element| element.into_token())
-            .find(|token| !is_collapsible_trivia(token.kind())),
-        SyntaxElement::Token(token) => Some(token.clone()),
+    match direction {
+        Direction::Next => node.children().find_map(edge),
+        Direction::Prev => node.children().rev().find_map(edge),
     }
-    .is_some_and(|token| token.text() == expected)
-}
-
-fn element_ends_control_word(element: &SyntaxElement) -> bool {
-    let last = match element {
-        SyntaxElement::Node(node) => node
-            .descendants_with_tokens()
-            .filter_map(|element| element.into_token())
-            .filter(|token| !is_collapsible_trivia(token.kind()))
-            .last(),
-        SyntaxElement::Token(token) => Some(token.clone()),
-    };
-    last.is_some_and(|token| token.kind() == SyntaxKind::CONTROL_WORD)
 }
 
 /// The [`MathRole`] of a top-level math atom. `prev_class` is the TeX class of the
@@ -11475,6 +11466,7 @@ fn math_atom_role(
 /// (nothing to break).
 fn collect_math_pieces(elements: &[SyntaxElement], cx: LowerCtx<'_>) -> Option<Vec<MathPiece>> {
     let mut pieces: Vec<MathPiece> = Vec::new();
+    let mut surface = Vec::new();
     let mut blocks = MathBlockBoundaries::default();
     // Start as a non-operand so a leading `+`/`-` (no left operand) reads as unary
     // and glues to its operand rather than becoming a break point - e.g. `-x`.
@@ -11497,7 +11489,8 @@ fn collect_math_pieces(elements: &[SyntaxElement], cx: LowerCtx<'_>) -> Option<V
             SyntaxElement::Token(t) if t.kind() == SyntaxKind::COMMENT => return None,
             SyntaxElement::Node(n) if n.kind() == SyntaxKind::LINE_BREAK => return None,
             other => {
-                for atom in lower_sized_math_atoms(other, &mut iter, cx, MathSpacing::Normal) {
+                lower_sized_math_atoms(other, &mut iter, cx, MathSpacing::Normal, &mut surface);
+                for atom in surface.drain(..) {
                     let role = math_atom_role(
                         atom.class,
                         prev_class,
@@ -11844,6 +11837,7 @@ fn lower_math_seq_with_blocks(
     break_blocks: bool,
 ) -> Ir {
     let mut out: Vec<Ir> = Vec::new();
+    let mut surface = Vec::new();
     let mut blocks = MathBlockBoundaries::default();
     let mut started = false;
     // Start as a non-operand so a leading `+`/`-` reads as unary (see
@@ -11901,7 +11895,8 @@ fn lower_math_seq_with_blocks(
                     &other,
                     SyntaxElement::Node(n) if n.kind() == SyntaxKind::LINE_BREAK
                 );
-                for atom in lower_sized_math_atoms(other, &mut iter, cx, spacing) {
+                lower_sized_math_atoms(other, &mut iter, cx, spacing, &mut surface);
+                for atom in surface.drain(..) {
                     let block_break = break_blocks && blocks.before(&atom);
                     let completes_colon_relation = prev_colon_relation_prefix
                         && atom.starts_equals_relation

@@ -48,6 +48,16 @@ impl LatexFlavor {
 /// independent because a `.dtx`'s catcode regime varies *by layer* (its
 /// documentation is `Document`-flavored, its `macrocode` `Package`-flavored), so
 /// `dtx` cannot be folded into a [`LatexFlavor`] variant.
+///
+/// Use [`LexConfig::default()`] for ordinary LaTeX or convert from a flavor,
+/// then enable docstrip mode if needed.
+///
+/// ```
+/// use badness_parser::parser::{LatexFlavor, LexConfig};
+///
+/// let config = LexConfig::from(LatexFlavor::Document).with_dtx(true);
+/// assert!(config.dtx);
+/// ```
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct LexConfig {
     /// The initial catcode regime.
@@ -56,11 +66,23 @@ pub struct LexConfig {
     pub dtx: bool,
 }
 
+impl LexConfig {
+    /// Enable or disable the docstrip lexer mode.
+    #[must_use]
+    pub fn with_dtx(mut self, enabled: bool) -> Self {
+        self.dtx = enabled;
+        self
+    }
+}
+
 impl From<LatexFlavor> for LexConfig {
     /// A plain (non-`.dtx`) config of the given flavor -- the common case, so a
     /// bare [`LatexFlavor`] coerces into a [`LexConfig`] at call sites.
     fn from(flavor: LatexFlavor) -> Self {
-        Self { flavor, dtx: false }
+        Self {
+            flavor,
+            ..Self::default()
+        }
     }
 }
 

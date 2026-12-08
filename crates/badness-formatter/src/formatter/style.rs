@@ -1,7 +1,8 @@
 //! Formatter configuration.
 //!
-//! Under the optional `serde` feature every type here is (de)serializable, and
-//! under `schema` it also derives `schemars::JsonSchema`. Both are off by
+//! Under the optional `serde` feature [`FormatStyle`] and its field types are
+//! serializable and deserializable. The `schema` feature also derives
+//! `schemars::JsonSchema` for these types. Both features are off by
 //! default: the CLI keeps its own serde-named mirrors in `config.rs` so the
 //! TOML spelling stays a config concern. The features exist for embedders that
 //! publish a config schema. Serialized names are public API and use kebab case.
@@ -230,6 +231,18 @@ pub(crate) fn apply_line_ending(out: &mut String, resolved: LineEnding) {
     *out = result;
 }
 
+/// Shared layout settings for LaTeX and BibTeX.
+///
+/// Start with the defaults and override the settings you need.
+///
+/// ```
+/// use badness_formatter::{FormatStyle, WrapMode};
+///
+/// let style = FormatStyle::default()
+///     .with_line_width(100)
+///     .with_wrap(WrapMode::Stable);
+/// assert_eq!(style.line_width, 100);
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(
     feature = "serde",
@@ -288,6 +301,8 @@ impl CodeWrap {
 
 /// Domain-specific overrides for LaTeX formatting. The base style supplies
 /// the shared width and the preset for prose and automatic display math.
+/// Use [`super::LatexFormatOptions`] to provide project or lexer settings
+/// alongside the layout.
 #[derive(Debug, Clone, Copy, Default)]
 #[non_exhaustive]
 pub struct FormatOptions {
@@ -332,6 +347,48 @@ pub(crate) const STABLE_WRAP_TARGET_OFFSET: usize = 15;
 pub(crate) const UNLIMITED_LINE_WIDTH: usize = usize::MAX / 2;
 
 impl FormatStyle {
+    /// Set the width used for layout decisions. Zero disables width-based wrapping.
+    #[must_use]
+    pub fn with_line_width(mut self, width: usize) -> Self {
+        self.line_width = width;
+        self
+    }
+
+    /// Set the number of spaces per indentation level.
+    #[must_use]
+    pub fn with_indent_width(mut self, width: usize) -> Self {
+        self.indent_width = width;
+        self
+    }
+
+    /// Set the indentation policy for list item continuations.
+    #[must_use]
+    pub fn with_item_indent(mut self, indent: ItemIndent) -> Self {
+        self.item_indent = indent;
+        self
+    }
+
+    /// Set the paragraph wrapping policy.
+    #[must_use]
+    pub fn with_wrap(mut self, wrap: WrapMode) -> Self {
+        self.wrap = wrap;
+        self
+    }
+
+    /// Set the display math wrapping policy.
+    #[must_use]
+    pub fn with_math_wrap(mut self, wrap: MathWrap) -> Self {
+        self.math_wrap = wrap;
+        self
+    }
+
+    /// Set the line ending preference.
+    #[must_use]
+    pub fn with_line_ending(mut self, ending: LineEnding) -> Self {
+        self.line_ending = ending;
+        self
+    }
+
     pub(crate) fn effective_line_width(self) -> usize {
         if self.line_width == 0 {
             UNLIMITED_LINE_WIDTH

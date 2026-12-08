@@ -234,10 +234,7 @@ mod tests {
     }
 
     fn findings_dtx(src: &str) -> Vec<Diagnostic> {
-        let cfg = LexConfig {
-            flavor: LatexFlavor::Package,
-            dtx: true,
-        };
+        let cfg = LexConfig::from(LatexFlavor::Package).with_dtx(true);
         let root = SyntaxNode::new_root(parse_with_flavor(src, cfg).green);
         findings_of(&root)
     }

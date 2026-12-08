@@ -502,11 +502,9 @@ fn lsp_formatting_and_diagnostics_transcript() {
     assert_eq!(edits.len(), 1, "expected one whole-document edit");
     let expected = format_with_style(
         messy,
-        FormatStyle {
-            line_width: 80,
-            indent_width: 2,
-            ..FormatStyle::default()
-        },
+        FormatStyle::default()
+            .with_line_width(80)
+            .with_indent_width(2),
     )
     .unwrap();
     assert_eq!(edits[0].new_text, expected);
@@ -1686,11 +1684,9 @@ fn lsp_bib_diagnostics_formatting_and_symbols() {
     assert_eq!(edits.len(), 1, "expected one whole-document edit");
     let expected = badness_dev::bib::format_with_style(
         doc,
-        FormatStyle {
-            line_width: 80,
-            indent_width: 2,
-            ..FormatStyle::default()
-        },
+        FormatStyle::default()
+            .with_line_width(80)
+            .with_indent_width(2),
     )
     .unwrap();
     assert_eq!(edits[0].new_text, expected);
@@ -1861,11 +1857,9 @@ fn incremental_did_change_folds_a_multi_change_batch() {
     assert_eq!(edits.len(), 1, "expected one whole-document edit");
     let expected = format_with_style(
         "\\section{Hi}\naXYZQ  c\n",
-        FormatStyle {
-            line_width: 80,
-            indent_width: 2,
-            ..FormatStyle::default()
-        },
+        FormatStyle::default()
+            .with_line_width(80)
+            .with_indent_width(2),
     )
     .unwrap();
     assert_eq!(edits[0].new_text, expected);
@@ -1930,11 +1924,9 @@ fn one_formatting_edit(client: &Connection, uri: &Uri, id: i32) -> TextEdit {
 fn formatted(text: &str) -> String {
     format_with_style(
         text,
-        FormatStyle {
-            line_width: 80,
-            indent_width: 2,
-            ..FormatStyle::default()
-        },
+        FormatStyle::default()
+            .with_line_width(80)
+            .with_indent_width(2),
     )
     .unwrap()
 }
@@ -2050,14 +2042,7 @@ fn line_width_from_initialization_options() {
     let resp = recv_response(&client);
     let edits: Vec<TextEdit> = serde_json::from_value(resp.result().unwrap()).unwrap();
     assert_eq!(edits.len(), 1, "the narrow width must reflow the paragraph");
-    let expected = format_with_style(
-        para,
-        FormatStyle {
-            line_width: 20,
-            ..FormatStyle::default()
-        },
-    )
-    .unwrap();
+    let expected = format_with_style(para, FormatStyle::default().with_line_width(20)).unwrap();
     assert_eq!(edits[0].new_text, expected);
     // Sanity: the configured width actually changed the output vs. the default.
     let default_out = format_with_style(para, FormatStyle::default()).unwrap();
@@ -2111,14 +2096,8 @@ fn formatting_reloads_changed_config_without_watcher_support() {
     assert!(recv_diagnostics(&client).diagnostics.is_empty());
 
     let narrow = one_formatting_edit(&client, &uri, 2);
-    let expected_narrow = format_with_style(
-        para,
-        FormatStyle {
-            line_width: 20,
-            ..FormatStyle::default()
-        },
-    )
-    .unwrap();
+    let expected_narrow =
+        format_with_style(para, FormatStyle::default().with_line_width(20)).unwrap();
     assert_eq!(narrow.new_text, expected_narrow);
 
     // Keep the byte length unchanged, matching `20` -> `40` in the reported bug,
@@ -2133,14 +2112,8 @@ fn formatting_reloads_changed_config_without_watcher_support() {
         .unwrap();
 
     let wide = one_formatting_edit(&client, &uri, 3);
-    let expected_wide = format_with_style(
-        para,
-        FormatStyle {
-            line_width: 40,
-            ..FormatStyle::default()
-        },
-    )
-    .unwrap();
+    let expected_wide =
+        format_with_style(para, FormatStyle::default().with_line_width(40)).unwrap();
     assert_eq!(wide.new_text, expected_wide);
     assert_ne!(wide.new_text, narrow.new_text);
 

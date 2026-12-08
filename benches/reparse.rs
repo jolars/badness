@@ -219,10 +219,7 @@ fn cases() -> Vec<Case> {
         document: DTX_DOCUMENT,
         site: Site::Word,
         edit: CaseEdit::Site,
-        config: badness_parser::parser::LexConfig {
-            flavor: badness_parser::parser::LatexFlavor::Document,
-            dtx: true,
-        },
+        config: badness_parser::parser::LexConfig::default().with_dtx(true),
         expect: Expect::splices(ReparseTier::Token).min_speedup(DTX_FLOOR_WORD),
     });
     for (name, edit, floor) in [

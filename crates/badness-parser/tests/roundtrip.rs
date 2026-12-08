@@ -17,10 +17,7 @@ fn assert_lossless(text: &str) {
 /// tokens (margins become trivia, `macrocode` bodies become code), never drops a
 /// byte.
 fn reconstruct_dtx(text: &str) -> String {
-    let config = LexConfig {
-        flavor: LatexFlavor::Document,
-        dtx: true,
-    };
+    let config = LexConfig::from(LatexFlavor::Document).with_dtx(true);
     parse_with_flavor(text, config).syntax().to_string()
 }
 
@@ -77,10 +74,7 @@ fn malformed_expl3_group_recovers_in_every_flavor() {
     for config in [
         LexConfig::from(LatexFlavor::Document),
         LexConfig::from(LatexFlavor::Package),
-        LexConfig {
-            flavor: LatexFlavor::Document,
-            dtx: true,
-        },
+        LexConfig::from(LatexFlavor::Document).with_dtx(true),
     ] {
         let parsed = parse_with_flavor(input, config);
         assert_eq!(parsed.syntax().to_string(), input, "losslessness");

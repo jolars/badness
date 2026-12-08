@@ -130,13 +130,7 @@ mod tests {
     #[test]
     fn reports_a_directive_on_a_dtx_documentation_line() {
         let src = "% badness-lint skip deprecated-command\nDocumentation.\n";
-        let out = findings_with(
-            src,
-            LexConfig {
-                flavor: LatexFlavor::Document,
-                dtx: true,
-            },
-        );
+        let out = findings_with(src, LexConfig::from(LatexFlavor::Document).with_dtx(true));
         assert_eq!(out.len(), 1);
         assert_eq!(
             &src[out[0].start..out[0].end],

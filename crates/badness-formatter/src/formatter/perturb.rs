@@ -712,10 +712,7 @@ mod tests {
     fn dtx_margin_lines_are_excluded() {
         let p = trivia_perturbations(
             "% \\DescribeMacro{\\foo}\n% doc prose here\n",
-            LexConfig {
-                flavor: LatexFlavor::Package,
-                dtx: true,
-            },
+            LexConfig::from(LatexFlavor::Package).with_dtx(true),
             8,
         );
         assert_eq!(p.eligible_gaps, 0);

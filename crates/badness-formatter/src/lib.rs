@@ -18,8 +18,8 @@ pub mod semantic;
 pub mod syntax;
 
 pub use formatter::{
-    CodeWrap, FormatError, FormatOptions, FormatStyle, ItemIndent, LineEnding, MathWrap,
-    SentenceOptions, WrapMode, format,
+    CodeWrap, FormatError, FormatOptions, FormatStyle, ItemIndent, LatexFormatOptions, LineEnding,
+    MathWrap, SentenceOptions, WrapMode, format, format_with_options,
 };
 
 // Re-export rowan so embedders can name the exact tree types this crate is

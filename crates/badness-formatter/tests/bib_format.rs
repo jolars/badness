@@ -185,27 +185,10 @@ fn format_refuses_unparseable_input() {
 #[test]
 fn unlimited_line_width_preserves_entry_structure() {
     let input = "@article{key, title={Alpha beta gamma delta epsilon zeta eta theta}, author={Doe, Jane}}\n";
-    let style = FormatStyle {
-        line_width: 0,
-        ..FormatStyle::default()
-    };
+    let style = FormatStyle::default().with_line_width(0);
     let actual = format_with_style(input, style).unwrap();
-    let wide = format_with_style(
-        input,
-        FormatStyle {
-            line_width: 1000,
-            ..style
-        },
-    )
-    .unwrap();
-    let narrow = format_with_style(
-        input,
-        FormatStyle {
-            line_width: 20,
-            ..style
-        },
-    )
-    .unwrap();
+    let wide = format_with_style(input, style.with_line_width(1000)).unwrap();
+    let narrow = format_with_style(input, style.with_line_width(20)).unwrap();
     assert_eq!(actual, wide);
     assert_ne!(actual, narrow);
     assert!(
@@ -224,10 +207,7 @@ fn unlimited_line_width_preserves_entry_structure() {
 #[test]
 fn indent_width_is_honored() {
     let input = "@misc{k, t = {x}}\n";
-    let style = FormatStyle {
-        indent_width: 4,
-        ..FormatStyle::default()
-    };
+    let style = FormatStyle::default().with_indent_width(4);
     let out = format_with_style(input, style).expect("formats");
     assert_eq!(out, "@misc{k,\n    t = {x}\n}\n");
 }
@@ -252,20 +232,14 @@ fn crlf_input_keeps_crlf_under_auto() {
 fn line_ending_overrides_the_source() {
     let lf = format_with_style(
         "@misc{k,\r\n  t = {x}\r\n}\r\n",
-        FormatStyle {
-            line_ending: LineEnding::Lf,
-            ..FormatStyle::default()
-        },
+        FormatStyle::default().with_line_ending(LineEnding::Lf),
     )
     .expect("formats");
     assert_eq!(lf, "@misc{k,\n  t = {x}\n}\n");
 
     let crlf = format_with_style(
         "@misc{k,\n  t = {x}\n}\n",
-        FormatStyle {
-            line_ending: LineEnding::Crlf,
-            ..FormatStyle::default()
-        },
+        FormatStyle::default().with_line_ending(LineEnding::Crlf),
     )
     .expect("formats");
     assert_eq!(crlf, "@misc{k,\r\n  t = {x}\r\n}\r\n");

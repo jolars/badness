@@ -13,7 +13,7 @@ use crate::declarations::ResolvedDeclarations;
 use crate::directives;
 use crate::parser::is_def_prefix_command;
 use crate::parser::lexer::{ExplToggle, expl_toggle};
-use crate::parser::{LatexFlavor, parse_with_declarations, parse_with_flavor};
+use crate::parser::{LexConfig, parse_with_declarations, parse_with_flavor};
 use crate::semantic::expl3::{StatementMap, segment_expl_statements};
 use crate::semantic::signature::document_class_signatures;
 use crate::semantic::tikz::{
@@ -29,8 +29,8 @@ use crate::syntax::{
     is_param_digit, is_trivia,
 };
 
-use super::context::FormatContext;
 use super::ir::Ir;
+use super::options::LatexFormatOptions;
 use super::printer::Printer;
 use super::sentence::{ResolvedProfile, SentenceOptions, is_sentence_boundary_text};
 use super::style::{
@@ -74,27 +74,54 @@ impl std::error::Error for FormatError {}
 
 /// Format `input` with the default [`FormatStyle`].
 pub fn format(input: &str) -> Result<String, FormatError> {
-    format_with_style(input, FormatStyle::default())
+    format_with_options(input, LatexFormatOptions::default())
 }
 
 /// Format a LaTeX document. Returns [`FormatError`] if the input cannot
 /// be formatted. Use [`format_with_style_flavored`] for package or docstrip syntax.
 pub fn format_with_style(input: &str, style: FormatStyle) -> Result<String, FormatError> {
-    format_with_style_flavored(input, style, LatexFlavor::Document)
+    format_with_options(input, LatexFormatOptions::new(style))
+}
+
+/// Parse and format LaTeX with the supplied lexer, layout, and project settings.
+///
+/// Returns [`FormatError::ParseErrors`] if parsing reports diagnostics. Project
+/// declarations apply to both parsing and layout. Additional signatures apply
+/// only to layout.
+pub fn format_with_options(
+    input: &str,
+    options: LatexFormatOptions<'_>,
+) -> Result<String, FormatError> {
+    let parsed = match options.declarations {
+        Some(declared) => parse_with_declarations(input, options.lex_config, declared),
+        None => parse_with_flavor(input, options.lex_config),
+    };
+    if !parsed.errors.is_empty() {
+        return Err(FormatError::ParseErrors {
+            count: parsed.errors.len(),
+        });
+    }
+    format_node_with_options(&parsed.syntax(), options)
 }
 
 /// Like [`format_with_style`] but parses `input` under an explicit
-/// [`LexConfig`](crate::parser::LexConfig), so a [`Package`](LatexFlavor::Package) flavor (`.sty`/`.cls`)
+/// [`LexConfig`], so a [`Package`](crate::parser::LatexFlavor::Package) flavor (`.sty`/`.cls`)
 /// lexes with `@` as a letter (the implicit `\makeatletter`) and a `.dtx` runs
-/// the docstrip mode. A bare [`LatexFlavor`] coerces in. The wrap mode is a
+/// the docstrip mode. A bare [`LatexFlavor`](crate::parser::LatexFlavor) coerces in. The wrap mode is a
 /// `style` concern, decided by the caller and independent of the flavor; it
 /// defaults to [`WrapMode::Reflow`] for every file kind.
 pub fn format_with_style_flavored(
     input: &str,
     style: impl Into<FormatOptions>,
-    config: impl Into<crate::parser::LexConfig>,
+    config: impl Into<LexConfig>,
 ) -> Result<String, FormatError> {
-    format_with_style_flavored_with_signatures(input, style, config, &SignatureDb::default())
+    format_with_options(
+        input,
+        LatexFormatOptions {
+            lex_config: config.into(),
+            ..LatexFormatOptions::new(style)
+        },
+    )
 }
 
 /// Like [`format_with_style_flavored`] but with explicit
@@ -105,16 +132,17 @@ pub fn format_with_style_flavored(
 pub fn format_with_style_flavored_sentence(
     input: &str,
     style: FormatStyle,
-    config: impl Into<crate::parser::LexConfig>,
+    config: impl Into<LexConfig>,
     sentence: SentenceOptions<'_>,
 ) -> Result<String, FormatError> {
-    let parsed = parse_with_flavor(input, config);
-    if !parsed.errors.is_empty() {
-        return Err(FormatError::ParseErrors {
-            count: parsed.errors.len(),
-        });
-    }
-    format_node_with_signatures_sentence(&parsed.syntax(), style, &SignatureDb::default(), sentence)
+    format_with_options(
+        input,
+        LatexFormatOptions {
+            lex_config: config.into(),
+            sentence,
+            ..LatexFormatOptions::new(style)
+        },
+    )
 }
 
 /// Format content without a file path using project declarations and sentence options.
@@ -124,21 +152,18 @@ pub fn format_with_style_flavored_sentence(
 pub fn format_with_declarations_sentence(
     input: &str,
     style: impl Into<FormatOptions>,
-    config: impl Into<crate::parser::LexConfig>,
+    config: impl Into<LexConfig>,
     sentence: SentenceOptions<'_>,
     declared: &ResolvedDeclarations,
 ) -> Result<String, FormatError> {
-    let parsed = parse_with_declarations(input, config, declared);
-    if !parsed.errors.is_empty() {
-        return Err(FormatError::ParseErrors {
-            count: parsed.errors.len(),
-        });
-    }
-    format_node_with_signatures_sentence(
-        &parsed.syntax(),
-        style,
-        &declared_scope(declared),
-        sentence,
+    format_with_options(
+        input,
+        LatexFormatOptions {
+            lex_config: config.into(),
+            sentence,
+            declarations: Some(declared),
+            ..LatexFormatOptions::new(style)
+        },
     )
 }
 
@@ -162,17 +187,17 @@ pub fn declared_scope(declared: &ResolvedDeclarations) -> SignatureDb {
 pub fn format_with_style_flavored_with_signatures(
     input: &str,
     style: impl Into<FormatOptions>,
-    config: impl Into<crate::parser::LexConfig>,
+    config: impl Into<LexConfig>,
     external: &SignatureDb,
 ) -> Result<String, FormatError> {
-    let parsed = parse_with_flavor(input, config);
-    if !parsed.errors.is_empty() {
-        return Err(FormatError::ParseErrors {
-            count: parsed.errors.len(),
-        });
-    }
-
-    format_node_with_signatures(&parsed.syntax(), style, external)
+    format_with_options(
+        input,
+        LatexFormatOptions {
+            lex_config: config.into(),
+            signatures: Some(external),
+            ..LatexFormatOptions::new(style)
+        },
+    )
 }
 
 /// Format an already-parsed CST `root` under `style`. This is the
@@ -182,7 +207,7 @@ pub fn format_with_style_flavored_with_signatures(
 /// enforces the `ERROR`-token invariant.
 /// [`format_with_style`] is the parse-then-format convenience wrapper.
 pub fn format_node(root: &SyntaxNode, style: FormatStyle) -> Result<String, FormatError> {
-    format_node_with_signatures(root, style, &SignatureDb::default())
+    format_node_with_options(root, LatexFormatOptions::new(style))
 }
 
 /// Like [`format_node`] but folds an `external` signature scope (loaded local
@@ -206,8 +231,24 @@ pub fn format_node_with_signatures_sentence(
     external: &SignatureDb,
     sentence: SentenceOptions<'_>,
 ) -> Result<String, FormatError> {
-    let ctx = FormatContext::with_sentence(style, sentence);
-    let mut formatted = format_root(root, ctx, external, None)?;
+    format_node_with_options(
+        root,
+        LatexFormatOptions {
+            sentence,
+            signatures: Some(external),
+            ..LatexFormatOptions::new(style)
+        },
+    )
+}
+
+/// Format an already-parsed LaTeX tree with the supplied layout and project
+/// settings. As with [`format_node`], the caller checks parse diagnostics.
+/// The lexer settings in `options` apply only when parsing source text.
+pub fn format_node_with_options(
+    root: &SyntaxNode,
+    options: LatexFormatOptions<'_>,
+) -> Result<String, FormatError> {
+    let mut formatted = format_root(root, options, None)?;
     // Normalize the document's trailing edge: drop any trailing blank lines and
     // per-line trailing whitespace at EOF, then guarantee exactly one final
     // newline. Empty output stays empty. Only ASCII whitespace/newlines are
@@ -217,7 +258,10 @@ pub fn format_node_with_signatures_sentence(
     if !formatted.is_empty() {
         formatted.push('\n');
     }
-    apply_line_ending(&mut formatted, resolve_line_ending(root, ctx.style()));
+    apply_line_ending(
+        &mut formatted,
+        resolve_line_ending(root, options.layout.style),
+    );
     Ok(formatted)
 }
 
@@ -242,10 +286,29 @@ pub fn format_node_selection(
     selection: TextRange,
     sentence: SentenceOptions<'_>,
 ) -> Result<Option<RangeReplacement>, FormatError> {
+    format_node_selection_with_options(
+        root,
+        selection,
+        LatexFormatOptions {
+            sentence,
+            signatures: Some(external),
+            ..LatexFormatOptions::new(style)
+        },
+    )
+}
+
+/// Format the selected document blocks using the supplied layout and project
+/// settings. See [`format_node_selection`] for the replacement span and caller's
+/// parse-diagnostics check.
+pub fn format_node_selection_with_options(
+    root: &SyntaxNode,
+    selection: TextRange,
+    options: LatexFormatOptions<'_>,
+) -> Result<Option<RangeReplacement>, FormatError> {
     let Some(range) = expand_to_document_blocks(root, selection) else {
         return Ok(None);
     };
-    let text = format_node_range_with_signatures_sentence(root, style, external, range, sentence)?;
+    let text = format_node_range_with_options(root, range, options)?;
     Ok(Some(RangeReplacement { range, text }))
 }
 
@@ -281,14 +344,32 @@ pub fn format_node_range_with_signatures_sentence(
     range: TextRange,
     sentence: SentenceOptions<'_>,
 ) -> Result<String, FormatError> {
-    let ctx = FormatContext::with_sentence(style, sentence);
-    let mut formatted = format_root(root, ctx, external, Some(range))?;
+    format_node_range_with_options(
+        root,
+        range,
+        LatexFormatOptions {
+            sentence,
+            signatures: Some(external),
+            ..LatexFormatOptions::new(style)
+        },
+    )
+}
+
+fn format_node_range_with_options(
+    root: &SyntaxNode,
+    range: TextRange,
+    options: LatexFormatOptions<'_>,
+) -> Result<String, FormatError> {
+    let mut formatted = format_root(root, options, Some(range))?;
     let trimmed_len = formatted.trim_end_matches([' ', '\t', '\n', '\r']).len();
     formatted.truncate(trimmed_len);
     // Detected from the whole document, not the fragment: the replacement has to
     // match the endings of the text it splices into, and a block that happens to
     // hold no line break of its own would otherwise answer `Lf`.
-    apply_line_ending(&mut formatted, resolve_line_ending(root, ctx.style()));
+    apply_line_ending(
+        &mut formatted,
+        resolve_line_ending(root, options.layout.style),
+    );
     Ok(formatted)
 }
 
@@ -378,20 +459,23 @@ fn document_facts(root: &SyntaxNode) -> Result<DocumentFacts, FormatError> {
 
 fn format_root(
     root: &SyntaxNode,
-    ctx: FormatContext,
-    external: &SignatureDb,
+    options: LatexFormatOptions<'_>,
     range: Option<TextRange>,
 ) -> Result<String, FormatError> {
     let facts = document_facts(root)?;
     // Class meanings depend only on the document's literal declaration. Loaded
     // local packages and document redefinitions override these curated defaults.
     let mut user = document_class_signatures(root).cloned().unwrap_or_default();
-    user.merge_from(external, None);
+    if let Some(external) = options.signatures {
+        user.merge_from(external, None);
+    }
+    if let Some(declared) = options.declarations {
+        user.merge_declarations(declared);
+    }
     // Scan the document's own `\newcommand`/`\newenvironment`/xparse definitions
     // once, so the lowering resolves a locally-defined construct's arity (not just
-    // the built-in DB's). They are overlaid on top of `external` - the merged
-    // signatures of any loaded local packages - so a document redefinition wins
-    // over a package. Held by value for the whole lowering.
+    // the built-in DB's). The formatter gives these definitions precedence
+    // over the supplied scope. Hold the merged DB for the whole lowering.
     user.merge_from(&scan_definitions(root), None);
     // The expl3 source regions, recomputed read-only from the same toggle set the
     // lexer uses ([`expl_toggle`]). Inside them source whitespace is catcode-9
@@ -413,16 +497,16 @@ fn format_root(
     };
     // The sentence-boundary profile for the sentence-based wrap modes,
     // resolved from the run's [`SentenceOptions`]. `Copy`, borrowing the merged
-    // no-break slice `ctx` still owns for the whole call, so it rides `LowerCtx`
+    // no-break slice supplied by the caller, so it rides `LowerCtx`
     // like the bare `wrap` mode. Never consulted under `reflow`/`preserve`.
-    let profile = ctx.sentence().resolved();
+    let profile = options.sentence.resolved();
     // The `.dtx` doc-paragraph reflow-safety memo (see [`DtxReflowCache`]),
     // owned here for the whole lowering like `user` and `regions`.
     let dtx_reflow_cache = DtxReflowCache::default();
     let algorithm2e_cache = RefCell::new(HashMap::new());
     let algorithmic_overrides = OnceCell::new();
     let alignment_tab_cache = RefCell::new(HashMap::new());
-    let options = ctx.options();
+    let options = options.layout;
     let style = options.style;
     let prose_width = options.prose_line_width.unwrap_or(style.line_width);
     let code_width = options.code_line_width.unwrap_or(style.line_width);
@@ -12896,10 +12980,7 @@ mod expl3_region_tests {
 
     /// The expl3 regions of `input` parsed as a `.dtx`, as `(start, end)` pairs.
     fn regions_dtx(input: &str) -> Vec<(usize, usize)> {
-        let config = crate::parser::LexConfig {
-            flavor: LatexFlavor::Document,
-            dtx: true,
-        };
+        let config = LexConfig::default().with_dtx(true);
         let parsed = parse_with_flavor(input, config);
         assert!(parsed.errors.is_empty(), "test input should parse cleanly");
         expl3_regions(&parsed.syntax())

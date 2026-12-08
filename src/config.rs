@@ -481,16 +481,12 @@ impl From<&FormatConfig> for FormatStyle {
     /// Leave paragraph wrap at its default here. Callers apply the effective
     /// setting after combining config and command-line or editor overrides.
     fn from(config: &FormatConfig) -> Self {
-        FormatStyle {
-            line_width: config.line_width.unwrap_or(DEFAULT_LINE_WIDTH) as usize,
-            indent_width: config.indent_width.unwrap_or(DEFAULT_INDENT_WIDTH) as usize,
-            item_indent: config.item_indent.into(),
-            wrap: WrapMode::default(),
-            // Resolve automatic math wrapping against the effective paragraph wrap.
-            math_wrap: config.math_wrap.map_or(MathWrap::Auto, Into::into),
-            // Infer automatic line endings from the document when formatting.
-            line_ending: config.line_ending.map_or(LineEnding::Auto, Into::into),
-        }
+        FormatStyle::default()
+            .with_line_width(config.line_width.unwrap_or(DEFAULT_LINE_WIDTH) as usize)
+            .with_indent_width(config.indent_width.unwrap_or(DEFAULT_INDENT_WIDTH) as usize)
+            .with_item_indent(config.item_indent.into())
+            .with_math_wrap(config.math_wrap.map_or(MathWrap::Auto, Into::into))
+            .with_line_ending(config.line_ending.map_or(LineEnding::Auto, Into::into))
     }
 }
 

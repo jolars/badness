@@ -1455,10 +1455,7 @@ mod tests {
         assert!(
             !base.is_current(
                 &same,
-                LexConfig {
-                    flavor: crate::parser::LatexFlavor::Package,
-                    dtx: false,
-                },
+                LexConfig::from(crate::parser::LatexFlavor::Package),
                 &declared,
             ),
             "a `.sty` reads `@` as a letter, so the same bytes are a different parse"

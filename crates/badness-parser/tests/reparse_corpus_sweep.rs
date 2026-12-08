@@ -236,14 +236,12 @@ fn lex_config(rel: &str) -> LexConfig {
     let lower = rel.to_ascii_lowercase();
     let package =
         lower.ends_with(".sty") || lower.ends_with(".cls") || lower.ends_with(".code.tex");
-    LexConfig {
-        flavor: if package {
-            LatexFlavor::Package
-        } else {
-            LatexFlavor::Document
-        },
-        dtx: lower.ends_with(".dtx"),
-    }
+    let flavor = if package {
+        LatexFlavor::Package
+    } else {
+        LatexFlavor::Document
+    };
+    LexConfig::from(flavor).with_dtx(lower.ends_with(".dtx"))
 }
 
 /// `KEYSTROKES` single-character edits at each site, each against the text its

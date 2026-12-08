@@ -13,10 +13,7 @@ use badness_parser::syntax::{SyntaxKind, SyntaxNode};
 
 /// Parse `input` under the docstrip (`.dtx`) config, asserting losslessness.
 fn parse_dtx(input: &str) -> SyntaxNode {
-    let config = LexConfig {
-        flavor: LatexFlavor::Document,
-        dtx: true,
-    };
+    let config = LexConfig::from(LatexFlavor::Document).with_dtx(true);
     let parsed = parse_with_flavor(input, config);
     assert_eq!(
         parsed.syntax().to_string(),
@@ -361,10 +358,7 @@ fn full_self_extracting_dtx_needs_no_driver_machinery() {
 
 /// Parse under the docstrip config and return the diagnostics too.
 fn parse_dtx_with_errors(input: &str) -> (SyntaxNode, usize) {
-    let config = LexConfig {
-        flavor: LatexFlavor::Document,
-        dtx: true,
-    };
+    let config = LexConfig::from(LatexFlavor::Document).with_dtx(true);
     let parsed = parse_with_flavor(input, config);
     let root = parsed.syntax();
     assert_eq!(

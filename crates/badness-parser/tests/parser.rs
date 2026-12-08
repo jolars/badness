@@ -1592,13 +1592,7 @@ fn bracket_attachments(src: &str) -> Vec<bool> {
 /// `macrocode` body lexes as ordinary code. Required by every case whose shape
 /// is one of those three -- under the default config they are all just comments.
 fn bracket_attachments_dtx(src: &str) -> Vec<bool> {
-    bracket_attachments_with(
-        src,
-        LexConfig {
-            flavor: LatexFlavor::Document,
-            dtx: true,
-        },
-    )
+    bracket_attachments_with(src, LexConfig::from(LatexFlavor::Document).with_dtx(true))
 }
 
 fn bracket_attachments_with(src: &str, config: LexConfig) -> Vec<bool> {
@@ -1774,13 +1768,7 @@ fn a_guard_line_parts_no_math_either() {
 /// Whether `src`, parsed in `.dtx` mode, contains an `INLINE_MATH` node -- the
 /// `$` shape gate's verdict.
 fn has_dtx_math(src: &str) -> bool {
-    let parsed = parse_with_flavor(
-        src,
-        LexConfig {
-            flavor: LatexFlavor::Document,
-            dtx: true,
-        },
-    );
+    let parsed = parse_with_flavor(src, LexConfig::from(LatexFlavor::Document).with_dtx(true));
     assert_eq!(parsed.syntax().to_string(), src, "losslessness");
     parsed
         .syntax()

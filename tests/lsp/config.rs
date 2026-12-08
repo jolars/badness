@@ -203,12 +203,10 @@ fn formatting_widths_respect_global_key_presence_and_project_precedence() {
                     let style = if project_config {
                         FormatStyle::default()
                     } else {
-                        FormatStyle {
-                            line_width,
-                            indent_width: indent_width.unwrap_or(6),
-                            wrap,
-                            ..FormatStyle::default()
-                        }
+                        FormatStyle::default()
+                            .with_line_width(line_width)
+                            .with_indent_width(indent_width.unwrap_or(6))
+                            .with_wrap(wrap)
                     };
                     for method in ["formatting", "rangeFormatting", "onTypeFormatting"] {
                         let mut params = json!({

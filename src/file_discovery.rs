@@ -219,10 +219,7 @@ impl FileKind {
     /// [`latex_flavor`](FileKind::latex_flavor) plus
     /// the `.dtx` docstrip mode for [`Dtx`](FileKind::Dtx).
     pub fn lex_config(self) -> LexConfig {
-        LexConfig {
-            flavor: self.latex_flavor(),
-            dtx: matches!(self, FileKind::Dtx),
-        }
+        LexConfig::from(self.latex_flavor()).with_dtx(matches!(self, FileKind::Dtx))
     }
 }
 
@@ -541,10 +538,7 @@ mod tests {
         assert_eq!(FileKind::CodeTex.latex_flavor(), LatexFlavor::Package);
         assert_eq!(
             FileKind::CodeTex.lex_config(),
-            LexConfig {
-                flavor: LatexFlavor::Package,
-                dtx: false,
-            }
+            LexConfig::from(LatexFlavor::Package)
         );
     }
 
@@ -558,10 +552,7 @@ mod tests {
         assert_eq!(dtx.latex_flavor(), LatexFlavor::Document);
         assert_eq!(
             dtx.lex_config(),
-            LexConfig {
-                flavor: LatexFlavor::Document,
-                dtx: true,
-            }
+            LexConfig::from(LatexFlavor::Document).with_dtx(true)
         );
         // A bare flavor coerces into a non-docstrip config (the common case).
         assert!(!LexConfig::from(LatexFlavor::Package).dtx);
@@ -576,13 +567,7 @@ mod tests {
         let ins = FileKind::Ins;
         assert!(ins.is_latex());
         assert_eq!(ins.latex_flavor(), LatexFlavor::Document);
-        assert_eq!(
-            ins.lex_config(),
-            LexConfig {
-                flavor: LatexFlavor::Document,
-                dtx: false,
-            }
-        );
+        assert_eq!(ins.lex_config(), LexConfig::from(LatexFlavor::Document));
     }
 
     #[test]

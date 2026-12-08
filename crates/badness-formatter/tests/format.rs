@@ -9,14 +9,17 @@ use std::path::{Path, PathBuf};
 
 use badness_formatter::declarations::{Declarations, ResolvedDeclarations};
 use badness_formatter::formatter::{
-    FormatError, FormatStyle, ItemIndent, LineEnding, MathWrap, SentenceOptions, WrapMode, format,
-    format_node, format_node_range_with_signatures, format_node_selection,
-    format_with_declarations_sentence, format_with_style, format_with_style_flavored,
-    format_with_style_flavored_sentence, perturb,
+    FormatError, FormatStyle, ItemIndent, LatexFormatOptions, LineEnding, MathWrap,
+    SentenceOptions, WrapMode, format, format_node, format_node_range_with_signatures,
+    format_node_selection, format_node_selection_with_options, format_node_with_options,
+    format_with_declarations_sentence, format_with_options, format_with_style,
+    format_with_style_flavored, format_with_style_flavored_sentence, perturb,
 };
-use badness_formatter::parser::{LatexFlavor, LexConfig, parse, parse_with_flavor, reconstruct};
+use badness_formatter::parser::{
+    LatexFlavor, LexConfig, parse, parse_with_declarations, parse_with_flavor, reconstruct,
+};
 use badness_formatter::rowan::{GreenNodeBuilder, TextRange, TextSize};
-use badness_formatter::semantic::SignatureDb;
+use badness_formatter::semantic::{SignatureDb, scan_definitions};
 use badness_formatter::syntax::{SyntaxKind, SyntaxNode};
 
 /// Every `%` comment in `text`, in document order, trailing whitespace trimmed
@@ -300,10 +303,7 @@ fn sweep_corpus_file(name: &str, text: &str, config: LexConfig) {
     let registered = KNOWN_INVARIANT_FAILURES.iter().find(|(n, _, _)| *n == name);
     let mut failures: Vec<String> = Vec::new();
     for &width in SWEEP_WIDTHS {
-        let style = FormatStyle {
-            line_width: width,
-            ..FormatStyle::default()
-        };
+        let style = FormatStyle::default().with_line_width(width);
         if let Err(msg) = check_format_invariants(text, style, config) {
             failures.push(format!("width {width}: {msg}"));
         }
@@ -411,10 +411,7 @@ const STRICT_TRIVIA_INVARIANT_SHAPES: &[(&str, &str)] = &[
 fn strict_trivia_invariant_shapes_stay_invariant() {
     for (name, input) in STRICT_TRIVIA_INVARIANT_SHAPES {
         for &width in SWEEP_WIDTHS {
-            let style = FormatStyle {
-                line_width: width,
-                ..FormatStyle::default()
-            };
+            let style = FormatStyle::default().with_line_width(width);
             let result = perturb::check_trivia_invariance(
                 input,
                 LatexFlavor::Document,
@@ -472,10 +469,7 @@ fn format_invariants_dtx_corpus() {
     // reflows, the production default too. Same wrap as
     // `debug format --checks trivia` pins.
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../badness-parser/tests/corpus");
-    let config = LexConfig {
-        flavor: LatexFlavor::Package,
-        dtx: true,
-    };
+    let config = LexConfig::from(LatexFlavor::Package).with_dtx(true);
     let mut count = 0;
     for entry in fs::read_dir(&dir).expect("read corpus dir") {
         let path = entry.expect("dir entry").path();
@@ -1582,10 +1576,7 @@ const PACKAGE_FIXTURES: &[(&str, &str)] = &[
 #[test]
 fn package_fixtures_match_expected() {
     for &(name, ext) in PACKAGE_FIXTURES {
-        let style = FormatStyle {
-            wrap: WrapMode::Reflow,
-            ..FormatStyle::default()
-        };
+        let style = FormatStyle::default().with_wrap(WrapMode::Reflow);
         let input = fs::read_to_string(fixture_path(name, &format!("input.{ext}")))
             .unwrap_or_else(|e| panic!("read {name}/input.{ext}: {e}"));
         let expected = fs::read_to_string(fixture_path(name, &format!("expected.{ext}")))
@@ -1726,19 +1717,13 @@ const DTX_FIXTURES: &[&str] = &[
 
 /// The docstrip config a `.dtx` file resolves to (`FileKind::Dtx`).
 fn dtx_config() -> LexConfig {
-    LexConfig {
-        flavor: LatexFlavor::Document,
-        dtx: true,
-    }
+    LexConfig::from(LatexFlavor::Document).with_dtx(true)
 }
 
 #[test]
 fn dtx_fixtures_match_expected() {
     for &name in DTX_FIXTURES {
-        let style = FormatStyle {
-            wrap: WrapMode::Reflow,
-            ..FormatStyle::default()
-        };
+        let style = FormatStyle::default().with_wrap(WrapMode::Reflow);
         let input = fs::read_to_string(fixture_path(name, "input.dtx"))
             .unwrap_or_else(|e| panic!("read {name}/input.dtx: {e}"));
         let expected = fs::read_to_string(fixture_path(name, "expected.dtx"))
@@ -1798,10 +1783,7 @@ fn dtx_document_environment_is_structural_in_every_wrap_mode() {
         WrapMode::Semantic,
         WrapMode::Preserve,
     ] {
-        let style = FormatStyle {
-            wrap,
-            ..FormatStyle::default()
-        };
+        let style = FormatStyle::default().with_wrap(wrap);
         let formatted = format_with_style_flavored(&input, style, dtx_config()).expect("format");
         assert!(
             formatted.contains("%   \\begin{picture}(90,30)(-30,40)"),
@@ -1891,11 +1873,9 @@ const DTX_REFLOW_FIXTURES: &[(&str, usize, WidthBound)] = &[
 #[test]
 fn dtx_reflow_fixtures_match_expected() {
     for &(name, line_width, width_bound) in DTX_REFLOW_FIXTURES {
-        let style = FormatStyle {
-            wrap: WrapMode::Reflow,
-            line_width,
-            ..FormatStyle::default()
-        };
+        let style = FormatStyle::default()
+            .with_wrap(WrapMode::Reflow)
+            .with_line_width(line_width);
         let input = fs::read_to_string(fixture_path(name, "input.dtx"))
             .unwrap_or_else(|e| panic!("read {name}/input.dtx: {e}"));
         let expected = fs::read_to_string(fixture_path(name, "expected.dtx"))
@@ -1964,10 +1944,7 @@ fn ins_config() -> LexConfig {
 #[test]
 fn ins_fixtures_match_expected() {
     for &name in INS_FIXTURES {
-        let style = FormatStyle {
-            wrap: WrapMode::Reflow,
-            ..FormatStyle::default()
-        };
+        let style = FormatStyle::default().with_wrap(WrapMode::Reflow);
         let input = fs::read_to_string(fixture_path(name, "input.ins"))
             .unwrap_or_else(|e| panic!("read {name}/input.ins: {e}"));
         let expected = fs::read_to_string(fixture_path(name, "expected.ins"))
@@ -2004,26 +1981,22 @@ fn ins_fixtures_match_expected() {
 #[test]
 fn formatter_fixtures_match_expected() {
     for &(name, wrap, line_width) in FIXTURES {
-        let style = FormatStyle {
-            wrap,
-            line_width,
+        let style = FormatStyle::default()
+            .with_wrap(wrap)
+            .with_line_width(line_width)
             // This table predates `math-wrap`; pin the breaker so its many
             // Preserve-wrap math fixtures keep testing it (`Auto` would flip
             // them to math preserve). [`MATH_WRAP_FIXTURES`] exercises the knob.
-            math_wrap: MathWrap::Break,
-            ..FormatStyle::default()
-        };
+            .with_math_wrap(MathWrap::Break);
         assert_fixture(name, style);
     }
 }
 
 #[test]
 fn operand_free_conditionals_respect_preserve_wrap() {
-    let style = FormatStyle {
-        wrap: WrapMode::Preserve,
-        indent_width: 4,
-        ..FormatStyle::default()
-    };
+    let style = FormatStyle::default()
+        .with_wrap(WrapMode::Preserve)
+        .with_indent_width(4);
     let input =
         "\\ifPDFTeX\n\\usepackage{lmodern}\n\\fi\n\n\\ifXeTeX \\usepackage{fontspec} \\fi\n";
     let expected =
@@ -2038,10 +2011,7 @@ fn tikz_group_opener_wraps_when_its_line_exceeds_the_width() {
         "\\begin{axis}\n  \\addplot coordinates {%\n    (0,0) (1,1)%\n  };%\n\\end{axis}\n";
     let wrapped = "\\begin{axis}\n  \\addplot coordinates\n    {%\n      (0,0) (1,1)%\n    };%\n\\end{axis}\n";
     for (line_width, expected) in [(25, inline), (24, wrapped)] {
-        let style = FormatStyle {
-            line_width,
-            ..FormatStyle::default()
-        };
+        let style = FormatStyle::default().with_line_width(line_width);
         for input in [inline, wrapped] {
             assert_eq!(format_with_style(input, style).unwrap(), expected);
         }
@@ -2062,10 +2032,7 @@ fn tikz_foreach_groups_fit_from_the_preceding_parts_closing_line() {
     let body_wrapped = inline.replace("} {%\n      \\relax%\n    }", "}\n  {%\n    \\relax%\n  }");
     let both_wrapped = body_wrapped.replace("in {%", "in\n  {%");
     for (line_width, expected) in [(21, inline), (20, &body_wrapped), (18, &both_wrapped)] {
-        let style = FormatStyle {
-            line_width,
-            ..FormatStyle::default()
-        };
+        let style = FormatStyle::default().with_line_width(line_width);
         for input in [inline, &body_wrapped, &both_wrapped] {
             assert_eq!(format_with_style(input, style).unwrap(), expected);
         }
@@ -2094,10 +2061,7 @@ fn tikz_foreach_keeps_a_glued_control_space() {
 #[test]
 fn tikz_foreach_wraps_following_prose() {
     let input = "\\foreach \\x in {%\n1,2%\n} {\\x} one two three four five.\n";
-    let style = FormatStyle {
-        line_width: 20,
-        ..FormatStyle::default()
-    };
+    let style = FormatStyle::default().with_line_width(20);
     let output = format_with_style(input, style).unwrap();
     for line in output.lines() {
         assert!(line.len() <= style.line_width, "{output}");
@@ -2118,10 +2082,7 @@ fn tikz_foreach_wrapped_opaque_body_opener_is_idempotent() {
 #[test]
 fn tikz_foreach_plot_body_keeps_wide_brace_padding() {
     let input = "\\begin{tikzpicture}\n\\begin{axis}\n\\foreach \\a in{1,2}{\\addplot expression {\\a*x};  }\n\\end{axis}\n\\end{tikzpicture}\n";
-    let style = FormatStyle {
-        line_width: 53,
-        ..FormatStyle::default()
-    };
+    let style = FormatStyle::default().with_line_width(53);
     let output = format_with_style(input, style).unwrap();
     assert!(output.contains(";  }"), "{output}");
     assert_eq!(format_with_style(&output, style).unwrap(), output);
@@ -2129,10 +2090,7 @@ fn tikz_foreach_plot_body_keeps_wide_brace_padding() {
 
 #[test]
 fn tikz_setter_before_a_commented_command_wraps_consistently() {
-    let style = FormatStyle {
-        line_width: 25,
-        ..FormatStyle::default()
-    };
+    let style = FormatStyle::default().with_line_width(25);
     for prefix in ["", "\\relax%\n"] {
         let same_line = format!(
             "\\begin{{tikzpicture}}\n{prefix}\\tikzset{{color=red,line width=1pt}} \\
@@ -2152,10 +2110,7 @@ fn tikz_setter_before_a_commented_command_wraps_consistently() {
 fn algorithm_float_does_not_grant_semicolon_statement_meaning() {
     let input = "\\begin{algorithm}\nA\\;B\n\\end{algorithm}\n";
     for wrap in [WrapMode::Reflow, WrapMode::Sentence, WrapMode::Preserve] {
-        let style = FormatStyle {
-            wrap,
-            ..FormatStyle::default()
-        };
+        let style = FormatStyle::default().with_wrap(wrap);
         assert_eq!(
             format_with_style(input, style).unwrap(),
             "\\begin{algorithm}\n  A\\;B\n\\end{algorithm}\n"
@@ -2186,24 +2141,14 @@ fn algorithmic_rows_in_every_wrap_mode() {
             WrapMode::Semantic,
             WrapMode::Preserve,
         ] {
-            let style = FormatStyle {
-                wrap,
-                indent_width: 4,
-                ..FormatStyle::default()
-            };
+            let style = FormatStyle::default().with_wrap(wrap).with_indent_width(4);
             assert_eq!(
                 format_with_style(&input, style).unwrap(),
                 expected,
                 "{name} {wrap:?}"
             );
             assert_format_invariants_with_style(&input, style);
-            assert_format_invariants_with_style(
-                &input,
-                FormatStyle {
-                    line_width: 36,
-                    ..style
-                },
-            );
+            assert_format_invariants_with_style(&input, style.with_line_width(36));
         }
     }
 }
@@ -2370,11 +2315,9 @@ fn algorithm2e_spacing_and_statement_boundaries() {
     ] {
         assert_fixture(
             "issue_193_algorithm_spacing",
-            FormatStyle {
-                wrap,
-                math_wrap: MathWrap::Preserve,
-                ..FormatStyle::default()
-            },
+            FormatStyle::default()
+                .with_wrap(wrap)
+                .with_math_wrap(MathWrap::Preserve),
         );
     }
 }
@@ -2412,10 +2355,7 @@ fn algorithm2e_nested_statements_and_comments() {
         WrapMode::Semantic,
         WrapMode::Preserve,
     ] {
-        let style = FormatStyle {
-            wrap,
-            ..FormatStyle::default()
-        };
+        let style = FormatStyle::default().with_wrap(wrap);
         assert_eq!(
             format_with_style(input, style).unwrap(),
             expected,
@@ -2428,10 +2368,7 @@ fn algorithm2e_nested_statements_and_comments() {
 #[test]
 fn algorithm2e_signatures_require_scope_and_complete_arguments() {
     for wrap in [WrapMode::Reflow, WrapMode::Sentence, WrapMode::Preserve] {
-        let style = FormatStyle {
-            wrap,
-            ..FormatStyle::default()
-        };
+        let style = FormatStyle::default().with_wrap(wrap);
         for input in [
             "\\KwIn{Some   input}\n\\For{each   item}{body   text}\n",
             "\\begin{algorithm}\n\\For{one   argument}\n\\end{algorithm}\n",
@@ -2467,11 +2404,9 @@ fn algorithm2e_groups_keep_private_semicolons_and_comment_edges() {
             WrapMode::Preserve,
         ] {
             for line_width in [30, 80] {
-                let style = FormatStyle {
-                    wrap,
-                    line_width,
-                    ..FormatStyle::default()
-                };
+                let style = FormatStyle::default()
+                    .with_wrap(wrap)
+                    .with_line_width(line_width);
                 assert_format_invariants_with_style(input, style);
             }
         }
@@ -2480,10 +2415,7 @@ fn algorithm2e_groups_keep_private_semicolons_and_comment_edges() {
 
 #[test]
 fn textual_optional_fill_keeps_delimiter_spaces() {
-    let style = FormatStyle {
-        line_width: 30,
-        ..FormatStyle::default()
-    };
+    let style = FormatStyle::default().with_line_width(30);
     for (input, expected) in [
         (
             "\\unknown[alpha, beta, gamma, delta]{tail}\n",
@@ -2515,10 +2447,7 @@ fn textual_optional_fill_keeps_delimiter_spaces() {
 #[test]
 fn textual_optional_fill_accounts_for_following_arguments() {
     let input = "\\foo[alpha, beta]{abcdefghijkl}\n";
-    let style = FormatStyle {
-        line_width: 25,
-        ..FormatStyle::default()
-    };
+    let style = FormatStyle::default().with_line_width(25);
     assert_eq!(
         format_with_style(input, style).unwrap(),
         "\\foo[alpha,\n  beta]{abcdefghijkl}\n"
@@ -2529,10 +2458,7 @@ fn textual_optional_fill_accounts_for_following_arguments() {
 #[test]
 fn environment_header_comment_does_not_force_argument_wrap() {
     let header = "\\begin{sample}{first second}";
-    let style = FormatStyle {
-        line_width: header.len(),
-        ..FormatStyle::default()
-    };
+    let style = FormatStyle::default().with_line_width(header.len());
     for comment in ["%", "% A comment longer than the header itself."] {
         let input = format!("{header}{comment}\nBody.\n\\end{{sample}}\n");
         let expected = format!("{header}{comment}\n  Body.\n\\end{{sample}}\n");
@@ -2543,10 +2469,7 @@ fn environment_header_comment_does_not_force_argument_wrap() {
 
 #[test]
 fn environment_header_keeps_opaque_values_together() {
-    let style = FormatStyle {
-        line_width: 70,
-        ..FormatStyle::default()
-    };
+    let style = FormatStyle::default().with_line_width(70);
     for value in ["section in head/foot", "section in\nhead/foot"] {
         let input = format!(
             "\\begin{{beamercolorbox}}[wd=.5\\paperwidth,ht=\\@tempdimb]{{{value}}}%\nBody.\n\\end{{beamercolorbox}}\n"
@@ -2567,10 +2490,7 @@ fn environment_header_keeps_opaque_values_together() {
 #[test]
 fn environment_header_keeps_declared_values_together_after_comments() {
     let declaration = "\\NewDocumentEnvironment{sample}{m m}{start}{end}\n\n";
-    let style = FormatStyle {
-        line_width: 25,
-        ..FormatStyle::default()
-    };
+    let style = FormatStyle::default().with_line_width(25);
     for gap in ["", "% keep\n"] {
         let input = format!(
             "{declaration}\\begin{{sample}}{{first}}{gap}{{second argument value}}\nBody.\n\\end{{sample}}\n"
@@ -2590,10 +2510,7 @@ fn textual_environment_optionals_preserve_invariants() {
     for line_width in [30, 60, 80, 120] {
         assert_format_invariants_with_style(
             input,
-            FormatStyle {
-                line_width,
-                ..FormatStyle::default()
-            },
+            FormatStyle::default().with_line_width(line_width),
         );
     }
 }
@@ -2613,10 +2530,7 @@ fn package_spacing_preserves_sensitive_content() {
         for line_width in [20, 40, 80, 120] {
             assert_format_invariants_with_style(
                 input,
-                FormatStyle {
-                    line_width,
-                    ..FormatStyle::default()
-                },
+                FormatStyle::default().with_line_width(line_width),
             );
         }
     }
@@ -2643,10 +2557,7 @@ fn package_options_normalize_before_width_measurement() {
     let padded = "\\usepackage[ letterpaper  , twoside=false , scale=0.8 ]{ geometry }\n";
     let compact = "\\usepackage[letterpaper,twoside=false,scale=0.8]{geometry}\n";
     for line_width in [20, 40, 54, 55, 60, 80] {
-        let style = FormatStyle {
-            line_width,
-            ..FormatStyle::default()
-        };
+        let style = FormatStyle::default().with_line_width(line_width);
         assert_eq!(
             format_with_style(padded, style).unwrap(),
             format_with_style(compact, style).unwrap(),
@@ -2674,10 +2585,7 @@ fn cas_affiliation_formats_as_keyvals() {
         for line_width in [30, 60, 80, 120] {
             assert_format_invariants_with_style(
                 &input,
-                FormatStyle {
-                    line_width,
-                    ..FormatStyle::default()
-                },
+                FormatStyle::default().with_line_width(line_width),
             );
         }
         let short = format!(
@@ -2693,10 +2601,7 @@ fn cas_class_signature_yields_to_redefinitions() {
     use badness_formatter::semantic::scan_definitions;
 
     let body = "\\affiliation{red,green,blue,yellow,orange}\n";
-    let style = FormatStyle {
-        line_width: 20,
-        ..FormatStyle::default()
-    };
+    let style = FormatStyle::default().with_line_width(20);
     let generic = format_with_style(body, style).unwrap();
     for definition in [
         "\\newcommand{\\affiliation}[1]{#1}\n",
@@ -2730,13 +2635,7 @@ fn fill_suffix_measurement_keeps_expl3_fallbacks_convergent() {
         "\\example:n { alpha beta alpha beta alpha beta } \\tail \\fi }\n",
         "\\ExplSyntaxOff\n",
     );
-    assert_format_invariants_with_style(
-        input,
-        FormatStyle {
-            line_width: 30,
-            ..FormatStyle::default()
-        },
-    );
+    assert_format_invariants_with_style(input, FormatStyle::default().with_line_width(30));
 }
 
 #[test]
@@ -2750,10 +2649,7 @@ fn opaque_group_glued_environment_is_preserved_in_every_wrap_mode() {
         WrapMode::Semantic,
         WrapMode::Preserve,
     ] {
-        let style = FormatStyle {
-            wrap,
-            ..FormatStyle::default()
-        };
+        let style = FormatStyle::default().with_wrap(wrap);
         assert_eq!(
             format_with_style(&input, style).expect("format opaque group"),
             input,
@@ -2796,10 +2692,7 @@ fn beamer_bodies_keep_authored_lines() {
             WrapMode::Semantic,
             WrapMode::Preserve,
         ] {
-            let style = FormatStyle {
-                wrap,
-                ..FormatStyle::default()
-            };
+            let style = FormatStyle::default().with_wrap(wrap);
             assert_eq!(
                 format_with_style(&input, style).unwrap(),
                 expected,
@@ -2831,10 +2724,7 @@ fn beamer_overlay_in_table_fallback_is_idempotent() {
 #[test]
 fn beamer_inline_bodies_do_not_reflow_to_width() {
     let input = "Before \\only<2->{a long inline body with several words} after.\n";
-    let style = FormatStyle {
-        line_width: 32,
-        ..FormatStyle::default()
-    };
+    let style = FormatStyle::default().with_line_width(32);
     let output = format_with_style(input, style).unwrap();
     assert!(
         output.contains("\\only<2->{a long inline body with several words}"),
@@ -2959,12 +2849,10 @@ const MATH_WRAP_FIXTURES: &[(&str, WrapMode, MathWrap, usize)] = &[
 #[test]
 fn math_wrap_fixtures_match_expected() {
     for &(name, wrap, math_wrap, line_width) in MATH_WRAP_FIXTURES {
-        let style = FormatStyle {
-            wrap,
-            math_wrap,
-            line_width,
-            ..FormatStyle::default()
-        };
+        let style = FormatStyle::default()
+            .with_wrap(wrap)
+            .with_math_wrap(math_wrap)
+            .with_line_width(line_width);
         assert_fixture(name, style);
     }
 }
@@ -2996,11 +2884,9 @@ fn math_multiline_siblings_have_separate_blocks() {
 \]
 ";
     for line_width in [0, 40, 80, 200] {
-        let style = FormatStyle {
-            line_width,
-            indent_width: 4,
-            ..FormatStyle::default()
-        };
+        let style = FormatStyle::default()
+            .with_line_width(line_width)
+            .with_indent_width(4);
         for source in [input.to_string(), input.replace('\n', " ")] {
             assert_eq!(format_with_style(&source, style).unwrap(), expected);
             assert_format_invariants_with_style(&source, style);
@@ -3113,10 +2999,7 @@ fn math_multiline_siblings_respect_explicit_wrap_modes_and_inline_math() {
         (format!("\\[{body}\\]"), MathWrap::SingleLine),
         (format!("${body}$"), MathWrap::Break),
     ] {
-        let style = FormatStyle {
-            math_wrap,
-            ..FormatStyle::default()
-        };
+        let style = FormatStyle::default().with_math_wrap(math_wrap);
         let formatted = format_with_style(&input, style).unwrap();
         assert!(formatted.contains(r"\end{bmatrix}, \qquad \begin{bmatrix}"));
         assert_format_invariants_with_style(&input, style);
@@ -3164,11 +3047,9 @@ fn display_math_leading_labels_preserve_comments() {
         MathWrap::SingleLine,
         MathWrap::Break,
     ] {
-        let style = FormatStyle {
-            math_wrap,
-            indent_width: 2,
-            ..FormatStyle::default()
-        };
+        let style = FormatStyle::default()
+            .with_math_wrap(math_wrap)
+            .with_indent_width(2);
         assert_eq!(format_with_style(input, style).unwrap(), input);
         assert_format_invariants_with_style(input, style);
         assert_eq!(format_with_style(display, style).unwrap(), expected_display);
@@ -3188,12 +3069,10 @@ fn math_grid_leading_label_has_its_own_line() {
             MathWrap::SingleLine,
             MathWrap::Break,
         ] {
-            let style = FormatStyle {
-                wrap,
-                math_wrap,
-                indent_width: 4,
-                ..FormatStyle::default()
-            };
+            let style = FormatStyle::default()
+                .with_wrap(wrap)
+                .with_math_wrap(math_wrap)
+                .with_indent_width(4);
             assert_eq!(format_with_style(authored, style).unwrap(), expected);
             assert_format_invariants_with_style(authored, style);
 
@@ -3233,12 +3112,10 @@ fn math_grid_leading_labels_preserve_comments_and_row_content() {
         ),
     ] {
         for wrap in [WrapMode::Preserve, WrapMode::Reflow, WrapMode::Sentence] {
-            let style = FormatStyle {
-                wrap,
-                math_wrap: MathWrap::Preserve,
-                indent_width: 4,
-                ..FormatStyle::default()
-            };
+            let style = FormatStyle::default()
+                .with_wrap(wrap)
+                .with_math_wrap(MathWrap::Preserve)
+                .with_indent_width(4);
             assert_eq!(format_with_style(input, style).unwrap(), expected);
             assert_format_invariants_with_style(input, style);
         }
@@ -3259,13 +3136,11 @@ fn nested_multlined_preserves_long_math_lines() {
                                                       \end{multlined}
 \end{align}
 ";
-    let style = FormatStyle {
-        wrap: WrapMode::Reflow,
-        math_wrap: MathWrap::Preserve,
-        indent_width: 4,
-        line_width: 80,
-        ..FormatStyle::default()
-    };
+    let style = FormatStyle::default()
+        .with_wrap(WrapMode::Reflow)
+        .with_math_wrap(MathWrap::Preserve)
+        .with_indent_width(4)
+        .with_line_width(80);
 
     assert_eq!(format_with_style(input, style).unwrap(), expected);
     assert_format_invariants_with_style(input, style);
@@ -3327,11 +3202,9 @@ fn tikzcd_trailing_arrows_have_structural_line_breaks() {
                     WrapMode::Preserve,
                 ] {
                     for math_wrap in [MathWrap::Auto, MathWrap::Break, MathWrap::Preserve] {
-                        let style = FormatStyle {
-                            wrap,
-                            math_wrap,
-                            ..FormatStyle::default()
-                        };
+                        let style = FormatStyle::default()
+                            .with_wrap(wrap)
+                            .with_math_wrap(math_wrap);
                         assert_eq!(format_with_style(&input, style).unwrap(), expected);
                         assert_format_invariants_with_style(&input, style);
                     }
@@ -3378,11 +3251,9 @@ fn tikzcd_long_trailing_arrows_do_not_widen_rows() {
         let input = format!("\\begin{{tikzcd}}{rows} {arrow}\\end{{tikzcd}}");
         let expected =
             format!("\\begin{{tikzcd}}\n{formatted_rows}\n    {arrow}\n\\end{{tikzcd}}\n");
-        let style = FormatStyle {
-            line_width: 40,
-            indent_width: 4,
-            ..FormatStyle::default()
-        };
+        let style = FormatStyle::default()
+            .with_line_width(40)
+            .with_indent_width(4);
         assert_eq!(format_with_style(&input, style).unwrap(), expected);
         assert_format_invariants_with_style(&input, style);
     }
@@ -3462,11 +3333,7 @@ fn math_grid_intertext_has_its_own_line() {
                 );
                 for input in [expected.clone(), expected.replace('\n', " ")] {
                     for wrap in [WrapMode::Preserve, WrapMode::Reflow, WrapMode::Sentence] {
-                        let style = FormatStyle {
-                            wrap,
-                            indent_width: 4,
-                            ..FormatStyle::default()
-                        };
+                        let style = FormatStyle::default().with_wrap(wrap).with_indent_width(4);
                         assert_eq!(format_with_style(&input, style).unwrap(), expected);
                         assert_format_invariants_with_style(&input, style);
                     }
@@ -3500,11 +3367,7 @@ fn math_grid_intertext_keeps_formula_groups_and_comments() {
             let input = format!("\\begin{{align*}}\n{body}\n\\end{{align*}}\n");
             let expected = format!("\\begin{{align*}}\n{expected_body}\n\\end{{align*}}\n");
             for wrap in [WrapMode::Preserve, WrapMode::Reflow, WrapMode::Sentence] {
-                let style = FormatStyle {
-                    wrap,
-                    indent_width: 4,
-                    ..FormatStyle::default()
-                };
+                let style = FormatStyle::default().with_wrap(wrap).with_indent_width(4);
                 assert_eq!(format_with_style(&input, style).unwrap(), expected);
                 assert_format_invariants_with_style(&input, style);
             }
@@ -3576,11 +3439,9 @@ fn math_expression_alignment_shares_the_expression_column() {
             "\\[\n  x \\in aaaaaaaaaaaa =\n\\]\n",
         ),
     ] {
-        let style = FormatStyle {
-            line_width: 30,
-            math_wrap: MathWrap::Break,
-            ..FormatStyle::default()
-        };
+        let style = FormatStyle::default()
+            .with_line_width(30)
+            .with_math_wrap(MathWrap::Break);
         assert_eq!(format_with_style(input, style).unwrap(), expected);
         check_format_invariants(input, style, LexConfig::default()).unwrap();
     }
@@ -3610,11 +3471,9 @@ fn math_expression_alignment_counts_padding_toward_width() {
             "\\[\n  x \\in aaaaaaaaaaaaaaa\n    =\n\\]\n",
         ),
     ] {
-        let style = FormatStyle {
-            line_width: width,
-            math_wrap: MathWrap::Break,
-            ..FormatStyle::default()
-        };
+        let style = FormatStyle::default()
+            .with_line_width(width)
+            .with_math_wrap(MathWrap::Break);
         let formatted = format_with_style(input, style).unwrap();
         assert_eq!(formatted, expected);
         assert!(formatted.lines().all(|line| line.chars().count() <= width));
@@ -3625,11 +3484,9 @@ fn math_expression_alignment_counts_padding_toward_width() {
 #[test]
 fn math_expression_alignment_counts_indentation() {
     let input = "\\begin{quote}\n\\[x = aaaaaaaaaaaaaaa \\in b\\]\n\\end{quote}\n";
-    let style = FormatStyle {
-        line_width: 24,
-        math_wrap: MathWrap::Break,
-        ..FormatStyle::default()
-    };
+    let style = FormatStyle::default()
+        .with_line_width(24)
+        .with_math_wrap(MathWrap::Break);
     let formatted = format_with_style(input, style).unwrap();
     assert_eq!(
         formatted,
@@ -3643,11 +3500,9 @@ fn math_expression_alignment_counts_indentation() {
 fn math_expression_alignment_keeps_flat_spacing() {
     for line_width in [0, 80] {
         let input = "\\[x = a \\in b\\]\n";
-        let style = FormatStyle {
-            line_width,
-            math_wrap: MathWrap::Break,
-            ..FormatStyle::default()
-        };
+        let style = FormatStyle::default()
+            .with_line_width(line_width)
+            .with_math_wrap(MathWrap::Break);
         assert_eq!(
             format_with_style(input, style).unwrap(),
             "\\[\n  x = a \\in b\n\\]\n"
@@ -3658,11 +3513,9 @@ fn math_expression_alignment_keeps_flat_spacing() {
 
 #[test]
 fn semantic_wrap_respects_line_width() {
-    let style = FormatStyle {
-        wrap: WrapMode::SemanticWrap,
-        line_width: 20,
-        ..FormatStyle::default()
-    };
+    let style = FormatStyle::default()
+        .with_wrap(WrapMode::SemanticWrap)
+        .with_line_width(20);
     for (input, expected) in [
         (
             "Alpha beta gamma delta epsilon. Next sentence.\n",
@@ -3713,11 +3566,9 @@ fn sentence_and_semantic_modes_separate_width_from_authored_breaks() {
         ),
     ] {
         for (line_width, expected) in [(20, at_width), (0, unlimited)] {
-            let style = FormatStyle {
-                wrap: mode,
-                line_width,
-                ..FormatStyle::default()
-            };
+            let style = FormatStyle::default()
+                .with_wrap(mode)
+                .with_line_width(line_width);
             assert_eq!(
                 format_with_style(input, style).unwrap(),
                 expected,
@@ -3736,20 +3587,9 @@ fn sentence_and_semantic_wrap_with_zero_width_use_unwrapped_prose_layout() {
         (WrapMode::Sentence, WrapMode::SentenceWrap),
         (WrapMode::Semantic, WrapMode::SemanticWrap),
     ] {
-        let style = FormatStyle {
-            wrap: plain,
-            line_width: 0,
-            ..FormatStyle::default()
-        };
+        let style = FormatStyle::default().with_wrap(plain).with_line_width(0);
         assert_eq!(
-            format_with_style(
-                &input,
-                FormatStyle {
-                    wrap: wrapped,
-                    ..style
-                }
-            )
-            .unwrap(),
+            format_with_style(&input, style.with_wrap(wrapped)).unwrap(),
             format_with_style(&input, style).unwrap(),
             "{wrapped:?}",
         );
@@ -3765,10 +3605,7 @@ fn inline_prose_preserves_spaces_inside_delimiters() {
         WrapMode::Sentence,
         WrapMode::Semantic,
     ] {
-        let style = FormatStyle {
-            wrap,
-            ..FormatStyle::default()
-        };
+        let style = FormatStyle::default().with_wrap(wrap);
         for input in [
             "\\textbf{Note: }This is text, \\emph{see }below.\n",
             "before\\emph{ inside} after\n",
@@ -3781,11 +3618,9 @@ fn inline_prose_preserves_spaces_inside_delimiters() {
         }
     }
 
-    let style = FormatStyle {
-        wrap: WrapMode::Reflow,
-        line_width: 12,
-        ..FormatStyle::default()
-    };
+    let style = FormatStyle::default()
+        .with_wrap(WrapMode::Reflow)
+        .with_line_width(12);
     let input = "\\textbf{Note: }This follows.\n";
     assert_eq!(
         format_with_style(input, style).unwrap(),
@@ -3798,11 +3633,9 @@ fn inline_prose_preserves_spaces_inside_delimiters() {
 fn inline_prose_in_opaque_groups_keeps_delimiters_glued() {
     for wrap in [WrapMode::Sentence, WrapMode::Semantic] {
         for line_width in [20, 80, 100] {
-            let style = FormatStyle {
-                wrap,
-                line_width,
-                ..FormatStyle::default()
-            };
+            let style = FormatStyle::default()
+                .with_wrap(wrap)
+                .with_line_width(line_width);
             for command in ["\\textbf{Label}", "\\textbf{\\emph{Label}}"] {
                 let text = format!("{command} {}Text.", "Text ".repeat(13));
                 for input in [format!("{{{text}}}\n"), format!("{{\n  {text}\n}}\n")] {
@@ -3827,11 +3660,9 @@ fn inline_prose_in_opaque_groups_preserves_comments_and_content() {
         WrapMode::Semantic,
     ] {
         for line_width in [20, 80] {
-            let style = FormatStyle {
-                wrap,
-                line_width,
-                ..FormatStyle::default()
-            };
+            let style = FormatStyle::default()
+                .with_wrap(wrap)
+                .with_line_width(line_width);
             for input in [
                 "{\\textbf{% comment\nLabel} Text Text Text Text Text.}\n",
                 "{\\textbf{Label% comment\n} Text Text Text Text Text.}\n",
@@ -3867,11 +3698,9 @@ fn sentence_and_semantic_wrap_nested_arguments_are_idempotent() {
     ] {
         for line_width in [0, 20, 30, 80] {
             for wrap in [WrapMode::SentenceWrap, WrapMode::SemanticWrap] {
-                let style = FormatStyle {
-                    wrap,
-                    line_width,
-                    ..FormatStyle::default()
-                };
+                let style = FormatStyle::default()
+                    .with_wrap(wrap)
+                    .with_line_width(line_width);
                 check_format_invariants(input, style, LexConfig::default())
                     .unwrap_or_else(|e| panic!("{input:?}, {wrap:?}, width {line_width}: {e}"));
             }
@@ -3892,11 +3721,9 @@ fn sentence_and_semantic_wrap_width_preserves_sentence_and_content_invariants() 
         let input = fs::read_to_string(fixture_path(name, "input.tex")).unwrap();
         for line_width in [0, 20, 80] {
             for wrap in [WrapMode::SentenceWrap, WrapMode::SemanticWrap] {
-                let style = FormatStyle {
-                    wrap,
-                    line_width,
-                    ..FormatStyle::default()
-                };
+                let style = FormatStyle::default()
+                    .with_wrap(wrap)
+                    .with_line_width(line_width);
                 check_format_invariants(&input, style, LexConfig::default())
                     .unwrap_or_else(|e| panic!("{name}, {wrap:?}, width {line_width}: {e}"));
             }
@@ -3907,15 +3734,10 @@ fn sentence_and_semantic_wrap_width_preserves_sentence_and_content_invariants() 
 #[test]
 fn semantic_wrap_counts_dtx_margins() {
     let input = "% Alpha beta gamma delta epsilon. Next.\n";
-    let config = LexConfig {
-        dtx: true,
-        ..LexConfig::default()
-    };
-    let style = FormatStyle {
-        wrap: WrapMode::SemanticWrap,
-        line_width: 20,
-        ..FormatStyle::default()
-    };
+    let config = LexConfig::default().with_dtx(true);
+    let style = FormatStyle::default()
+        .with_wrap(WrapMode::SemanticWrap)
+        .with_line_width(20);
     assert_eq!(
         format_with_style_flavored(input, style, config).unwrap(),
         "% Alpha beta gamma\n% delta epsilon.\n% Next.\n",
@@ -3925,10 +3747,7 @@ fn semantic_wrap_counts_dtx_margins() {
 
 #[test]
 fn semantic_wrap_table_cells_preserve_dtx_margins() {
-    let config = LexConfig {
-        dtx: true,
-        ..LexConfig::default()
-    };
+    let config = LexConfig::default().with_dtx(true);
     for cell in [
         "\\emph{First sentence. Second sentence.}",
         "\\textbf{\\emph{First sentence. Second sentence.}}",
@@ -3937,11 +3756,9 @@ fn semantic_wrap_table_cells_preserve_dtx_margins() {
         let input =
             format!("% \\begin{{tabular}}{{ll}}\n% {cell} & Title \\\\\n% \\end{{tabular}}\n");
         for line_width in [0, 20, 80] {
-            let style = FormatStyle {
-                wrap: WrapMode::SemanticWrap,
-                line_width,
-                ..FormatStyle::default()
-            };
+            let style = FormatStyle::default()
+                .with_wrap(WrapMode::SemanticWrap)
+                .with_line_width(line_width);
             let formatted = format_with_style_flavored(&input, style, config).unwrap();
             assert!(
                 formatted.lines().all(|line| line.starts_with('%')),
@@ -3956,11 +3773,9 @@ fn semantic_wrap_table_cells_preserve_dtx_margins() {
 #[test]
 fn unlimited_line_width_keeps_semantic_and_authored_breaks() {
     let input = "Alpha beta\ngamma delta epsilon zeta eta theta. Next sentence.\n";
-    let style = FormatStyle {
-        wrap: WrapMode::SemanticWrap,
-        line_width: 0,
-        ..FormatStyle::default()
-    };
+    let style = FormatStyle::default()
+        .with_wrap(WrapMode::SemanticWrap)
+        .with_line_width(0);
     assert_eq!(
         format_with_style(input, style).unwrap(),
         "Alpha beta\ngamma delta epsilon zeta eta theta.\nNext sentence.\n",
@@ -3971,10 +3786,7 @@ fn unlimited_line_width_keeps_semantic_and_authored_breaks() {
 #[test]
 fn unlimited_line_width_reflows_without_a_width_limit() {
     let input = format!("{}\n{}\n", "alpha ".repeat(250), "beta ".repeat(250));
-    let style = FormatStyle {
-        line_width: 0,
-        ..FormatStyle::default()
-    };
+    let style = FormatStyle::default().with_line_width(0);
     let expected = format!(
         "{}\n",
         input.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -3986,11 +3798,9 @@ fn unlimited_line_width_reflows_without_a_width_limit() {
 #[test]
 fn unlimited_line_width_keeps_stable_authored_breaks() {
     let input = "Alpha  beta\ngamma delta epsilon zeta eta theta. Next sentence.\n";
-    let style = FormatStyle {
-        wrap: WrapMode::Stable,
-        line_width: 0,
-        ..FormatStyle::default()
-    };
+    let style = FormatStyle::default()
+        .with_wrap(WrapMode::Stable)
+        .with_line_width(0);
     assert_eq!(
         format_with_style(input, style).unwrap(),
         "Alpha beta\ngamma delta epsilon zeta eta theta. Next sentence.\n",
@@ -4008,18 +3818,9 @@ fn unlimited_line_width_keeps_stable_authored_breaks() {
 #[test]
 fn unlimited_line_width_keeps_structural_and_comment_breaks() {
     let input = "\\section{Alpha beta gamma delta epsilon}\n\\[a+b+c+d+e+f+g+h+i+j\\]\nAlpha beta % keep this comment\ngamma delta.\n\\begin{verbatim}\n  untouched  words\n\\end{verbatim}\n";
-    let style = FormatStyle {
-        line_width: 0,
-        ..FormatStyle::default()
-    };
-    let wide = FormatStyle {
-        line_width: 1000,
-        ..style
-    };
-    let narrow = FormatStyle {
-        line_width: 20,
-        ..style
-    };
+    let style = FormatStyle::default().with_line_width(0);
+    let wide = style.with_line_width(1000);
+    let narrow = style.with_line_width(20);
     let actual = format_with_style(input, style).unwrap();
     assert_eq!(actual, format_with_style(input, wide).unwrap());
     assert_ne!(actual, format_with_style(input, narrow).unwrap());
@@ -4047,11 +3848,9 @@ fn item_indent_selects_continuation_layout() {
     ];
 
     for (item_indent, expected) in cases {
-        let style = FormatStyle {
-            item_indent,
-            wrap: WrapMode::Sentence,
-            ..FormatStyle::default()
-        };
+        let style = FormatStyle::default()
+            .with_item_indent(item_indent)
+            .with_wrap(WrapMode::Sentence);
         let formatted = format_with_style(input, style).expect("format list");
         assert_eq!(formatted, expected, "item indent: {item_indent:?}");
         assert_eq!(
@@ -4064,10 +3863,7 @@ fn item_indent_selects_continuation_layout() {
 
 #[test]
 fn tasks_layout_also_works_with_preserved_wrapping() {
-    let style = FormatStyle {
-        wrap: WrapMode::Preserve,
-        ..FormatStyle::default()
-    };
+    let style = FormatStyle::default().with_wrap(WrapMode::Preserve);
     assert_fixture("issue_259_tasks", style);
 }
 
@@ -4079,11 +3875,9 @@ fn tasks_obey_item_indent() {
         (ItemIndent::Indent, "    "),
         (ItemIndent::None, "  "),
     ] {
-        let style = FormatStyle {
-            item_indent,
-            wrap: WrapMode::Preserve,
-            ..FormatStyle::default()
-        };
+        let style = FormatStyle::default()
+            .with_item_indent(item_indent)
+            .with_wrap(WrapMode::Preserve);
         let expected = format!(
             "\\begin{{tasks}}(2)\n  \\task*[Label] First line.\n{padding}Second line.\n\\end{{tasks}}\n"
         );
@@ -4110,10 +3904,7 @@ fn inline_lists_put_each_item_on_its_own_line() {
                 let expected = format!(
                     "\\begin{{{name}}}{options}\n  \\item hello\n  \\item world\n\\end{{{name}}}\n"
                 );
-                let style = FormatStyle {
-                    wrap,
-                    ..FormatStyle::default()
-                };
+                let style = FormatStyle::default().with_wrap(wrap);
                 assert_eq!(format_with_style(&input, style).unwrap(), expected);
                 assert_format_invariants_with_style(&input, style);
             }
@@ -4146,10 +3937,7 @@ fn inline_lists_preserve_glued_suffixes() {
                 } else {
                     suffix
                 };
-                let style = FormatStyle {
-                    wrap,
-                    ..FormatStyle::default()
-                };
+                let style = FormatStyle::default().with_wrap(wrap);
                 for prefix in ["", "Before"] {
                     let input = format!(
                         "{prefix}\\begin{{{name}}}\n    \\item one thing; or \\item another thing\n\\end{{{name}}}{suffix}\n"
@@ -4176,11 +3964,9 @@ fn inline_lists_preserve_glued_suffixes() {
 /// (English default) cannot reach.
 #[test]
 fn sentence_wrap_language_and_user_abbreviations() {
-    let style = FormatStyle {
-        wrap: WrapMode::Sentence,
-        line_width: 80,
-        ..FormatStyle::default()
-    };
+    let style = FormatStyle::default()
+        .with_wrap(WrapMode::Sentence)
+        .with_line_width(80);
     let input = "Das ist eins bzw. zwei. Und drei.\n";
 
     // English (the default) does not know `bzw.`, so it ends a sentence there.
@@ -4228,10 +4014,7 @@ fn sentence_wrap_language_and_user_abbreviations() {
 #[test]
 fn preserve_keeps_author_breaks_while_reflow_joins() {
     let input = "one two\nthree four\n";
-    let preserve = FormatStyle {
-        wrap: WrapMode::Preserve,
-        ..FormatStyle::default()
-    };
+    let preserve = FormatStyle::default().with_wrap(WrapMode::Preserve);
     assert_eq!(
         format_with_style(input, preserve).expect("preserve formats"),
         "one two\nthree four\n",
@@ -4249,22 +4032,18 @@ fn stable_preserves_an_equilibrium_break_that_reflow_removes() {
     // The soft target is `line_width - 15` (see `FormatStyle::stable_wrap_target`),
     // so a width of 40 targets column 25.
     let input = "Alpha beta gamma delta epsilon.\nZeta eta theta iota kappa lambda.\n";
-    let stable = FormatStyle {
-        line_width: 40,
-        wrap: WrapMode::Stable,
-        ..FormatStyle::default()
-    };
+    let stable = FormatStyle::default()
+        .with_line_width(40)
+        .with_wrap(WrapMode::Stable);
     assert_eq!(
         format_with_style(input, stable).expect("stable formats"),
         input,
         "an authored break at the soft target must remain stable"
     );
 
-    let reflow = FormatStyle {
-        line_width: 40,
-        wrap: WrapMode::Reflow,
-        ..FormatStyle::default()
-    };
+    let reflow = FormatStyle::default()
+        .with_line_width(40)
+        .with_wrap(WrapMode::Reflow);
     assert_ne!(
         format_with_style(input, reflow).expect("reflow formats"),
         input,
@@ -4274,10 +4053,7 @@ fn stable_preserves_an_equilibrium_break_that_reflow_removes() {
 
 #[test]
 fn wrapped_prose_argument_preserves_trailing_control_newline() {
-    let style = FormatStyle {
-        line_width: 30,
-        ..FormatStyle::default()
-    };
+    let style = FormatStyle::default().with_line_width(30);
     for input in [
         "\\caption{Alpha beta gamma delta epsilon\\\n}\n",
         "\\caption{Alpha beta gamma delta epsilon\\\n }\n",
@@ -4290,11 +4066,9 @@ fn wrapped_prose_argument_preserves_trailing_control_newline() {
 
 #[test]
 fn stable_prose_argument_keeps_citation_breaks_on_reformat() {
-    let style = FormatStyle {
-        line_width: 20,
-        wrap: WrapMode::Stable,
-        ..FormatStyle::default()
-    };
+    let style = FormatStyle::default()
+        .with_line_width(20)
+        .with_wrap(WrapMode::Stable);
     let input = "\\title{\\cite{a,b} test tests testing here}\n";
     check_format_invariants(input, style, LexConfig::default()).expect("format invariants");
     let formatted = format_with_style(input, style).expect("format title");
@@ -4303,10 +4077,7 @@ fn stable_prose_argument_keeps_citation_breaks_on_reformat() {
 
 #[test]
 fn stable_prose_argument_counts_the_glued_suffix() {
-    let style = FormatStyle {
-        wrap: WrapMode::Stable,
-        ..FormatStyle::default()
-    };
+    let style = FormatStyle::default().with_wrap(WrapMode::Stable);
     let input = concat!(
         "\\begin{figure}\n",
         "\\caption{A caption for the second figure on page two}\\label{fig:second_figure_on_page_two}\n",
@@ -4331,11 +4102,9 @@ fn stable_repairs_overflow_locally_and_is_idempotent() {
     let input = "This stable opening line reaches the target today.\n\
 This edited middle line is now much too long for the configured hard width here.\n\
 This following boundary reaches the target safely today.\n";
-    let style = FormatStyle {
-        line_width: 60,
-        wrap: WrapMode::Stable,
-        ..FormatStyle::default()
-    };
+    let style = FormatStyle::default()
+        .with_line_width(60)
+        .with_wrap(WrapMode::Stable);
     let formatted = format_with_style(input, style).expect("stable formats");
     assert!(
         formatted.starts_with("This stable opening line reaches the target today.\n"),
@@ -4371,11 +4140,9 @@ A shortened line now needs a few more nearby words. from\n\
 this following line which has enough content to share with it today.\n\
 The final short line remains a valid paragraph ending.\n";
     // Width 70 targets column 55 (`line_width - 15`).
-    let style = FormatStyle {
-        line_width: 70,
-        wrap: WrapMode::Stable,
-        ..FormatStyle::default()
-    };
+    let style = FormatStyle::default()
+        .with_line_width(70)
+        .with_wrap(WrapMode::Stable);
     let formatted = format_with_style(input, style).expect("stable formats");
     assert_eq!(formatted, expected);
     assert_eq!(
@@ -4448,11 +4215,9 @@ fn stable_wrapping_is_idempotent_over_random_prose() {
         let input = random_prose(&mut rng);
         // Vary the hard width; the soft target rides along at `width - 15`.
         for &line_width in &[24usize, 40, 60, 72, 90] {
-            let style = FormatStyle {
-                line_width,
-                wrap: WrapMode::Stable,
-                ..FormatStyle::default()
-            };
+            let style = FormatStyle::default()
+                .with_line_width(line_width)
+                .with_wrap(WrapMode::Stable);
             let once = format_with_style(&input, style)
                 .unwrap_or_else(|e| panic!("case {case} @ {line_width}: format failed: {e:?}"));
             let twice = format_with_style(&once, style)
@@ -4499,11 +4264,9 @@ fn stable_wrapping_is_idempotent_over_random_prose() {
 fn stable_wraps_dtx_doc_prose_within_the_margin() {
     let input = "% This documentation paragraph is authored on one long line that clearly overflows.\n\
 % A second authored line that also runs well past the configured hard width here.\n";
-    let style = FormatStyle {
-        line_width: 50,
-        wrap: WrapMode::Stable,
-        ..FormatStyle::default()
-    };
+    let style = FormatStyle::default()
+        .with_line_width(50)
+        .with_wrap(WrapMode::Stable);
     let formatted = format_with_style_flavored(input, style, dtx_config()).expect("stable dtx");
 
     // The margin counts toward the width: every wrapped `% ` line stays within 50.
@@ -4569,10 +4332,7 @@ fn cite_key_list_layout_is_deterministic() {
     assert_format_invariants(long_spaced);
     assert_format_invariants(long_glued);
 
-    let stable = FormatStyle {
-        wrap: WrapMode::Stable,
-        ..FormatStyle::default()
-    };
+    let stable = FormatStyle::default().with_wrap(WrapMode::Stable);
     let stable_out = format_with_style(long_glued, stable).expect("stable long list formats");
     assert!(
         stable_out
@@ -4607,10 +4367,7 @@ fn label_and_reference_keys_do_not_wrap() {
         };
         let command = format!("\\{name}{{{argument}}}");
         let input = format!("See {command}.\n");
-        let style = FormatStyle {
-            line_width: 24,
-            ..FormatStyle::default()
-        };
+        let style = FormatStyle::default().with_line_width(24);
         let output = format_with_style(&input, style).unwrap();
         assert!(
             output.contains(&command),
@@ -4622,10 +4379,7 @@ fn label_and_reference_keys_do_not_wrap() {
     for name in ["crefrange", "Crefrange"] {
         let command = format!("\\{name}{{{key}}}{{sec:another long label key}}");
         let input = format!("See {command}.\n");
-        let style = FormatStyle {
-            line_width: 24,
-            ..FormatStyle::default()
-        };
+        let style = FormatStyle::default().with_line_width(24);
         let output = format_with_style(&input, style).unwrap();
         assert!(
             output.contains(&command),
@@ -4639,10 +4393,7 @@ fn label_and_reference_keys_do_not_wrap() {
 fn wrapped_literal_keys_join_without_changing_spaces_or_commas() {
     let inline = "See \\cref{sec:a long key,sec:another  long key}.\n";
     let wrapped = "See \\cref{sec:a long\n    key,sec:another  long\n  key}.\n";
-    let style = FormatStyle {
-        line_width: 24,
-        ..FormatStyle::default()
-    };
+    let style = FormatStyle::default().with_line_width(24);
     let output = format_with_style(inline, style).unwrap();
     assert!(output.contains("\\cref{sec:a long key,sec:another  long key}"));
     assert_eq!(format_with_style(wrapped, style).unwrap(), output);
@@ -4651,10 +4402,7 @@ fn wrapped_literal_keys_join_without_changing_spaces_or_commas() {
 
 #[test]
 fn identifier_comments_and_nested_syntax_retain_their_contents() {
-    let style = FormatStyle {
-        line_width: 24,
-        ..FormatStyle::default()
-    };
+    let style = FormatStyle::default().with_line_width(24);
     for key in [
         "a long key % keep this comment\n  and its continuation",
         "a long key\n\nwith a blank line",
@@ -4672,10 +4420,7 @@ fn identifier_comments_and_nested_syntax_retain_their_contents() {
 
 #[test]
 fn identifier_layout_respects_signature_slots_and_overrides() {
-    let style = FormatStyle {
-        line_width: 24,
-        ..FormatStyle::default()
-    };
+    let style = FormatStyle::default().with_line_width(24);
     for input in [
         "See \\ref{a long label key}{an ordinary group with many words}.\n",
         "\\renewcommand{\\ref}[1]{#1}\nSee \\ref{an ordinary group with many words}.\n",
@@ -4696,10 +4441,7 @@ fn identifier_layout_respects_signature_slots_and_overrides() {
 fn glued_brace_opener_keeps_first_body_token_on_its_line() {
     // `Preserve` keeps `\def\x{` on one line so the assertion isolates the
     // opener boundary from paragraph reflow (which would split `\def` and `\x`).
-    let style = FormatStyle {
-        wrap: WrapMode::Preserve,
-        ..FormatStyle::default()
-    };
+    let style = FormatStyle::default().with_wrap(WrapMode::Preserve);
 
     let glued = "\\def\\x{\\aaa\\bbb\n\\ccc}\n";
     assert_eq!(
@@ -4725,10 +4467,7 @@ fn glued_brace_opener_keeps_first_body_token_on_its_line() {
 /// not stranded at the `\begin` column.
 #[test]
 fn user_definition_drives_begin_argument_glue() {
-    let style = FormatStyle {
-        wrap: WrapMode::Preserve,
-        ..FormatStyle::default()
-    };
+    let style = FormatStyle::default().with_wrap(WrapMode::Preserve);
     let undefined = "\\begin{thm}\n{x}\nbody\n\\end{thm}\n";
     assert_eq!(
         format_with_style(undefined, style).expect("formats"),
@@ -4803,12 +4542,10 @@ fn no_indent_environment_keeps_body_flush() {
 #[test]
 fn root_environment_drops_leading_indentation() {
     let input = "\t\\begin{equation}\n               \\label{a}\n    a = b\n\\end{equation}\n";
-    let style = FormatStyle {
-        wrap: WrapMode::Preserve,
-        math_wrap: MathWrap::Preserve,
-        indent_width: 4,
-        ..FormatStyle::default()
-    };
+    let style = FormatStyle::default()
+        .with_wrap(WrapMode::Preserve)
+        .with_math_wrap(MathWrap::Preserve)
+        .with_indent_width(4);
     let expected = "\\begin{equation}\n    \\label{a}\n    a = b\n\\end{equation}\n";
 
     assert_eq!(format_with_style(input, style).expect("formats"), expected);
@@ -5007,20 +4744,14 @@ fn lf_input_stays_lf_under_auto() {
 
 #[test]
 fn line_ending_lf_normalizes_crlf() {
-    let style = FormatStyle {
-        line_ending: LineEnding::Lf,
-        ..FormatStyle::default()
-    };
+    let style = FormatStyle::default().with_line_ending(LineEnding::Lf);
     let out = format_with_style("a\r\n\r\nb\r\n", style).expect("formats");
     assert_eq!(out, "a\n\nb\n");
 }
 
 #[test]
 fn line_ending_crlf_converts_lf() {
-    let style = FormatStyle {
-        line_ending: LineEnding::Crlf,
-        ..FormatStyle::default()
-    };
+    let style = FormatStyle::default().with_line_ending(LineEnding::Crlf);
     let out = format_with_style("a\n\nb\n", style).expect("formats");
     assert_eq!(out, "a\r\n\r\nb\r\n");
     assert_all_crlf(&out);
@@ -5039,10 +4770,7 @@ fn protected_regions_follow_the_document_ending() {
 
     let lf = format_with_style(
         input,
-        FormatStyle {
-            line_ending: LineEnding::Lf,
-            ..FormatStyle::default()
-        },
+        FormatStyle::default().with_line_ending(LineEnding::Lf),
     )
     .expect("formats");
     assert!(
@@ -5056,14 +4784,8 @@ fn protected_regions_follow_the_document_ending() {
 fn crlf_output_is_idempotent() {
     for style in [
         FormatStyle::default(),
-        FormatStyle {
-            line_ending: LineEnding::Crlf,
-            ..FormatStyle::default()
-        },
-        FormatStyle {
-            line_ending: LineEnding::Lf,
-            ..FormatStyle::default()
-        },
+        FormatStyle::default().with_line_ending(LineEnding::Crlf),
+        FormatStyle::default().with_line_ending(LineEnding::Lf),
     ] {
         let input = "\\begin{itemize}\r\n\\item one\r\n\\item two\r\n\\end{itemize}\r\n";
         let once = format_with_style(input, style).expect("formats");
@@ -5106,10 +4828,7 @@ fn range_format_fragment_follows_the_document_ending() {
 
 #[test]
 fn native_line_ending_matches_the_platform() {
-    let style = FormatStyle {
-        line_ending: LineEnding::Native,
-        ..FormatStyle::default()
-    };
+    let style = FormatStyle::default().with_line_ending(LineEnding::Native);
     let out = format_with_style("a\n\nb\n", style).expect("formats");
     if cfg!(windows) {
         assert_all_crlf(&out);
@@ -5442,6 +5161,49 @@ const EQNARRAY_DECL: &str =
 const ALIGN_LIKE_DECL: &str = r#"{"environments": {"myenv": {"like": "align"}}}"#;
 
 #[test]
+fn latex_format_options_combine_sentence_settings_declarations_and_signatures() {
+    let declarations = declarations(EQNARRAY_DECL);
+    let package = parse(r"\newenvironment{pkgarg}[1]{Start #1}{End}");
+    let signatures = scan_definitions(&package.syntax());
+    let mut options = LatexFormatOptions::new(FormatStyle::default().with_wrap(WrapMode::Sentence));
+    options.sentence = SentenceOptions::from_lang(Some("de"));
+    options.declarations = Some(&declarations);
+    options.signatures = Some(&signatures);
+
+    let input = concat!(
+        "Dies gilt usw. im Text. Weiter geht es.\n\n",
+        "\\bea a&=&b \\\\ &=&c \\eea\n\n",
+        "\\begin{pkgarg}\n{x}\nBody text.\n\\end{pkgarg}\n",
+    );
+    let expected = concat!(
+        "Dies gilt usw. im Text.\nWeiter geht es.\n\n",
+        "\\bea\n  a & = & b \\\\\n    & = & c\n\\eea\n\n",
+        "\\begin{pkgarg}{x}\n  Body text.\n\\end{pkgarg}\n",
+    );
+    assert_eq!(format_with_options(input, options).unwrap(), expected);
+    assert_eq!(format_with_options(expected, options).unwrap(), expected);
+
+    let parsed = parse_with_declarations(input, options.lex_config, &declarations);
+    assert!(parsed.errors.is_empty());
+    let root = parsed.syntax();
+    assert_eq!(format_node_with_options(&root, options).unwrap(), expected);
+
+    let start = TextSize::try_from(input.find("Body text").unwrap()).unwrap();
+    let replacement =
+        format_node_selection_with_options(&root, TextRange::at(start, TextSize::from(4)), options)
+            .unwrap()
+            .unwrap();
+    assert_eq!(
+        &input[replacement.range],
+        "\\begin{pkgarg}\n{x}\nBody text.\n\\end{pkgarg}"
+    );
+    assert_eq!(
+        replacement.text,
+        "\\begin{pkgarg}{x}\n  Body text.\n\\end{pkgarg}"
+    );
+}
+
+#[test]
 fn declared_inline_lists_preserve_glued_suffixes() {
     let json = r#"{"environments": {"inlineitems": {
         "like": "enumerate*", "begin": ["\\startitems"], "end": ["\\stopitems"]
@@ -5547,10 +5309,7 @@ fn math_relations_stay_tight_to_unsized_openers() {
         (r"\bigl(=0\bigr)", r"\bigl( = 0 \bigr)"),
     ] {
         for math_wrap in [MathWrap::Preserve, MathWrap::SingleLine, MathWrap::Break] {
-            let style = FormatStyle {
-                math_wrap,
-                ..FormatStyle::default()
-            };
+            let style = FormatStyle::default().with_math_wrap(math_wrap);
             for (input, expected) in [
                 (format!("${body}$\n"), format!("${expected}$\n")),
                 (
@@ -5588,10 +5347,7 @@ fn sized_math_delimiters_have_interior_spacing() {
                     MathWrap::SingleLine,
                     MathWrap::Break,
                 ] {
-                    let style = FormatStyle {
-                        math_wrap,
-                        ..FormatStyle::default()
-                    };
+                    let style = FormatStyle::default().with_math_wrap(math_wrap);
                     for (input, expected) in [
                         (format!("${body}$\n"), format!("${expected}$\n")),
                         (
@@ -5651,10 +5407,7 @@ fn table_captions_do_not_set_column_widths() {
             "\\captionof{table}{A caption much longer than any table cell}",
         ] {
             for wrap in [WrapMode::Preserve, WrapMode::Sentence, WrapMode::Reflow] {
-                let style = FormatStyle {
-                    wrap,
-                    ..FormatStyle::default()
-                };
+                let style = FormatStyle::default().with_wrap(wrap);
                 let input = format!(
                     "\\begin{{{env}}}{header}\nA & B \\\\\nLong & C \\\\\n{caption} \\\\ % caption\n\\end{{{env}}}\n"
                 );

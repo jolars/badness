@@ -16,8 +16,22 @@ via the `bib` module) are covered.
 The crate builds for `wasm32-unknown-unknown`; the filesystem-facing batch APIs
 live in the `badness` CLI crate instead.
 
-Entry points: `formatter::format` / `formatter::format_with_style` with
-`FormatStyle`, and `bib::format` / `bib::format_with_style`.
+Use `format` for LaTeX with default settings or `format_with_options` to
+configure the layout, lexer, and project context together.
+
+```rust
+use badness_formatter::{FormatStyle, LatexFormatOptions, format_with_options};
+use badness_formatter::parser::{LatexFlavor, LexConfig};
+
+let style = FormatStyle::default().with_line_width(100);
+let mut options = LatexFormatOptions::new(style);
+options.lex_config = LexConfig::from(LatexFlavor::Package);
+let formatted = format_with_options(r"\newcommand{\my@macro}{value}", options)
+    .expect("format succeeds");
+```
+
+For BibTeX, use `bib::format` or pass a `FormatStyle` to
+`bib::format_with_style`.
 
 Two optional features, both off by default, exist for embedders that expose the
 style as configuration: `serde` makes `FormatStyle` and its enums

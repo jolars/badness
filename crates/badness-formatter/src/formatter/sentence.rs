@@ -119,21 +119,11 @@ impl ResolvedProfile<'static> {
 /// Language and normalized no-break abbreviations for sentence-based wrapping.
 /// Use [`Self::resolve`] to borrow from caller-owned scratch space or
 /// [`Self::from_resolved`] when the caller already has the merged abbreviations.
-#[derive(Clone, Copy, Debug)]
+/// The default is English with no user abbreviations.
+#[derive(Clone, Copy, Debug, Default)]
 pub struct SentenceOptions<'a> {
     lang: SentenceLanguage,
     extra_no_break: &'a [String],
-}
-
-impl Default for SentenceOptions<'static> {
-    /// English, no user abbreviations - the profile is only consulted in
-    /// sentence/semantic mode, so this is a harmless default for every other run.
-    fn default() -> Self {
-        Self {
-            lang: SentenceLanguage::English,
-            extra_no_break: &[],
-        }
-    }
 }
 
 impl SentenceOptions<'static> {

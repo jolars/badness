@@ -203,13 +203,7 @@ fn assert_latex_lossless(input: &str) -> TestCaseResult {
     let configs = [
         ("document", LexConfig::from(LatexFlavor::Document)),
         ("package", LexConfig::from(LatexFlavor::Package)),
-        (
-            "dtx",
-            LexConfig {
-                flavor: LatexFlavor::Document,
-                dtx: true,
-            },
-        ),
+        ("dtx", LexConfig::from(LatexFlavor::Document).with_dtx(true)),
     ];
     for (label, config) in configs {
         let reconstructed = parse_with_flavor(input, config).syntax().to_string();

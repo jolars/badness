@@ -135,13 +135,7 @@ mod tests {
     #[test]
     fn does_not_rewrite_dtx_documentation_prose() {
         let src = "% badness-ignore deprecated-command\nDocumentation.\n";
-        let out = findings_with(
-            src,
-            LexConfig {
-                flavor: LatexFlavor::Document,
-                dtx: true,
-            },
-        );
+        let out = findings_with(src, LexConfig::from(LatexFlavor::Document).with_dtx(true));
         assert!(out.is_empty());
     }
 }

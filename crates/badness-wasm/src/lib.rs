@@ -8,7 +8,7 @@
 //! never touches byte offsets. All real logic lives in plain-Rust helpers unit
 //! tested on the host target; the exported functions are glue.
 
-use badness_formatter::{FormatOptions, FormatStyle, MathWrap, WrapMode};
+use badness_formatter::{FormatStyle, LatexFormatOptions, MathWrap, WrapMode};
 use badness_parser::parser::{LatexFlavor, LexConfig};
 use wasm_bindgen::prelude::*;
 
@@ -110,13 +110,11 @@ fn parse_math_wrap(s: &str) -> Result<MathWrap, String> {
 /// in the CLI: a package/class starts with `@` as a letter, a `.dtx` runs the
 /// docstrip lexer mode over a `Document`-flavored base.
 fn lex_config(file_type: FileType) -> LexConfig {
-    LexConfig {
-        flavor: match file_type {
-            FileType::StyCls => LatexFlavor::Package,
-            _ => LatexFlavor::Document,
-        },
-        dtx: file_type == FileType::Dtx,
-    }
+    let flavor = match file_type {
+        FileType::StyCls => LatexFlavor::Package,
+        _ => LatexFlavor::Document,
+    };
+    LexConfig::from(flavor).with_dtx(file_type == FileType::Dtx)
 }
 
 fn build_style(
@@ -126,21 +124,18 @@ fn build_style(
     math_wrap: Option<&str>,
 ) -> Result<FormatStyle, String> {
     let default = FormatStyle::default();
-    Ok(FormatStyle {
-        line_width: line_width.unwrap_or(default.line_width),
-        indent_width: indent_width.unwrap_or(default.indent_width),
-        wrap: match wrap {
+    // Auto line endings keep whatever the pasted text used.
+    Ok(default
+        .with_line_width(line_width.unwrap_or(default.line_width))
+        .with_indent_width(indent_width.unwrap_or(default.indent_width))
+        .with_wrap(match wrap {
             Some(s) => parse_wrap(s)?,
             None => default.wrap,
-        },
-        math_wrap: match math_wrap {
+        })
+        .with_math_wrap(match math_wrap {
             Some(s) => parse_math_wrap(s)?,
             None => MathWrap::Auto,
-        },
-        // The playground round-trips a textarea, which is always LF; `Auto` keeps
-        // whatever the pasted text used.
-        ..default
-    })
+        }))
 }
 
 fn check_impl(input: &str, file_type: &str) -> Result<Vec<Diagnostic>, String> {
@@ -170,18 +165,16 @@ fn format_impl(
 ) -> Result<String, String> {
     let file_type = parse_file_type(file_type)?;
     let style = build_style(line_width, indent_width, wrap, math_wrap)?;
-    let mut options = FormatOptions::from(style);
-    options.set_wrap_preset(style.wrap);
     match file_type {
         FileType::Bib => {
             badness_formatter::bib::format_with_style(input, style).map_err(|e| e.to_string())
         }
-        _ => badness_formatter::formatter::format_with_style_flavored(
-            input,
-            options,
-            lex_config(file_type),
-        )
-        .map_err(|e| e.to_string()),
+        _ => {
+            let mut options = LatexFormatOptions::new(style);
+            options.layout.set_wrap_preset(style.wrap);
+            options.lex_config = lex_config(file_type);
+            badness_formatter::format_with_options(input, options).map_err(|e| e.to_string())
+        }
     }
 }
 
@@ -299,24 +292,15 @@ mod tests {
     fn lex_config_mirrors_file_kind() {
         assert_eq!(
             lex_config(FileType::Tex),
-            LexConfig {
-                flavor: LatexFlavor::Document,
-                dtx: false
-            }
+            LexConfig::from(LatexFlavor::Document)
         );
         assert_eq!(
             lex_config(FileType::StyCls),
-            LexConfig {
-                flavor: LatexFlavor::Package,
-                dtx: false
-            }
+            LexConfig::from(LatexFlavor::Package)
         );
         assert_eq!(
             lex_config(FileType::Dtx),
-            LexConfig {
-                flavor: LatexFlavor::Document,
-                dtx: true
-            }
+            LexConfig::from(LatexFlavor::Document).with_dtx(true)
         );
     }
 

@@ -1,0 +1,23 @@
+\usepackage{iftex}
+\ifPDFTeX
+  \usepackage[T1]{fontenc}
+  \usepackage{lmodern}
+\else
+  \usepackage{fontspec}
+\fi
+
+% Engine selection
+\ifluatex% LuaTeX
+  \iftrue
+    \usepackage{fontspec}% loaded only here
+  \fi
+\else% other engines
+\fi
+
+\ifXeTeX
+  \usepackage{fontspec}
+\else
+  \usepackage{lmodern}% fallback
+\fi
+
+\ifPDFTeX x\else y\fi

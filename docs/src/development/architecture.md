@@ -947,8 +947,10 @@ original line breaks.
 Branch contents use the nearest non-conditional ancestor's policy: prose
 contexts reflow, while group-like contexts preserve. Documentation comments
 remain part of the lowered content even when parsing attaches them inside the
-conditional. There is no separate body indentation because the CST does not
-establish where the conditional's test ends and its body begins.
+conditional. The general layout leaves branch bodies at the enclosing
+indentation because the CST does not establish where the test ends. For known
+operand-free tests such as `\ifPDFTeX`, the formatter can indent the bodies of
+multiline branches while retaining their existing line breaks.
 
 ### expl3 code formatting
 

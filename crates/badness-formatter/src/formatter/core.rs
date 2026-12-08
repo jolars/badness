@@ -5327,7 +5327,8 @@ fn split_conditional(node: &SyntaxNode) -> Option<ConditionalParts> {
 /// Break all dividers in a paired TeX conditional when it cannot fit
 /// flat. Preserve the authored layout if any divider is glued because
 /// inserting a newline there can introduce a TeX space token. The extent
-/// of the `\if` test is unknown, so the layout has no separate body indent.
+/// of a general `\if` test is unknown. A multiline block with an operand-free
+/// opener can indent its body using the existing line boundaries.
 ///
 /// Measure a flat candidate independent of branch layout. Otherwise
 /// a branch that preserves an authored newline would force every divider
@@ -5338,17 +5339,11 @@ fn split_conditional(node: &SyntaxNode) -> Option<ConditionalParts> {
 /// Inside macro arguments, preserving its layout also protects condition
 /// operands such as the `` in `pagesel.sty`'s `\ifx\\#2\\%`.
 ///
-/// The whole relayout is confined to the modes that lay prose out at all
-/// ([`LowerCtx::wraps_prose`]). [`WrapMode::Preserve`] promises authored line
-/// breaks are untouched, and the all-or-nothing choice would rejoin a conditional
-/// the author spread over lines - so that mode takes the byte-faithful stream.
-/// The other three rebuild every prose line from runs already, so the choice is
-/// theirs to make.
+/// With code wrapping disabled, only the indentation of an existing
+/// operand-free block may change. The all-or-nothing choice can change line
+/// breaks and requires code wrapping to be enabled.
 fn lower_conditional(node: &SyntaxNode, cx: LowerCtx<'_>) -> Ir {
     let generic = || Ir::concat(lower_element_stream(node.children_with_tokens(), cx));
-    if !cx.wraps_code() {
-        return generic();
-    }
     if cx.code_wrap == WrapMode::Reflow
         && node
             .parent()
@@ -5361,47 +5356,174 @@ fn lower_conditional(node: &SyntaxNode, cx: LowerCtx<'_>) -> Ir {
     let Some(reflow_interior) = conditional_interior_reflows(node) else {
         return generic();
     };
-    let Some(ConditionalParts {
-        leading,
-        branches,
-        closer,
-    }) = split_conditional(node)
-    else {
+    let Some(parts) = split_conditional(node) else {
         return generic();
     };
-
-    let split: Vec<(Vec<SyntaxElement>, Gap)> = branches.iter().map(split_branch_gap).collect();
-    if split.iter().any(|(_, gap)| matches!(gap, Gap::Glued)) {
-        return generic();
-    }
+    let operand_free = lower_operand_free_conditional(node, &parts, reflow_interior, cx);
 
     // The bound `DOC_COMMENT` run, if any. Lowered outside the candidates (as
     // `lower_environment` does with its own leading run): it is not part of the
     // construct's width, and it must survive whichever candidate the printer picks.
-    let leading = if leading.is_empty() {
-        Ir::Nil
-    } else {
-        Ir::concat(lower_element_stream(leading.into_iter(), cx))
+    let leading = || Ir::concat(lower_element_stream(parts.leading.iter().cloned(), cx));
+    let closer_ir = || lower_node(&parts.closer, cx);
+    let operand_free_broken = match operand_free {
+        Some((ir, true)) => return Ir::concat([leading(), ir, closer_ir()]),
+        Some((ir, false)) => Some(ir),
+        None => None,
     };
-
-    let closer_ir = lower_node(&closer, cx);
-    let mut broken = Vec::with_capacity(split.len() * 2 + 1);
-    for (elements, _) in &split {
-        broken.push(if reflow_interior && cx.wraps_prose() {
-            reflow_elements(elements.iter().cloned(), cx, ReflowKind::Prose)
-        } else {
-            Ir::concat(lower_element_stream(elements.iter().cloned(), cx))
-        });
-        broken.push(Ir::hard_line());
+    if !cx.wraps_code() {
+        return generic();
     }
-    broken.push(closer_ir.clone());
-    let broken = Ir::concat(broken);
 
-    let group = match collapse_conditional(&split, &closer_ir, cx) {
+    let split: Vec<(Vec<SyntaxElement>, Gap)> =
+        parts.branches.iter().map(split_branch_gap).collect();
+    if split.iter().any(|(_, gap)| matches!(gap, Gap::Glued)) {
+        return generic();
+    }
+
+    let closer = closer_ir();
+    let broken_branches = operand_free_broken.unwrap_or_else(|| {
+        let mut broken = Vec::with_capacity(split.len() * 2);
+        for (elements, _) in &split {
+            broken.push(if reflow_interior && cx.wraps_prose() {
+                reflow_elements(elements.iter().cloned(), cx, ReflowKind::Prose)
+            } else {
+                Ir::concat(lower_element_stream(elements.iter().cloned(), cx))
+            });
+            broken.push(Ir::hard_line());
+        }
+        Ir::concat(broken)
+    });
+    let broken = Ir::concat([broken_branches, closer.clone()]);
+
+    let group = match collapse_conditional(&split, &closer, cx) {
         Some(flat) => Ir::conditional_group_all_lines([flat, broken]),
         None => broken,
     };
-    Ir::concat([leading, group])
+    Ir::concat([leading(), group])
+}
+
+/// Build the indented layout for an operand-free conditional. Keep an existing
+/// block directly, including its line breaks. Otherwise offer this layout as
+/// the broken candidate, so breaking the conditional also indents it on the
+/// first pass. Header comments stay before the break.
+fn lower_operand_free_conditional(
+    node: &SyntaxNode,
+    parts: &ConditionalParts,
+    reflow_interior: bool,
+    cx: LowerCtx<'_>,
+) -> Option<(Ir, bool)> {
+    let opener = parts.branches.first()?.first_child()?;
+    if !command_name(&opener).is_some_and(|name| is_operand_free_conditional(&name))
+        || cx.in_alignment_cell
+        || cx.in_dtx_doc_region
+        || !(reflow_interior || node.parent().is_some_and(|p| p.kind() == SyntaxKind::ROOT))
+        || cx
+            .suppressed
+            .iter()
+            .any(|r| r.intersect(node.text_range()).is_some())
+    {
+        return None;
+    }
+    let mut layout = Vec::new();
+    let mut already_multiline = true;
+    for (index, branch) in parts.branches.iter().enumerate() {
+        let elements: Vec<_> = branch.children_with_tokens().collect();
+        let [SyntaxElement::Node(head), rest @ ..] = elements.as_slice() else {
+            return None;
+        };
+        if head.children_with_tokens().count() != 1
+            || index > 0 && (index != 1 || command_name(head).as_deref() != Some("else"))
+        {
+            return None;
+        }
+
+        let body_end = rest
+            .iter()
+            .rposition(|e| !is_collapsible_trivia(e.kind()))
+            .map_or(0, |i| i + 1);
+        let (interior, trailing) = rest.split_at(body_end);
+        if trailing.is_empty() {
+            return None;
+        }
+        let header_end = interior
+            .iter()
+            .position(|e| e.kind() == SyntaxKind::NEWLINE || !is_trivia(e.kind()))
+            .unwrap_or(interior.len());
+        let (header_tail, body) = interior.split_at(header_end);
+        let comment_end = header_tail
+            .iter()
+            .rposition(|e| e.kind() == SyntaxKind::COMMENT)
+            .map_or(0, |i| i + 1);
+        let body_has_break = body.first().is_none_or(|e| e.kind() == SyntaxKind::NEWLINE);
+        let trailing_has_break = trailing.iter().any(|e| e.kind() == SyntaxKind::NEWLINE);
+        already_multiline &= body_has_break && trailing_has_break;
+
+        layout.push(lower_node(head, cx));
+        layout.extend(lower_element_stream(
+            header_tail[..comment_end].iter().cloned(),
+            cx,
+        ));
+        if !body.is_empty() {
+            let mut lowered_body = Vec::new();
+            if !body_has_break {
+                lowered_body.push(Ir::hard_line());
+            }
+            lowered_body.extend(lower_element_stream(body.iter().cloned(), cx));
+            layout.push(Ir::indent(Ir::concat(lowered_body)));
+        }
+        if trailing_has_break {
+            layout.extend(lower_element_stream(trailing.iter().cloned(), cx));
+        } else {
+            layout.push(Ir::hard_line());
+        }
+    }
+    Some((Ir::concat(layout), already_multiline))
+}
+
+fn is_operand_free_conditional(name: &str) -> bool {
+    // TeX primitives and the public tests and aliases in iftex.sty.
+    matches!(
+        name,
+        "iftrue"
+            | "iffalse"
+            | "ifvmode"
+            | "ifhmode"
+            | "ifmmode"
+            | "ifinner"
+            | "ifincsname"
+            | "ifpdf"
+            | "ifpdftex"
+            | "ifPDFTeX"
+            | "ifxetex"
+            | "ifXeTeX"
+            | "ifluatex"
+            | "ifLuaTeX"
+            | "ifluahbtex"
+            | "ifLuaHBTeX"
+            | "ifluametatex"
+            | "ifLuaMetaTeX"
+            | "ifptex"
+            | "ifpTeX"
+            | "ifuptex"
+            | "ifupTeX"
+            | "ifptexng"
+            | "ifpTeXng"
+            | "ifvtex"
+            | "ifVTeX"
+            | "ifalephtex"
+            | "ifAlephTeX"
+            | "ifetex"
+            | "ifeTeX"
+            | "iftutex"
+            | "ifTUTeX"
+            | "iftexpadtex"
+            | "ifTexpadTeX"
+            | "ifhint"
+            | "ifHINT"
+            | "ifprote"
+            | "ifProte"
+    )
 }
 
 /// Lay out a multiline conditional whose branches each contain a complete TikZ

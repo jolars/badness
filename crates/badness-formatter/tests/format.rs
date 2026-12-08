@@ -792,6 +792,7 @@ const FIXTURES: &[(&str, WrapMode, usize)] = &[
     // all-or-nothing choice: the flat candidate is collapsed from content, so
     // `\ifdefined\x \usepackage{a} \fi` stays flat when it fits.
     ("conditional_flat_with_block_command", WrapMode::Reflow, 80),
+    ("issue_286_iftex_conditional", WrapMode::Reflow, 80),
     // A paired conditional must flatten the same way with or without authored
     // line breaks.
     ("conditional_flat_when_it_fits", WrapMode::Reflow, 80),
@@ -2014,6 +2015,21 @@ fn formatter_fixtures_match_expected() {
         };
         assert_fixture(name, style);
     }
+}
+
+#[test]
+fn operand_free_conditionals_respect_preserve_wrap() {
+    let style = FormatStyle {
+        wrap: WrapMode::Preserve,
+        indent_width: 4,
+        ..FormatStyle::default()
+    };
+    let input =
+        "\\ifPDFTeX\n\\usepackage{lmodern}\n\\fi\n\n\\ifXeTeX \\usepackage{fontspec} \\fi\n";
+    let expected =
+        "\\ifPDFTeX\n    \\usepackage{lmodern}\n\\fi\n\n\\ifXeTeX \\usepackage{fontspec} \\fi\n";
+    assert_eq!(format_with_style(input, style).unwrap(), expected);
+    assert_eq!(format_with_style(expected, style).unwrap(), expected);
 }
 
 #[test]

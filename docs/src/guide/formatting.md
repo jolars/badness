@@ -153,7 +153,9 @@ Open and close a region with the same directive family.
 
 ## BibTeX field order
 
-The formatter preserves the order of entries in a `.bib` file.
+The formatter preserves the order of entries in a `.bib` file. To reorder entries
+by citation key in your editor, use the [bibliography sorting code
+action](language-server.md#sorting-bibliography-entries).
 
 BibTeX entries share one field order across all entry types, including custom
 types. The formatter places `title`, `subtitle`, `titleaddon`, and `shorttitle`

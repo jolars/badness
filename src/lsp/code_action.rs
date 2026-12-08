@@ -8,6 +8,9 @@ use std::path::PathBuf;
 
 use super::*;
 use crate::ast::{AstNode, Command, Environment, Group, children};
+use crate::bib::syntax::{SyntaxKind as BibKind, SyntaxNode as BibNode};
+use crate::bib::{ast as bib_ast, comment_directive, format_suppression_spans};
+use crate::directives::Verb;
 use crate::linter::diagnostic::Applicability;
 use crate::syntax::SyntaxElement;
 use lsp_types::{CodeAction, CodeActionKind, CodeActionOrCommand, CodeActionResponse};
@@ -63,6 +66,103 @@ pub(crate) fn code_actions_for_range(
             }))
         })
         .collect()
+}
+
+/// Sort consecutive bibliography entries in a clean parse. Special blocks
+/// separate the runs so entries stay on the same side of each string definition.
+pub(crate) fn sort_bib_entries_action(
+    root: &BibNode,
+    text: &TextBuffer,
+    uri: &Uri,
+) -> Option<CodeActionOrCommand> {
+    let (protected, _) = format_suppression_spans(root);
+    if protected == [root.text_range()] {
+        return None;
+    }
+
+    let source = text.text();
+    let idx = text.line_index();
+    let mut skip_next = false;
+    let mut edits = Vec::new();
+    let mut run = Vec::new();
+    let mut blocks = root.children().peekable();
+    while let Some(block) = blocks.next() {
+        if block.kind() == BibKind::COMMENT_ENTRY {
+            // Stacked comments all attach to the same next meaningful block.
+            skip_next |= comment_directive(&block).is_some_and(|directive| {
+                directive.axis.covers_lint() && directive.verb == Verb::Skip
+            });
+        } else if !std::mem::take(&mut skip_next) && block.kind() == BibKind::ENTRY {
+            let range = block.text_range();
+            let index = protected.partition_point(|span| span.end() <= range.start());
+            let is_protected = protected
+                .get(index)
+                .is_some_and(|span| span.contains(range.start()));
+            let has_inline_note = blocks.peek().is_some_and(|next| {
+                matches!(next.kind(), BibKind::COMMENT_ENTRY | BibKind::JUNK)
+                    && !source[usize::from(range.end())..usize::from(next.text_range().start())]
+                        .contains(['\r', '\n'])
+            });
+            if !is_protected && !has_inline_note {
+                run.push(block);
+                continue;
+            }
+        }
+        append_bib_sort_edits(&run, source, &idx, &mut edits)?;
+        run.clear();
+    }
+    append_bib_sort_edits(&run, source, &idx, &mut edits)?;
+
+    if edits.is_empty() {
+        return None;
+    }
+    Some(CodeActionOrCommand::CodeAction(CodeAction {
+        title: "Sort bibliography entries by key".to_string(),
+        kind: Some(CodeActionKind::REFACTOR_REWRITE),
+        edit: Some(WorkspaceEdit::new(HashMap::from([(uri.clone(), edits)]))),
+        ..Default::default()
+    }))
+}
+
+fn append_bib_sort_edits(
+    run: &[BibNode],
+    source: &str,
+    idx: &LineIndex,
+    edits: &mut Vec<TextEdit>,
+) -> Option<()> {
+    // Keep references and their potential parents in source order within a run.
+    if run.len() < 2
+        || run.iter().any(|entry| {
+            bib_ast::fields(entry).any(|field| {
+                bib_ast::field_name(&field).is_some_and(|name| {
+                    name.eq_ignore_ascii_case("crossref") || name.eq_ignore_ascii_case("xdata")
+                })
+            })
+        })
+    {
+        return Some(());
+    }
+
+    let mut sorted = run
+        .iter()
+        .map(|entry| {
+            let (key, _) = bib_ast::cite_key(entry)?;
+            Some((key.to_lowercase(), entry.text_range()))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    // Equal keys retain their source order. Replace only the entries that move.
+    sorted.sort_by(|(left, _), (right, _)| left.cmp(right));
+    for (entry, (_, replacement)) in run.iter().zip(sorted) {
+        let range = entry.text_range();
+        if range != replacement {
+            edits.push(TextEdit {
+                range: byte_range_to_lsp(idx, usize::from(range.start()), usize::from(range.end())),
+                new_text: source[usize::from(replacement.start())..usize::from(replacement.end())]
+                    .to_owned(),
+            });
+        }
+    }
+    Some(())
 }
 
 /// Append a centered column to the table at the start of the request.
@@ -746,6 +846,91 @@ mod tests {
         assert!(inline("\\input{oracle-numerics}", 3, None).is_none());
         assert!(inline("\\input{main}", 3, Some("body")).is_none());
         assert!(inline("\\input{}", 3, Some("body")).is_none());
+    }
+
+    fn apply_bib_sort_action(src: &str) -> Option<(CodeAction, String)> {
+        let uri: Uri = "file:///refs.bib".parse().unwrap();
+        let parsed = crate::bib::parse(src);
+        assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+        let buffer = buf(src);
+        let CodeActionOrCommand::CodeAction(action) =
+            sort_bib_entries_action(&parsed.syntax(), &buffer, &uri)?
+        else {
+            return None;
+        };
+        let edits = &action.edit.as_ref()?.changes.as_ref()?[&uri];
+        let idx = buffer.line_index();
+        let mut output = src.to_string();
+        for edit in edits.iter().rev() {
+            let start = idx.offset_at(edit.range.start.line, edit.range.start.character);
+            let end = idx.offset_at(edit.range.end.line, edit.range.end.character);
+            output.replace_range(start..end, &edit.new_text);
+        }
+        assert!(crate::bib::parse(&output).errors.is_empty(), "{output}");
+        Some((action, output))
+    }
+
+    #[test]
+    fn bib_sort_moves_entry_text_verbatim_and_preserves_case_insensitive_ties() {
+        let src = "@ARTICLE{zö, TItle={😀}}\r\n  @misc{Alpha, title = \"First\"}\r\n\r\n@MiSc(alpha, title= {Second})\r\n";
+        let (action, output) = apply_bib_sort_action(src).expect("bibliography refactor");
+        assert_eq!(action.title, "Sort bibliography entries by key");
+        assert_eq!(action.kind, Some(CodeActionKind::REFACTOR_REWRITE));
+        assert_eq!(
+            output,
+            "@misc{Alpha, title = \"First\"}\r\n  @MiSc(alpha, title= {Second})\r\n\r\n@ARTICLE{zö, TItle={😀}}\r\n"
+        );
+        assert!(apply_bib_sort_action(&output).is_none());
+    }
+
+    #[test]
+    fn bib_sort_keeps_bibliography_blocks_and_inline_notes_in_place() {
+        for barrier in [
+            "@string{publisher = {Press}}",
+            "@preamble{\"preamble\"}",
+            "@comment{section heading}",
+            "% Inter-entry text",
+        ] {
+            let src = format!("@misc{{z}}\n@misc{{y}}\n{barrier}\n@misc{{b}}\n@misc{{a}}\n");
+            let (_, output) = apply_bib_sort_action(&src).expect("sortable entries on each side");
+            assert_eq!(
+                output,
+                format!("@misc{{y}}\n@misc{{z}}\n{barrier}\n@misc{{a}}\n@misc{{b}}\n")
+            );
+        }
+
+        let src = "@misc{z}\n@misc{y}\n@misc{x} % note for x\n";
+        let (_, output) = apply_bib_sort_action(src).expect("entries before the annotated entry");
+        assert_eq!(output, "@misc{y}\n@misc{z}\n@misc{x} % note for x\n");
+    }
+
+    #[test]
+    fn bib_sort_respects_suppression_directives() {
+        for directive in ["badness-lint skip unknown-field", "badness-format skip"] {
+            let prefix = format!("@comment{{{directive}}}\n@comment{{ordinary}}\n@misc{{z}}\n");
+            let src = format!("{prefix}@misc{{b}}\n@misc{{a}}\n");
+            let (_, output) = apply_bib_sort_action(&src).expect("entries after the skip target");
+            assert_eq!(output, format!("{prefix}@misc{{a}}\n@misc{{b}}\n"));
+        }
+
+        let prefix =
+            "@comment{badness-format off}\n@misc{z}\n@misc{y}\n@comment{badness-format on}\n";
+        let src = format!("{prefix}@misc{{b}}\n@misc{{a}}\n");
+        let (_, output) = apply_bib_sort_action(&src).expect("entries after the protected region");
+        assert_eq!(output, format!("{prefix}@misc{{a}}\n@misc{{b}}\n"));
+
+        for directive in ["badness skip-file", "badness-format off"] {
+            let src = format!("@comment{{{directive}}}\n@misc{{b}}\n@misc{{a}}\n");
+            assert!(apply_bib_sort_action(&src).is_none());
+        }
+    }
+
+    #[test]
+    fn bib_sort_skips_runs_with_entry_dependencies() {
+        for field in ["CROSSREF", "xdata"] {
+            let src = format!("@misc{{z, {field} = {{parent}}}}\n@misc{{parent}}\n");
+            assert!(apply_bib_sort_action(&src).is_none());
+        }
     }
 
     fn apply_table_action(src: &str, line: u32, character: u32) -> Option<(CodeAction, String)> {

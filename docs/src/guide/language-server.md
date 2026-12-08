@@ -116,6 +116,18 @@ to the preamble and an empty trailing cell to every row. The action is withheld
 when the preamble uses unknown column types, a row has an ambiguous width, or
 the environment has been redefined, so it never applies a partial table rewrite.
 
+## Sorting bibliography entries
+
+Use **Sort bibliography entries by key** from the code action menu in a `.bib`
+file. The `refactor.rewrite` action sorts consecutive entries by citation key,
+ignoring case, and moves each entry with its original formatting.
+
+Top-level comments, inter-entry text, `@string` definitions, and `@preamble`
+blocks separate groups. Entries with inline notes, format-protected entries,
+and targets of lint skip directives also mark group boundaries. Groups
+containing `crossref` or `xdata` fields keep their source order. The action
+appears when the file parses cleanly and it can reorder at least one group.
+
 ## Forward and inverse search
 
 Forward search jumps from a source line to the matching place in the compiled

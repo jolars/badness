@@ -83,6 +83,7 @@ use crate::bib::completion::{
 };
 use crate::bib::outline::{BibOutlineItem, outline as bib_outline};
 use crate::bib::semantic::Model as BibModel;
+use crate::bib::syntax::SyntaxNode as BibSyntaxNode;
 use crate::bib::{
     format_node as bib_format_node, format_with_style as bib_format_with_style, parse as bib_parse,
 };
@@ -3978,18 +3979,27 @@ fn run_code_action(
     enc: PositionEncoding,
     out_tx: &WorkerSender,
 ) {
-    let findings = compute_lint_findings(snapshot, path, text, kind, rules);
-    let link_docs = !matches!(kind, FileKind::Bib);
-    // Convert foreign fix ranges using those files' own snapshot text.
-    let resolve = |p: &Path| -> Option<(Uri, String)> {
-        let file = snapshot.lookup_file(p)?;
-        let uri = path_to_uri(p)?;
-        Some((uri, snapshot.file_text(file).to_string()))
-    };
-    let mut actions = code_action::code_actions_for_range(
-        &findings, text, uri, path, range, enc, link_docs, &resolve,
-    );
-    if !matches!(kind, FileKind::Bib) {
+    let mut actions = Vec::new();
+    if code_action_kind_requested(&CodeActionKind::QUICKFIX, only) {
+        let findings = compute_lint_findings(snapshot, path, text, kind, rules);
+        let link_docs = !matches!(kind, FileKind::Bib);
+        // Convert foreign fix ranges using those files' own snapshot text.
+        let resolve = |p: &Path| -> Option<(Uri, String)> {
+            let file = snapshot.lookup_file(p)?;
+            let uri = path_to_uri(p)?;
+            Some((uri, snapshot.file_text(file).to_string()))
+        };
+        actions.extend(code_action::code_actions_for_range(
+            &findings, text, uri, path, range, enc, link_docs, &resolve,
+        ));
+    }
+    if matches!(kind, FileKind::Bib) {
+        if code_action_kind_requested(&CodeActionKind::REFACTOR_REWRITE, only)
+            && let Some(root) = bib_code_action_tree(snapshot, path, text)
+        {
+            actions.extend(code_action::sort_bib_entries_action(&root, text, uri));
+        }
+    } else {
         let parsed =
             parse_with_declarations(text, kind.lex_config(), snapshot.buffer_declarations(path));
         let root = SyntaxNode::new_root(parsed.green);
@@ -4026,6 +4036,33 @@ fn run_code_action(
     });
     let value = serde_json::to_value(actions).unwrap_or(serde_json::Value::Null);
     out_tx.respond(Response::new_ok(id, value));
+}
+
+/// Get a clean BibTeX tree over the exact bytes the editor request captured.
+fn bib_code_action_tree(
+    snapshot: &Analysis,
+    path: &Path,
+    text: &TextBuffer,
+) -> Option<BibSyntaxNode> {
+    let cached = salsa::Cancelled::catch(AssertUnwindSafe(|| {
+        let file = snapshot.lookup_file(path)?;
+        if !snapshot.text_is_current(file, text) {
+            return None;
+        }
+        Some(
+            snapshot
+                .bib_parse_diagnostics(file)
+                .is_empty()
+                .then(|| snapshot.parsed_bib_tree(file)),
+        )
+    }));
+    match cached {
+        Ok(Some(root)) => root,
+        Ok(None) | Err(_) => {
+            let parsed = bib_parse(text);
+            parsed.errors.is_empty().then(|| parsed.syntax())
+        }
+    }
 }
 
 fn code_action_kind_requested(kind: &CodeActionKind, only: Option<&[CodeActionKind]>) -> bool {

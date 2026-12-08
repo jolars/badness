@@ -1573,6 +1573,81 @@ fn lsp_code_action_adds_a_table_column() {
 }
 
 #[test]
+fn lsp_code_action_sorts_bibliography_entries() {
+    let (client, server_thread) = start_server(None);
+    let uri: Uri = "file:///refs.bib".parse().unwrap();
+    did_open(&client, &uri, 1, "@misc{b}\r\n\r\n@misc{a}\r\n");
+    let _ = recv_diagnostics(&client);
+
+    let request_actions = |id, kind| {
+        let cursor = Position::new(1, 0);
+        let params = CodeActionParams {
+            text_document: TextDocumentIdentifier { uri: uri.clone() },
+            range: Range::new(cursor, cursor),
+            context: CodeActionContext {
+                only: Some(vec![kind]),
+                ..Default::default()
+            },
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+        };
+        send_request(
+            &client,
+            id,
+            "textDocument/codeAction",
+            serde_json::to_value(params).unwrap(),
+        );
+        serde_json::from_value::<Vec<CodeActionOrCommand>>(recv_response(&client).result().unwrap())
+            .expect("a codeAction response")
+    };
+
+    let actions = request_actions(2, CodeActionKind::REFACTOR);
+    let [CodeActionOrCommand::CodeAction(action)] = actions.as_slice() else {
+        panic!("expected one bibliography refactoring, got {actions:?}");
+    };
+    assert_eq!(action.title, "Sort bibliography entries by key");
+    assert_eq!(action.kind, Some(CodeActionKind::REFACTOR_REWRITE));
+    assert_eq!(
+        action.edit,
+        Some(WorkspaceEdit::new(std::collections::HashMap::from([(
+            uri.clone(),
+            vec![
+                TextEdit {
+                    range: Range::new(Position::new(0, 0), Position::new(0, 8)),
+                    new_text: "@misc{a}".into(),
+                },
+                TextEdit {
+                    range: Range::new(Position::new(2, 0), Position::new(2, 8)),
+                    new_text: "@misc{b}".into(),
+                },
+            ],
+        )])))
+    );
+    assert!(request_actions(3, CodeActionKind::REFACTOR_INLINE).is_empty());
+
+    send_notification(
+        &client,
+        "textDocument/didChange",
+        serde_json::to_value(DidChangeTextDocumentParams {
+            text_document: VersionedTextDocumentIdentifier {
+                uri: uri.clone(),
+                version: 2,
+            },
+            content_changes: vec![TextDocumentContentChangeEvent {
+                range: None,
+                range_length: None,
+                text: "@misc{b}\n@misc{a}\n@misc{unterminated".into(),
+            }],
+        })
+        .unwrap(),
+    );
+    assert!(!recv_diagnostics(&client).diagnostics.is_empty());
+    assert!(request_actions(4, CodeActionKind::REFACTOR).is_empty());
+
+    shutdown(&client, server_thread);
+}
+
+#[test]
 fn lsp_bib_diagnostics_formatting_and_symbols() {
     let (client, server_thread) = start_server(None);
     let uri: Uri = "file:///refs.bib".parse().unwrap();

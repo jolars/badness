@@ -17,15 +17,14 @@
 
 use std::collections::HashMap;
 
-use rowan::{TextRange, TextSize};
+use rowan::TextSize;
 
 use super::lint_directive_verb;
 use crate::bib::ast::{self, FieldCommentPlacement};
-use crate::bib::comment_directive;
-use crate::bib::parse;
 use crate::bib::semantic::{BibFieldDb, FieldCategory, builtin};
 use crate::bib::syntax::{SyntaxKind, SyntaxNode};
-use crate::directives::{Axis, Verb};
+use crate::bib::{format_suppression_spans, parse};
+use crate::directives::Verb;
 use crate::formatter::ir::Ir;
 use crate::formatter::printer::Printer;
 use crate::formatter::style::{FormatStyle, LineEnding, apply_line_ending, detect_line_ending};
@@ -105,7 +104,7 @@ fn validate_supported_tokens(root: &SyntaxNode) -> Result<(), FormatError> {
 }
 
 fn format_root(root: &SyntaxNode, style: FormatStyle) -> String {
-    let (protected, preserve_eof) = format_suppressions(root);
+    let (protected, preserve_eof) = format_suppression_spans(root);
     if protected == [root.text_range()] {
         return root.to_string();
     }
@@ -203,52 +202,6 @@ fn append_formatted(
     }
     apply_line_ending(&mut formatted, ending);
     output.push_str(&formatted);
-}
-
-/// The markers and all bytes between them travel as one span. A standalone
-/// skip pins only its target. Open regions track the two directive families
-/// independently, so a layout-only closer cannot also close lint suppression.
-fn format_suppressions(root: &SyntaxNode) -> (Vec<TextRange>, bool) {
-    let mut spans = Vec::new();
-    let mut open = [None, None];
-    let mut skip = false;
-    for block in root.children() {
-        if block.kind() != SyntaxKind::COMMENT_ENTRY {
-            if std::mem::take(&mut skip) {
-                spans.push(block.text_range());
-            }
-            continue;
-        }
-        let Some(directive) = comment_directive(&block).filter(|d| d.axis.covers_format()) else {
-            continue;
-        };
-        let region = &mut open[usize::from(directive.axis == Axis::Both)];
-        match directive.verb {
-            Verb::SkipFile => return (vec![root.text_range()], true),
-            Verb::Skip => skip = true,
-            Verb::Off => {
-                region.get_or_insert(block.text_range().start());
-            }
-            Verb::On => {
-                if let Some(start) = region.take() {
-                    spans.push(TextRange::new(start, block.text_range().end()));
-                }
-            }
-        }
-    }
-    let preserve_eof = open.iter().any(Option::is_some);
-    for start in open.into_iter().flatten() {
-        spans.push(TextRange::new(start, root.text_range().end()));
-    }
-    spans.sort_unstable_by_key(|span| span.start());
-    let mut merged: Vec<TextRange> = Vec::new();
-    for span in spans {
-        match merged.last_mut() {
-            Some(previous) if span.start() < previous.end() => *previous = previous.cover(span),
-            _ => merged.push(span),
-        }
-    }
-    (merged, preserve_eof)
 }
 
 /// State threaded through the lowering: the built-in field/entry DB (consulted for

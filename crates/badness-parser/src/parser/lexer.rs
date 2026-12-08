@@ -22,6 +22,7 @@ pub struct Token {
 /// (`.sty`/`.cls`) is loaded under an implicit `\makeatletter`, so `@` is a
 /// letter from the first byte. A trailing explicit `\makeatother` still applies.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum LatexFlavor {
     /// A `.tex` document: ordinary catcodes at the start.
     #[default]
@@ -59,6 +60,7 @@ impl LatexFlavor {
 /// assert!(config.dtx);
 /// ```
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct LexConfig {
     /// The initial catcode regime.
     pub flavor: LatexFlavor,

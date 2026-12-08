@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 /// A built-in language whose abbreviation/starter tables drive sentence
 /// segmentation. Unknown or absent languages fall back to [`Self::English`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum SentenceLanguage {
     #[default]
     English,

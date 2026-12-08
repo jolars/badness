@@ -33,6 +33,7 @@ use crate::formatter::style::{FormatStyle, LineEnding, apply_line_ending, detect
 /// [`crate::formatter::core::FormatError`] but over the bib [`SyntaxKind`]; the
 /// formatter only operates on a clean parse.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum FormatError {
     /// The input parsed with `count` syntax error(s); the formatter only supports
     /// input the parser accepts without diagnostics.

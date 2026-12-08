@@ -45,6 +45,7 @@ mod tasks;
 /// parse: anything the parser flagged, or any `ERROR` token, is refused rather
 /// than silently reshaped.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum FormatError {
     /// The input parsed with `count` syntax error(s); the formatter only
     /// supports input the parser accepts without diagnostics.

@@ -20,6 +20,7 @@
     serde(rename_all = "kebab-case")
 )]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
 pub enum WrapMode {
     /// Greedy fill: pack words up to `line_width`, breaking only where the next
     /// word would not fit. The default.
@@ -55,6 +56,7 @@ pub enum WrapMode {
     serde(rename_all = "kebab-case")
 )]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
 pub enum MathWrap {
     /// Derive from the resolved [`WrapMode`]: [`WrapMode::Preserve`] gives
     /// [`MathWrap::Preserve`], every other wrap mode gives [`MathWrap::Break`].
@@ -102,6 +104,7 @@ impl MathWrap {
     serde(rename_all = "kebab-case")
 )]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
 pub enum LineEnding {
     /// Keep what the source used: `\r\n` if the document's first line break is a
     /// CRLF, `\n` otherwise. The default, so formatting never rewrites a file's
@@ -124,6 +127,7 @@ pub enum LineEnding {
     serde(rename_all = "kebab-case")
 )]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
 pub enum ItemIndent {
     /// Align continuations under the body following a bare `\item `. The default.
     #[default]
@@ -250,6 +254,7 @@ pub(crate) fn apply_line_ending(out: &mut String, resolved: LineEnding) {
     serde(default, rename_all = "kebab-case")
 )]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
 pub struct FormatStyle {
     /// Width used for layout decisions. Zero disables width-based wrapping;
     /// structural breaks and the selected paragraph policy still apply.
@@ -276,6 +281,7 @@ impl Default for FormatStyle {
 
 /// Line-break policy for recognized LaTeX code constructs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum CodeWrap {
     #[default]
     Reflow,

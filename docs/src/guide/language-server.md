@@ -123,10 +123,10 @@ file. The `refactor.rewrite` action sorts consecutive entries by citation key,
 ignoring case, and moves each entry with its original formatting.
 
 Top-level comments, inter-entry text, `@string` definitions, and `@preamble`
-blocks separate groups. Entries with inline notes, format-protected entries,
-and targets of lint skip directives also mark group boundaries. Groups
-containing `crossref` or `xdata` fields keep their source order. The action
-appears when the file parses cleanly and it can reorder at least one group.
+blocks separate groups. Entries with inline notes, format-protected entries, and
+targets of lint skip directives also mark group boundaries. Groups containing
+`crossref` or `xdata` fields keep their source order. The action appears when
+the file parses cleanly and it can reorder at least one group.
 
 ## Forward and inverse search
 

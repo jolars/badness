@@ -147,14 +147,14 @@ Use `@comment{badness-format skip: reason}` to preserve the next entry,
 preserve a region, or `@comment{badness-format skip-file: reason}` to preserve
 the whole file. An unclosed `off` region runs to the end of the file.
 
-Protected text keeps its original bytes, including line endings. Use
-`badness` in place of `badness-format` to suppress both formatting and linting.
-Open and close a region with the same directive family.
+Protected text keeps its original bytes, including line endings. Use `badness`
+in place of `badness-format` to suppress both formatting and linting. Open and
+close a region with the same directive family.
 
 ## BibTeX field order
 
-The formatter preserves the order of entries in a `.bib` file. To reorder entries
-by citation key in your editor, use the [bibliography sorting code
+The formatter preserves the order of entries in a `.bib` file. To reorder
+entries by citation key in your editor, use the [bibliography sorting code
 action](language-server.md#sorting-bibliography-entries).
 
 BibTeX entries share one field order across all entry types, including custom

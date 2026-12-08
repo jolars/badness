@@ -23,9 +23,9 @@ The crate builds for `wasm32-unknown-unknown`.
 Entry points: `parser::parse` / `parser::parse_with_flavor`, `bib::parse`,
 `semantic::SemanticModel::build`, and the typed wrappers in `ast`.
 
-Use `LexConfig::default().with_dtx(true)` with `parse_with_flavor` for
-docstrip sources. For ordinary package or class sources, pass
-`LatexFlavor::Package` to start with `@` as a letter.
+Use `LexConfig::default().with_dtx(true)` with `parse_with_flavor` for docstrip
+sources. For ordinary package or class sources, pass `LatexFlavor::Package` to
+start with `@` as a letter.
 
 See the [architecture
 documentation](https://badness.dev/development/architecture.html#the-parser) for

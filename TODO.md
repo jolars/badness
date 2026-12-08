@@ -36,7 +36,7 @@ Status: `[ ]` todo · `[~]` in progress · `[x]` done
 
 ### Before the engine crates reach 1.0
 
-- [ ] **Make options and errors extensible.** Give `FormatStyle` and `LexConfig`
+- [x] **Make options and errors extensible.** Give `FormatStyle` and `LexConfig`
   a default-based construction path that supports new fields. Add
   `#[non_exhaustive]` to enums where new variants are likely, including
   `WrapMode`, `MathWrap`, `ItemIndent`, `SentenceLanguage`, and both

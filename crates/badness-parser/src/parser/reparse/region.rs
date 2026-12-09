@@ -1,27 +1,23 @@
-//! Conservative top-level region reparse.
+//! Conservative prose region reparse.
 //!
-//! The admitted regions are one top-level prose paragraph, or two adjacent
-//! paragraphs plus their blank-line seam. A faithfulness parse must reproduce the
-//! old fragment under the base parse's exact [`ParseCtx`]. An in-paragraph edit may
-//! then touch only direct prose leaves; a seam edit may touch only root trivia; and
-//! both may insert only lexer-state-invariant characters. Unchanged commands and
-//! their state transitions therefore remain unchanged. This deliberately refuses
-//! edits to commands, groups, math, comments, catcode-sensitive punctuation, and
-//! arbitrary root runs. Those need a later general-region proof; treating blank
-//! lines alone as a reset would be unsound.
+//! A horizontal spacing edit can split or join ordinary words inside a paragraph
+//! by relexing just those words. Wider edits can reparse one top-level paragraph
+//! or two adjacent paragraphs and their blank-line seam. For those edits a
+//! faithfulness parse must reproduce the old fragment under the base parse's
+//! exact context. Only direct prose leaves or root trivia may change.
 
-use crate::parser::core::parse_fragment_with_ctx;
-use rowan::{GreenNode, GreenToken, NodeOrToken};
+use rowan::{Direction, GreenNode, GreenToken, NodeOrToken, TextRange};
 
-use crate::parser::core::SyntaxError;
-use crate::syntax::{SyntaxElement, SyntaxKind, SyntaxNode};
+use crate::parser::core::{SyntaxError, parse_fragment_with_ctx};
+use crate::parser::lexer::lex_with;
+use crate::syntax::{SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken};
 
-use super::leaf::shifted_errors;
+use super::leaf::{context_admits, shifted_errors};
 use super::{Edit, ReparseBase, ReparseTier, Reparsed, finish};
 
 type GreenElement = NodeOrToken<GreenNode, GreenToken>;
 
-/// Reparse an edit spanning multiple leaves inside one inert top-level paragraph.
+/// Reparse one or two top-level paragraphs.
 pub(super) fn reparse_region(
     base: &ReparseBase<'_>,
     edit: &Edit,
@@ -29,6 +25,125 @@ pub(super) fn reparse_region(
 ) -> Option<Reparsed> {
     reparse_paragraph_seam(base, edit, new_text)
         .or_else(|| reparse_one_paragraph(base, edit, new_text))
+}
+
+/// Relex the one word split by an inserted space, or the two words joined by
+/// deleting the gap between them. The enclosing paragraph can be nested in a
+/// prose environment, including `document`.
+pub(super) fn reparse_word_spacing(
+    base: &ReparseBase<'_>,
+    edit: &Edit,
+    new_text: &str,
+) -> Option<Reparsed> {
+    const MAX_BYTES: usize = 1024;
+    if base.config.dtx {
+        return None;
+    }
+    let split = edit.range.is_empty();
+    let spacing = match (split, edit.insert.is_empty()) {
+        (true, false) => edit.insert.as_str(),
+        (false, true) => &base.text[edit.range.clone()],
+        _ => return None,
+    };
+    if spacing.len() > MAX_BYTES || !spacing.bytes().all(|byte| matches!(byte, b' ' | b'\t')) {
+        return None;
+    }
+
+    use SyntaxKind::{WHITESPACE, WORD};
+    let edit_range = TextRange::new(
+        edit.range.start.try_into().ok()?,
+        edit.range.end.try_into().ok()?,
+    );
+    // At an insertion, use the covering lookup and require a strict interior
+    // offset. Looking up both adjacent tokens can walk a wide sibling list.
+    let leaf = base.syntax().covering_element(edit_range).into_token()?;
+    let leaf_range = leaf.text_range();
+    let (first, last, expected): (_, _, &[_]) = if split {
+        if edit_range.start() == leaf_range.start() || edit_range.end() == leaf_range.end() {
+            return None;
+        }
+        (leaf.clone(), leaf, &[WORD, WHITESPACE, WORD])
+    } else {
+        if leaf.kind() != WHITESPACE || leaf_range != edit_range {
+            return None;
+        }
+        (
+            leaf.prev_sibling_or_token()?.into_token()?,
+            leaf.next_sibling_or_token()?.into_token()?,
+            &[WORD],
+        )
+    };
+
+    let paragraph = first.parent()?;
+    if paragraph.kind() != SyntaxKind::PARAGRAPH
+        || !paragraph.ancestors().all(|node| {
+            matches!(
+                node.kind(),
+                SyntaxKind::PARAGRAPH | SyntaxKind::ENVIRONMENT | SyntaxKind::ROOT
+            )
+        })
+    {
+        return None;
+    }
+    let range = first.text_range().cover(last.text_range());
+    let start = usize::from(range.start());
+    let end = usize::from(range.end()).checked_add_signed(edit.delta())?;
+    if usize::from(range.len()) > MAX_BYTES || end.checked_sub(start)? > MAX_BYTES {
+        return None;
+    }
+
+    // A multi-scalar alphabetic WORD contains no active short-verb delimiter
+    // (the lexer isolates such delimiters). Spaces and tabs cannot open a capture.
+    // Changing only horizontal space keeps every newline and structural spelling.
+    if !plain_word(&first) || !plain_word(&last) {
+        return None;
+    }
+    // Keep an unchanged word and a horizontal gap at each join. The left word
+    // also stops preceding arguments, including expl3's single-scalar slots.
+    // The run stays inside the paragraph and cannot change its wrapper or expose
+    // a token from outside the splice to attachment or recovery.
+    word_across_gap(&first, Direction::Prev)?;
+    word_across_gap(&last, Direction::Next)?;
+    context_admits(&first, &first)?;
+
+    let tokens = lex_with(new_text.get(start..end)?, base.ctx, base.config);
+    if !tokens
+        .iter()
+        .map(|token| token.kind)
+        .eq(expected.iter().copied())
+    {
+        return None;
+    }
+    let errors = shifted_errors(base.errors, range, edit)?;
+    let replacement = tokens
+        .into_iter()
+        .map(|token| NodeOrToken::Token(GreenToken::new(token.kind.into(), &token.text)));
+    let green = paragraph
+        .green()
+        .splice_children(first.index()..=last.index(), replacement);
+    finish(
+        paragraph.replace_with(green),
+        errors,
+        ReparseTier::Region,
+        base,
+        new_text,
+    )
+}
+
+fn plain_word(token: &SyntaxToken) -> bool {
+    let text = token.text();
+    token.kind() == SyntaxKind::WORD
+        && text.chars().nth(1).is_some()
+        && text.chars().all(char::is_alphabetic)
+}
+
+fn word_across_gap(word: &SyntaxToken, direction: Direction) -> Option<SyntaxToken> {
+    let mut siblings = word.siblings_with_tokens(direction).skip(1);
+    if siblings.next()?.kind() != SyntaxKind::WHITESPACE {
+        return None;
+    }
+    let anchor = siblings.next()?.into_token()?;
+    plain_word(&anchor).then_some(anchor)
 }
 
 fn reparse_one_paragraph(base: &ReparseBase<'_>, edit: &Edit, new_text: &str) -> Option<Reparsed> {

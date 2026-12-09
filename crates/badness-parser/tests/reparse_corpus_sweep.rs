@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 use badness_parser::parser::{Edit, LatexFlavor, LexConfig};
 use badness_parser::syntax::{SyntaxKind, SyntaxToken};
 use rayon::prelude::*;
+use rowan::{TextRange, TextSize};
 
 use reparse_harness::{
     Base, Lcg, Tally, assert_splice_floor, char_boundary_at_or_below, next_char_boundary,
@@ -31,17 +32,10 @@ const CORPORA: &[&str] = &["latex3", "latex2e", "pgf", "latexindent"];
 /// The drivers, in report order, each with the splice-rate floor it must hold **in
 /// every corpus**.
 ///
-/// A floor is a tripwire, not a target. Each sits at roughly half the *lowest* rate
-/// any corpus recorded, so an ordinary guard change re-records the baseline without
-/// tripping it and only a collapse fails here -- the recorded tallies are what notice
-/// the ordinary movement.
-///
-/// They are per corpus rather than over the union because the corpora are not the
-/// same workload: a rate is dominated by which file kinds a corpus holds, and `.dtx`
-/// splices nothing at all on either leaf tier (`implicit_expl` is derived from a
-/// whole-file scan, so a fragment can be lexed under a regime the file never had).
-/// latex3 is half `.dtx` by file and more by bytes; pgf has none. Aggregated, a
-/// collapse confined to `.tex` could hide behind pgf's volume.
+/// Each floor sits at roughly half the lowest rate any corpus recorded. The
+/// exact tallies catch smaller changes. The per-corpus checks also cover different
+/// mixes of file kinds. For example, `.dtx` makes up much of latex3 and its
+/// docstrip modes limit which edits can splice.
 const DRIVERS: &[(&str, usize)] = &[
     ("word-typing", 20),
     ("word-deleting", 20),
@@ -50,6 +44,7 @@ const DRIVERS: &[(&str, usize)] = &[
     ("math-shape-typing", 1),
     ("hazard-single", 9),
     ("hazard-chain", 1),
+    ("prose-spacing", 7),
 ];
 
 /// Per-file edit counts. Fixed rather than scaled by an environment knob: the
@@ -196,8 +191,61 @@ fn sweep_file(rel: &str, text: &str) -> FileCells {
     );
     hazard_driver(&mut cells[5], rel, text, &base, seed);
     chain_driver(&mut cells[6], rel, text, &base, seed);
+    prose_spacing_driver(&mut cells[7], rel, &base, seed);
 
     cells
+}
+
+/// Insert a space into a word or delete the gap between two words. Pick from
+/// prose leaves before applying the tier's boundary checks so declines count too.
+fn prose_spacing_driver(cell: &mut Cell, rel: &str, base: &Base, seed: u64) {
+    let mut splits = Vec::new();
+    let mut joins = Vec::new();
+    for token in leaves(base) {
+        if !token
+            .parent()
+            .is_some_and(|node| node.kind() == SyntaxKind::PARAGRAPH)
+        {
+            continue;
+        }
+        match token.kind() {
+            SyntaxKind::WORD
+                if token.text().len() >= 3
+                    && token.text().bytes().all(|byte| byte.is_ascii_alphabetic()) =>
+            {
+                let range = token.text_range();
+                let half = TextSize::from(u32::from(range.len()) / 2);
+                splits.push(TextRange::empty(range.start() + half));
+            }
+            SyntaxKind::WHITESPACE
+                if token
+                    .prev_sibling_or_token()
+                    .is_some_and(|element| element.kind() == SyntaxKind::WORD)
+                    && token
+                        .next_sibling_or_token()
+                        .is_some_and(|element| element.kind() == SyntaxKind::WORD) =>
+            {
+                joins.push(token.text_range());
+            }
+            _ => {}
+        }
+    }
+    let sites = pick(splits, seed)
+        .into_iter()
+        .chain(pick(joins, seed ^ 0xA5));
+    let attempted = cell.tally.attempted;
+    for (i, range) in sites.enumerate() {
+        let edit = Edit {
+            range: usize::from(range.start())..usize::from(range.end()),
+            insert: if range.is_empty() {
+                " ".to_owned()
+            } else {
+                String::new()
+            },
+        };
+        base.check(&edit, i as u64, rel, &mut cell.tally);
+    }
+    cell.files += usize::from(cell.tally.attempted > attempted);
 }
 
 /// Type after a one-atom math `WORD`, advancing the caret after every edit. Each
@@ -422,7 +470,7 @@ fn protected_sites(base: &Base, seed: u64) -> Vec<usize> {
 /// Take up to [`TYPING_SITES`] candidates, spread across the file rather than
 /// clustered: a corpus file's first three words are its `\documentclass` line in
 /// every file, which would measure one construct 6205 times.
-fn pick(candidates: Vec<usize>, seed: u64) -> Vec<usize> {
+fn pick<T: Copy>(candidates: Vec<T>, seed: u64) -> Vec<T> {
     if candidates.len() <= TYPING_SITES {
         return candidates;
     }

@@ -42,22 +42,19 @@ The header row pins the corpus itself: a pin bumped in
 `scripts/fetch_gate_corpora.sh` without a re-record fails here, which is the
 warning that script's header gives in prose.
 
-`files=` on a driver row counts the files that offered it at least one edit. The
-two site-seeking drivers skip a file with no candidate site, and a skipped file
-is not a refusal — keeping the two apart is what lets the splice rate mean what
-it says.
+`files=` on a driver row counts the files that offered it at least one edit.
+Site-based drivers skip files without candidates.
 
-The seven drivers, each a workload with a tier it should reach:
-
-  | driver              | what it does                                                     |
-  | ------------------- | ---------------------------------------------------------------- |
-  | `word-typing`       | five keystrokes inside a real `WORD`, at three sites per file    |
-  | `word-deleting`     | five single-character deletions, at three sites of its own       |
-  | `protected-typing`  | five keystrokes inside a `VERBATIM_BODY` or `VERB`               |
-  | `math-word-typing`  | five partition-preserving keystrokes in an unscripted math word  |
-  | `math-shape-typing` | five advancing keystrokes after a scripted math-word base        |
-  | `hazard-single`     | 16 random single edits from the hazard alphabet                  |
-  | `hazard-chain`      | five chains of 2–4 such edits, the shape a `didChange` batch has |
+  | driver              | what it does                                                       |
+  | ------------------- | ------------------------------------------------------------------ |
+  | `word-typing`       | five keystrokes inside a real `WORD`, at three sites per file      |
+  | `word-deleting`     | five single-character deletions, at three sites of its own         |
+  | `protected-typing`  | five keystrokes inside a `VERBATIM_BODY` or `VERB`                 |
+  | `math-word-typing`  | five partition-preserving keystrokes in an unscripted math word    |
+  | `math-shape-typing` | five advancing keystrokes after a scripted math-word base          |
+  | `hazard-single`     | 16 random single edits from the hazard alphabet                    |
+  | `hazard-chain`      | five chains of 2–4 such edits, the shape a `didChange` batch has   |
+  | `prose-spacing`     | up to three word splits and three interword gap deletions per file |
 
 Seeds come from each file's **corpus-relative** path, so the tallies are a
 property of the pinned corpora and not of where the repository lives.
@@ -75,14 +72,13 @@ relevant line, margin, macrocode, and implicit-expl state. The math tier remains
 more conservative and declines `.dtx` because a delimiter-bearing node does not
 carry the docstrip line/column context.
 
-  | corpus      | word typing | math word | math shape | hazard single |
-  | ----------- | ----------- | --------- | ---------- | ------------- |
-  | latex3      | 73%         | 80%       | 3%         | 25%           |
-  | latex2e     | 77%         | 66%       | 54%        | 28%           |
-  | pgf         | 84%         | 90%       | 83%        | 39%           |
-  | latexindent | 63%         | 42%       | 87%        | 22%           |
+  | corpus      | word typing | math word | math shape | hazard single | prose spacing |
+  | ----------- | ----------- | --------- | ---------- | ------------- | ------------- |
+  | latex3      | 72%         | 80%       | 3%         | 25%           | 15%           |
+  | latex2e     | 76%         | 66%       | 58%        | 28%           | 20%           |
+  | pgf         | 84%         | 90%       | 83%        | 39%           | 37%           |
+  | latexindent | 63%         | 42%       | 87%        | 23%           | 23%           |
 
 The math-shape rate ranges from 3% in dtx-heavy latex3 to 87% in latexindent.
-The exact `math=` column distinguishes a real math-fragment splice from a token
-splice at the same generated site. `region=` remains zero because none of these
-drivers targets the region tier's multi-token prose and paragraph-seam workload.
+The `math=` column counts math-fragment splices. The `region=` column includes
+word splits and joins handled by the prose spacing path.

@@ -156,6 +156,8 @@ enum CaseEdit {
     MathShape,
     RegionWords,
     RegionSeam,
+    ProseSplit,
+    ProseJoin,
 }
 
 fn cases() -> Vec<Case> {
@@ -233,6 +235,20 @@ fn cases() -> Vec<Case> {
             edit,
             config: config(),
             expect: Expect::splices(ReparseTier::Region).min_speedup(floor),
+        });
+    }
+    for (name, edit) in [
+        ("prose-split", CaseEdit::ProseSplit),
+        ("prose-join", CaseEdit::ProseJoin),
+    ] {
+        let document = "phd_dissertation.tex";
+        cases.push(Case {
+            id: format!("{document}/{name}"),
+            document,
+            site: Site::Word,
+            edit,
+            config: config(),
+            expect: Expect::splices(ReparseTier::Region).min_speedup(800.0),
         });
     }
     cases
@@ -316,8 +332,34 @@ fn prepare_case(text: &str, case: &Case) -> (String, Edit, &'static str, usize) 
                         at,
                     )
                 }
-                CaseEdit::Site | CaseEdit::MathWord | CaseEdit::MathShape => unreachable!(),
+                _ => unreachable!(),
             }
+        }
+        CaseEdit::ProseSplit | CaseEdit::ProseJoin => {
+            // Exercise a real paragraph under the dissertation's document environment.
+            let word = text
+                .find("growing number of parameters simultaneously")
+                .expect("dissertation prose site")
+                + "growing ".len();
+            let (edit, name) = match case.edit {
+                CaseEdit::ProseSplit => (
+                    Edit {
+                        range: word + 2..word + 2,
+                        insert: " ".to_owned(),
+                    },
+                    "prose-split",
+                ),
+                CaseEdit::ProseJoin => (
+                    Edit {
+                        range: word + "number".len()..word + "number ".len(),
+                        insert: String::new(),
+                    },
+                    "prose-join",
+                ),
+                _ => unreachable!(),
+            };
+            let at = edit.range.start;
+            (text.to_owned(), edit, name, at)
         }
     }
 }

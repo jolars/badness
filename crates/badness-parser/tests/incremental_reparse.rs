@@ -355,6 +355,67 @@ fn reparse_once(text: &str, edit: &Edit) -> Option<Reparsed> {
 }
 
 #[test]
+fn horizontal_spacing_splits_and_joins_words_inside_document_prose() {
+    let text = concat!(
+        "\\begin{document}\r\n",
+        "Some pläinwords toedit safely here after \\emph{a command}.\r\n",
+        "\\end{document}\r\n",
+        "\\end{stray}\r\n",
+    );
+    let start = text.find("pläinwords").unwrap();
+    let split = start + "pläin".len();
+    let gap = start + "pläinwords".len();
+    for (range, insert) in [(split..split, "\t"), (gap..gap + 1, "")] {
+        let edit = Edit {
+            range,
+            insert: insert.to_owned(),
+        };
+        let result = reparse_once(text, &edit).expect("ordinary words should splice");
+        assert_eq!(result.tier, ReparseTier::Region);
+        assert_result_matches(
+            &result,
+            &edit.apply(text),
+            &ResolvedDeclarations::default(),
+            config(),
+            0,
+            text,
+            &edit,
+        );
+    }
+}
+
+#[test]
+fn horizontal_spacing_respects_argument_and_capture_boundaries() {
+    // Splitting the first word can give an expl3 command a bare argument.
+    let text = "\\ExplSyntaxOn\n\\foo:N alphabet another word\n";
+    let at = text.find("alphabet").unwrap() + 1;
+    assert!(
+        reparse_once(
+            text,
+            &Edit {
+                range: at..at,
+                insert: " ".into()
+            }
+        )
+        .is_none()
+    );
+
+    // An unpaired short-verb delimiter can appear in the tree as its own WORD.
+    let text = "\\MakeShortVerb{\\z}\n\nleft alpha z right end\n";
+    let at = text.find(" z right").unwrap();
+    assert!(
+        reparse_once(
+            text,
+            &Edit {
+                range: at..at + 1,
+                insert: String::new()
+            }
+        )
+        .is_none()
+    );
+}
+
+#[test]
 fn math_word_edits_use_the_cheapest_proved_tier() {
     let cases = [
         ("$alphabet$\n", 4..4, "z"),

@@ -4,5 +4,6 @@ latexindent	word-deleting	spliced=28074/44485	token=28010	verbatim=64	math=0	reg
 latexindent	protected-typing	spliced=2000/2080	token=0	verbatim=2000	math=0	region=0	files=282
 latexindent	math-word-typing	spliced=2020/4785	token=2020	verbatim=0	math=0	region=0	files=383
 latexindent	math-shape-typing	spliced=3490/3975	token=0	verbatim=0	math=3490	region=0	files=441
-latexindent	hazard-single	spliced=19016/83344	token=17258	verbatim=882	math=876	region=0	files=5209
-latexindent	hazard-chain	spliced=843/26045	token=680	verbatim=100	math=63	region=0	files=5209
+latexindent	hazard-single	spliced=19282/83344	token=17258	verbatim=882	math=876	region=266	files=5209
+latexindent	hazard-chain	spliced=880/26045	token=680	verbatim=100	math=63	region=37	files=5209
+latexindent	prose-spacing	spliced=4427/18650	token=0	verbatim=0	math=0	region=4427	files=3417

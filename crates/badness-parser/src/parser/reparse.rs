@@ -28,9 +28,9 @@
 //!   with its delimiters and requires that to reproduce the tree's own tokens;
 //! - the math tier reparses the outermost enclosing delimiter-bearing math node,
 //!   after the token tier declines a change to the virtual-atom partition;
-//! - the region tier re-runs the *ordinary* parser over a substring and splices the
-//!   resulting children under `ROOT`, using neighbour-sized boundary parses purely
-//!   as proofs that the substring is decoupled from its context.
+//! - the region tier relexes horizontal spacing edits inside prose, or reruns
+//!   the ordinary parser over paragraphs proven to be independent of their
+//!   surroundings, and splices the result in place.
 //!
 //! This avoids checkpointing lexer state, prescan indices, or forward shape-gate
 //! scans. The math and region tiers decline edits whose effects may escape their
@@ -55,8 +55,8 @@ pub use crate::parser::edit::{Edit, apply_edits, diff_edit, try_apply_edits};
 /// assert the tier a scenario reaches -- a grammar change that silently downgrades
 /// one should fail loudly rather than quietly show up as a slower number.
 ///
-/// Ordered cheapest-first, so a chain can report the most expensive tier any of its
-/// steps needed with `max`.
+/// Ordered from leaf splices to larger fragment parses so chains can summarize
+/// their edits with `max`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ReparseTier {
     /// One leaf token was relexed in isolation and spliced in place.
@@ -67,7 +67,7 @@ pub enum ReparseTier {
     /// A delimiter-bearing inline, display, or environment math fragment was
     /// reparsed and spliced in place.
     Math,
-    /// A run of top-level children was reparsed and spliced under `ROOT`.
+    /// A span of prose was relexed or reparsed and spliced in place.
     Region,
 }
 
@@ -202,10 +202,12 @@ pub fn reparse_edits(base: &ReparseBase<'_>, edits: &[Edit], new_text: &str) -> 
     })
 }
 
-/// Try the tiers in increasing order of cost. Route every result through
-/// [`finish`] to check the length and verify equivalence in debug builds.
+/// Try the bounded word-spacing proof before tier lookups that can scan wide
+/// nodes. It only admits changes in the number of prose leaves. Route every
+/// result through [`finish`] to check length and debug equivalence.
 fn reparse_one(base: &ReparseBase<'_>, edit: &Edit, new_text: &str) -> Option<Reparsed> {
-    token::reparse_token(base, edit, new_text)
+    region::reparse_word_spacing(base, edit, new_text)
+        .or_else(|| token::reparse_token(base, edit, new_text))
         .or_else(|| protected::reparse_protected(base, edit, new_text))
         .or_else(|| math::reparse_math(base, edit, new_text))
         .or_else(|| region::reparse_region(base, edit, new_text))
@@ -393,7 +395,7 @@ mod tests {
     }
 
     #[test]
-    fn tiers_order_cheapest_first() {
+    fn tiers_order_leaf_splices_before_fragments() {
         assert!(ReparseTier::Token < ReparseTier::Verbatim);
         assert!(ReparseTier::Verbatim < ReparseTier::Math);
         assert!(ReparseTier::Math < ReparseTier::Region);

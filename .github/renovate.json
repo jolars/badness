@@ -20,6 +20,12 @@
       "groupName": "Cargo dependencies"
     },
     {
+      "description": "Keep the texlab parser and syntax crates on the same revision.",
+      "matchManagers": ["cargo"],
+      "matchDepNames": ["texlab-parser", "texlab-syntax"],
+      "groupName": "texlab crates"
+    },
+    {
       "matchManagers": ["cargo"],
       "matchFileNames": ["docs/doc-utils/Cargo.toml"],
       "matchUpdateTypes": ["minor", "patch"],

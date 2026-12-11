@@ -193,7 +193,7 @@ dependencies = [
  "serde",
  "serde_json",
  "smol_str",
- "syntax 0.0.0 (git+https://github.com/latex-lsp/texlab?rev=a2645eb6f98752f8807320e8f049b2acc68ede1d)",
+ "syntax",
  "tempfile",
 ]
 
@@ -535,15 +535,6 @@ dependencies = [
 name = "distro"
 version = "0.0.0"
 source = "git+https://github.com/latex-lsp/texlab?rev=a2645eb6f98752f8807320e8f049b2acc68ede1d#a2645eb6f98752f8807320e8f049b2acc68ede1d"
-dependencies = [
- "anyhow",
- "rustc-hash 2.1.3",
-]
-
-[[package]]
-name = "distro"
-version = "0.0.0"
-source = "git+https://github.com/latex-lsp/texlab?rev=adc91ff8a3b56ba4b72c489db33f32cfbb8b2c5c#adc91ff8a3b56ba4b72c489db33f32cfbb8b2c5c"
 dependencies = [
  "anyhow",
  "rustc-hash 2.1.3",
@@ -1102,9 +1093,9 @@ dependencies = [
 [[package]]
 name = "parser"
 version = "0.0.0"
-source = "git+https://github.com/latex-lsp/texlab?rev=adc91ff8a3b56ba4b72c489db33f32cfbb8b2c5c#adc91ff8a3b56ba4b72c489db33f32cfbb8b2c5c"
+source = "git+https://github.com/latex-lsp/texlab?rev=a2645eb6f98752f8807320e8f049b2acc68ede1d#a2645eb6f98752f8807320e8f049b2acc68ede1d"
 dependencies = [
- "distro 0.0.0 (git+https://github.com/latex-lsp/texlab?rev=adc91ff8a3b56ba4b72c489db33f32cfbb8b2c5c)",
+ "distro",
  "log",
  "logos",
  "once_cell",
@@ -1113,7 +1104,7 @@ dependencies = [
  "rowan 0.16.1",
  "rustc-hash 2.1.3",
  "shellexpand",
- "syntax 0.0.0 (git+https://github.com/latex-lsp/texlab?rev=adc91ff8a3b56ba4b72c489db33f32cfbb8b2c5c)",
+ "syntax",
  "tempfile",
  "versions",
 ]
@@ -1741,22 +1732,11 @@ name = "syntax"
 version = "0.0.0"
 source = "git+https://github.com/latex-lsp/texlab?rev=a2645eb6f98752f8807320e8f049b2acc68ede1d#a2645eb6f98752f8807320e8f049b2acc68ede1d"
 dependencies = [
- "distro 0.0.0 (git+https://github.com/latex-lsp/texlab?rev=a2645eb6f98752f8807320e8f049b2acc68ede1d)",
+ "distro",
  "itertools",
  "rowan 0.16.1",
  "rustc-hash 2.1.3",
  "serde",
-]
-
-[[package]]
-name = "syntax"
-version = "0.0.0"
-source = "git+https://github.com/latex-lsp/texlab?rev=adc91ff8a3b56ba4b72c489db33f32cfbb8b2c5c#adc91ff8a3b56ba4b72c489db33f32cfbb8b2c5c"
-dependencies = [
- "distro 0.0.0 (git+https://github.com/latex-lsp/texlab?rev=adc91ff8a3b56ba4b72c489db33f32cfbb8b2c5c)",
- "itertools",
- "rowan 0.16.1",
- "rustc-hash 2.1.3",
 ]
 
 [[package]]

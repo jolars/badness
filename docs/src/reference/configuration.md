@@ -110,6 +110,26 @@ Spaces per indent step. Must be between 1 and 1000.
 indent-width = 4
 ```
 
+### `skip-environments`
+
+Preserve the source layout of every LaTeX environment in this list, including
+its opening and closing commands and any nested content. Use exact,
+case-sensitive names as they appear in `\begin{…}`. Include the `*` if you want
+to match a starred name.
+
+This applies to CLI and editor formatting. Badness still parses and lints these
+environments, and label navigation works as usual. The document's
+[`line-ending`](#line-ending) setting still applies.
+
+**Default value**: `[]`
+
+**Type**: array of strings
+
+```toml
+[format]
+skip-environments = ["IEEEeqnarray", "align*"]
+```
+
 ### `item-indent`
 
 How continuation lines in list items are indented relative to the `\item`

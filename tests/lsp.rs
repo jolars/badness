@@ -2081,6 +2081,72 @@ fn formatting_honors_prose_wrap_and_its_line_width() {
 }
 
 #[test]
+fn skip_environments_preserves_editor_layout_and_label_navigation() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("badness.toml"),
+        "[format]\nskip-environments = ['align']\n[lint]\nselect = ['undefined-ref']\n",
+    )
+    .unwrap();
+    let path = dir.path().join("main.tex");
+    let uri = path_to_file_uri(&path);
+    let protected =
+        "\\begin{align}\n  a &=b     \\label{eq:kept} \\\\\n c  &=\\ref{missing}\n\\end{align}";
+    let doc = format!(
+        "\\documentclass{{article}}\n\\usepackage{{amsmath}}\n\\begin{{document}}\n{protected}\n\nSee     \\ref{{eq:kept}}.\n\\end{{document}}\n"
+    );
+    std::fs::write(path, &doc).unwrap();
+    let (client, thread) = start_server(None);
+    did_open(&client, &uri, 1, &doc);
+    let diags = recv_diagnostics(&client);
+    assert!(diags.diagnostics.iter().any(|diag| {
+        diag.code == Some(NumberOrString::String("undefined-ref".to_owned()))
+            && diag.range.start.line == 5
+    }));
+
+    let edit = one_formatting_edit(&client, &uri, 2);
+    assert!(edit.new_text.contains(protected), "{}", edit.new_text);
+    assert!(edit.new_text.contains("See \\ref{eq:kept}."));
+
+    let range = Range::new(Position::new(4, 2), Position::new(4, 3));
+    send_request(
+        &client,
+        3,
+        "textDocument/rangeFormatting",
+        serde_json::to_value(DocumentRangeFormattingParams {
+            text_document: TextDocumentIdentifier { uri: uri.clone() },
+            range,
+            options: FormattingOptions {
+                tab_size: 2,
+                insert_spaces: true,
+                ..Default::default()
+            },
+            work_done_progress_params: Default::default(),
+        })
+        .unwrap(),
+    );
+    let resp = recv_response(&client);
+    assert_eq!(resp.id, RequestId::from(3));
+    assert_eq!(resp.result().unwrap(), serde_json::json!([]));
+
+    send_request(
+        &client,
+        4,
+        "textDocument/onTypeFormatting",
+        on_type_params(&uri, Position::new(6, 11)),
+    );
+    let resp = recv_response(&client);
+    assert_eq!(resp.id, RequestId::from(4));
+    assert_eq!(resp.result().unwrap(), serde_json::json!([]));
+
+    let locations = definition(&client, 5, &uri, Position::new(8, 14));
+    assert_eq!(locations.len(), 1);
+    assert_eq!(locations[0].uri, uri);
+    assert_eq!(locations[0].range.start.line, 4);
+    shutdown(&client, thread);
+}
+
+#[test]
 fn formatting_reloads_changed_config_without_watcher_support() {
     // Neovim advertises no dynamic watched-file registration. A config edit must
     // therefore become visible on the next request without relying on a

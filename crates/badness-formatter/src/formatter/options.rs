@@ -17,6 +17,8 @@ pub struct LatexFormatOptions<'a> {
     pub lex_config: LexConfig,
     /// Language and abbreviations for sentence-based wrapping.
     pub sentence: SentenceOptions<'a>,
+    /// Exact environment names whose source layout is preserved.
+    pub skip_environments: &'a [String],
     /// Project declarations used for parsing and layout. With an already
     /// parsed tree, use the same declarations that were passed to the parser.
     pub declarations: Option<&'a ResolvedDeclarations>,

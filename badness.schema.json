@@ -287,6 +287,14 @@
           ],
           "description": "Overrides for prose paragraphs and prose arguments."
         },
+        "skip-environments": {
+          "default": [],
+          "description": "Exact LaTeX environment names whose source layout the formatter preserves.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "wrap": {
           "anyOf": [
             {

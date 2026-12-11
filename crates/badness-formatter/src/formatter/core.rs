@@ -5,7 +5,9 @@ use std::cell::{OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::iter::Peekable;
 
-use rowan::{Direction, GreenNodeData, GreenTokenData, Language, NodeOrToken, TextRange, TextSize};
+use rowan::{
+    Direction, GreenNodeData, GreenTokenData, Language, NodeOrToken, TextRange, TextSize, WalkEvent,
+};
 
 use super::colspec::{self, ColAlign};
 use crate::ast::{AstNode, Begin, Command, Environment, Group, command_name};
@@ -362,8 +364,6 @@ fn format_node_range_with_options(
     options: LatexFormatOptions<'_>,
 ) -> Result<String, FormatError> {
     let mut formatted = format_root(root, options, Some(range))?;
-    let trimmed_len = formatted.trim_end_matches([' ', '\t', '\n', '\r']).len();
-    formatted.truncate(trimmed_len);
     // Detected from the whole document, not the fragment: the replacement has to
     // match the endings of the text it splices into, and a block that happens to
     // hold no line break of its own would otherwise answer `Lf`.
@@ -458,6 +458,31 @@ fn document_facts(root: &SyntaxNode) -> Result<DocumentFacts, FormatError> {
     Ok(facts)
 }
 
+fn skipped_environment_ranges(root: &SyntaxNode, names: &[String]) -> Vec<TextRange> {
+    if names.is_empty() {
+        return Vec::new();
+    }
+    let names: HashSet<&str> = names.iter().map(String::as_str).collect();
+    let mut ranges = Vec::new();
+    let mut walk = root.preorder();
+    while let Some(event) = walk.next() {
+        let WalkEvent::Enter(node) = event else {
+            continue;
+        };
+        let Some(environment) = Environment::cast(node) else {
+            continue;
+        };
+        let name = environment
+            .begin()
+            .and_then(|begin| begin.name_group()?.text());
+        if name.is_some_and(|name| names.contains(name.as_str())) {
+            ranges.push(environment.syntax().text_range());
+            walk.skip_subtree();
+        }
+    }
+    ranges
+}
+
 fn format_root(
     root: &SyntaxNode,
     options: LatexFormatOptions<'_>,
@@ -487,14 +512,26 @@ fn format_root(
     } else {
         Vec::new()
     };
-    // The spans the author turned layout off over, resolved from this file's own
-    // comment directives (see [`crate::directives`]). A pure function of the
-    // tree, held by value for the whole lowering like `regions`. Empty for the
-    // overwhelming majority of documents, in which case every query is free.
-    let suppressed = if facts.has_comment_directive || facts.is_dtx {
+    let directives = if facts.has_comment_directive || facts.is_dtx {
         directives::Suppressions::build(root)
     } else {
         directives::Suppressions::default()
+    };
+    let mut skipped = skipped_environment_ranges(root, options.skip_environments);
+    let suppressed = if skipped.is_empty() {
+        directives.format_ranges()
+    } else {
+        skipped.extend_from_slice(directives.format_ranges());
+        skipped.sort_unstable_by_key(|range| range.start());
+        skipped.dedup_by(|later, earlier| {
+            if later.start() <= earlier.end() {
+                *earlier = earlier.cover(*later);
+                true
+            } else {
+                false
+            }
+        });
+        &skipped
     };
     // The sentence-boundary profile for the sentence-based wrap modes,
     // resolved from the run's [`SentenceOptions`]. `Copy`, borrowing the merged
@@ -541,7 +578,7 @@ fn format_root(
         .stable_wrap_target(),
         signatures: Signatures::new(&user),
         expl3_regions: &regions,
-        suppressed: suppressed.format_ranges(),
+        suppressed,
         profile,
         dtx_reflow_cache: &dtx_reflow_cache,
         algorithm2e_cache: &algorithm2e_cache,
@@ -559,12 +596,25 @@ fn format_root(
         line_width: code_width,
         ..style
     });
-    if let Some(range) = range
-        && root.kind() == SyntaxKind::ROOT
-    {
-        return Ok(format_range(root, range, cx, &printer));
+    let mut formatted = match range {
+        Some(range) if root.kind() == SyntaxKind::ROOT => {
+            // A selection inside `document` can expand to just part of its body.
+            // Keep the entire selected span when the environment is protected.
+            if cx.suppressed(range) {
+                return Ok(root
+                    .text()
+                    .slice(range - root.text_range().start())
+                    .to_string());
+            }
+            format_range(root, range, cx, &printer)
+        }
+        _ => printer.print(&lower_node(root, cx)),
+    };
+    if range.is_some() {
+        let trimmed_len = formatted.trim_end_matches([' ', '\t', '\n', '\r']).len();
+        formatted.truncate(trimmed_len);
     }
-    Ok(printer.print(&lower_node(root, cx)))
+    Ok(formatted)
 }
 
 fn format_range(
@@ -971,11 +1021,8 @@ struct LowerCtx<'a> {
     /// itself - regardless of [`WrapMode`]. Borrowed from a `Vec` owned by
     /// [`format_root`], exactly like `signatures`.
     expl3_regions: &'a [TextRange],
-    /// Sorted, non-overlapping byte ranges the author turned layout off over
-    /// (`% badness-format off`/`skip`/`skip-file` and the combined `% badness`
-    /// family - see [`crate::directives`]). Content overlapping one of these is
-    /// reproduced byte-for-byte instead of laid out. Borrowed from a `Vec` owned
-    /// by [`format_root`], exactly like `expl3_regions`.
+    /// Sorted, non-overlapping byte ranges protected by comment directives or
+    /// the configured environment list. Borrowed from [`format_root`].
     suppressed: &'a [TextRange],
     /// The sentence-boundary profile (built-in language plus user no-break
     /// abbreviations) for sentence-based wrap modes.
@@ -1097,11 +1144,12 @@ impl<'a> LowerCtx<'a> {
             .any(|r| r.start() < range.end() && range.start() < r.end())
     }
 
-    /// Suppress formatting only for ranges entirely inside a directive span.
-    /// Directives can start inside a construct. Requiring containment lets ancestors
-    /// such as the `document` environment still format their unsuppressed children.
+    /// Requiring containment lets ancestors still format their unsuppressed children.
     fn suppressed(self, range: TextRange) -> bool {
-        self.suppressed.iter().any(|r| r.contains_range(range))
+        let index = self
+            .suppressed
+            .partition_point(|r| r.start() <= range.start());
+        index != 0 && self.suppressed[index - 1].contains_range(range)
     }
 }
 
@@ -1676,6 +1724,8 @@ fn dtx_doc_region(node: &SyntaxNode, cx: LowerCtx<'_>) -> bool {
         || cx.in_dtx_doc_region
         || node.kind() != SyntaxKind::ENVIRONMENT
         || has_verbatim_body(node)
+        // Protected source carries its physical margins already.
+        || cx.suppressed.iter().any(|range| ranges_overlap(*range, node.text_range()))
         // Ambiguous dollar paragraphs carry their physical margins verbatim.
         || node.descendants().any(|child| {
             ambiguous_display_dollars(&child, |at| cx.in_expl3_region(at)).is_some()

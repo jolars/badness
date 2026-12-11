@@ -96,8 +96,8 @@ use crate::file_discovery::{
 };
 use crate::formatter::sentence::{SentenceLanguage, resolve_owned};
 use crate::formatter::{
-    FormatOptions, FormatStyle, SentenceOptions, declared_scope, format_node_selection,
-    format_node_with_signatures_sentence, format_with_declarations_sentence,
+    FormatOptions, FormatStyle, LatexFormatOptions, SentenceOptions,
+    format_node_selection_with_options, format_node_with_options, format_with_options,
 };
 use crate::incremental::{
     Analysis, IncrementalDatabase, IncrementalDb, SourceFile, file_cite_facts, normalize_path,
@@ -379,10 +379,30 @@ impl EditorSettings {
     }
 }
 
+/// Formatting settings owned by a request and borrowed by the formatter.
+#[derive(Debug, Clone, Default)]
+struct FormatSettings {
+    layout: FormatOptions,
+    sentence_lang: SentenceLanguage,
+    sentence_no_break: Vec<String>,
+    skip_environments: Arc<[String]>,
+}
+
+impl FormatSettings {
+    fn latex_options(&self, kind: FileKind) -> LatexFormatOptions<'_> {
+        let mut options = LatexFormatOptions::new(self.layout);
+        options.lex_config = kind.lex_config();
+        options.sentence =
+            SentenceOptions::from_resolved(self.sentence_lang, &self.sentence_no_break);
+        options.skip_environments = &self.skip_environments;
+        options
+    }
+}
+
 /// A document's resolved formatter and lint settings, cached by anchor directory.
 #[derive(Debug, Clone)]
 struct ResolvedSettings {
-    style: FormatOptions,
+    format: FormatSettings,
     /// Use the request's tab size when no project config or explicit indent width applies.
     use_request_tab_size: bool,
     /// The `[lint]` rule selection (the default-enabled rules when
@@ -392,11 +412,6 @@ struct ResolvedSettings {
     /// exclude-nothing [`ExcludeFilter::none`] when no config governs (editor
     /// fallback) -- preserving the unfiltered walk that path always did.
     exclude: ExcludeFilter,
-    sentence_lang: SentenceLanguage,
-    /// The merged, normalized user no-break abbreviations from
-    /// `[format.no-break-abbreviations]`. Held owned so a worker job can borrow it
-    /// when building a [`SentenceOptions`] at format time.
-    sentence_no_break: Vec<String>,
     /// The `[build]` settings locating the compiler's `.aux` artifacts. Consumed
     /// only by label hover and document symbols (resolved numbers), never the
     /// formatter -- so it cannot affect `badness format` output.
@@ -570,14 +585,17 @@ impl ResolvedSettings {
                 &config.format.no_break_abbreviations,
             );
             Self {
-                style,
+                format: FormatSettings {
+                    layout: style,
+                    sentence_lang,
+                    sentence_no_break,
+                    skip_environments: config.format.skip_environments.clone().into(),
+                },
                 use_request_tab_size: !project
                     && config.format.indent_width.is_none()
                     && editor.indent_width.is_none(),
                 lint: config.lint.clone(),
                 exclude: ExcludeFilter::none(),
-                sentence_lang,
-                sentence_no_break,
                 build: config.build.clone(),
                 declarations: Arc::new(config.resolved_declarations()),
             }
@@ -590,12 +608,13 @@ impl ResolvedSettings {
     /// configured wrap, the default-enabled rule set, and no exclude filter.
     fn from_editor(editor: &EditorSettings) -> Self {
         Self {
-            style: editor.to_format_style().into(),
+            format: FormatSettings {
+                layout: editor.to_format_style().into(),
+                ..FormatSettings::default()
+            },
             use_request_tab_size: editor.indent_width.is_none(),
             lint: LintConfig::default(),
             exclude: ExcludeFilter::none(),
-            sentence_lang: SentenceLanguage::default(),
-            sentence_no_break: Vec::new(),
             build: BuildConfig::default(),
             declarations: Arc::new(ResolvedDeclarations::default()),
         }
@@ -603,12 +622,11 @@ impl ResolvedSettings {
 
     /// Apply request options after resolving widths so all formatting handlers
     /// honor the same precedence.
-    fn format_style(&self, options: &FormattingOptions) -> FormatOptions {
-        let mut style = self.style;
+    fn into_format_settings(mut self, options: &FormattingOptions) -> FormatSettings {
         if self.use_request_tab_size && options.tab_size > 0 {
-            style.style.indent_width = options.tab_size as usize;
+            self.format.layout.style.indent_width = options.tab_size as usize;
         }
-        style
+        self.format
     }
 
     /// Unknown rule IDs are ignored by editor diagnostics.
@@ -653,7 +671,7 @@ impl GlobalState {
                 if let (Some(sender), Some(path), Some(warning)) = (
                     &self.config_log,
                     source.path(),
-                    crate::config::prose_line_width_warning(resolved.style),
+                    crate::config::prose_line_width_warning(resolved.format.layout),
                 ) {
                     let params = lsp_types::LogMessageParams {
                         typ: lsp_types::MessageType::WARNING,
@@ -853,12 +871,8 @@ enum WorkerJob {
         id: RequestId,
         path: PathBuf,
         text: Arc<TextBuffer>,
-        style: FormatOptions,
+        settings: FormatSettings,
         kind: FileKind,
-        /// The sentence segmentation language and merged no-break abbreviations,
-        /// resolved from the document's config (see [`ResolvedSettings`]).
-        sentence_lang: SentenceLanguage,
-        sentence_no_break: Vec<String>,
     },
     /// A range-formatting request: like [`WorkerJob::Format`] but bounded to the
     /// editor selection (expanded to whole document-level blocks on the read pool).
@@ -866,21 +880,17 @@ enum WorkerJob {
         id: RequestId,
         path: PathBuf,
         text: Arc<TextBuffer>,
-        style: FormatOptions,
+        settings: FormatSettings,
         kind: FileKind,
         range: Range,
-        sentence_lang: SentenceLanguage,
-        sentence_no_break: Vec<String>,
     },
     OnTypeFormat {
         id: RequestId,
         path: PathBuf,
         text: Arc<TextBuffer>,
-        style: FormatOptions,
+        settings: FormatSettings,
         kind: FileKind,
         position: Position,
-        sentence_lang: SentenceLanguage,
-        sentence_no_break: Vec<String>,
     },
     Symbols {
         id: RequestId,
@@ -1704,7 +1714,7 @@ fn on_formatting(
         return;
     }
     let resolved = state.resolve_settings(&uri);
-    let style = resolved.format_style(&params.options);
+    let settings = resolved.into_format_settings(&params.options);
     let path = uri_to_path(&uri);
     let kind = file_kind_for(&path);
     let text = state.documents[&uri].text.clone();
@@ -1712,10 +1722,8 @@ fn on_formatting(
         id,
         path,
         text,
-        style,
+        settings,
         kind,
-        sentence_lang: resolved.sentence_lang,
-        sentence_no_break: resolved.sentence_no_break,
     });
 }
 
@@ -1748,7 +1756,7 @@ fn on_range_formatting(
         return;
     }
     let resolved = state.resolve_settings(&uri);
-    let style = resolved.format_style(&params.options);
+    let settings = resolved.into_format_settings(&params.options);
     let path = uri_to_path(&uri);
     let kind = file_kind_for(&path);
     let text = state.documents[&uri].text.clone();
@@ -1756,11 +1764,9 @@ fn on_range_formatting(
         id,
         path,
         text,
-        style,
+        settings,
         kind,
         range: params.range,
-        sentence_lang: resolved.sentence_lang,
-        sentence_no_break: resolved.sentence_no_break,
     });
 }
 
@@ -1797,7 +1803,7 @@ fn on_type_formatting(
         return;
     }
     let resolved = state.resolve_settings(&uri);
-    let style = resolved.format_style(&params.options);
+    let settings = resolved.into_format_settings(&params.options);
     let path = uri_to_path(&uri);
     let kind = file_kind_for(&path);
     let text = state.documents[&uri].text.clone();
@@ -1805,11 +1811,9 @@ fn on_type_formatting(
         id,
         path,
         text,
-        style,
+        settings,
         kind,
         position: params.text_document_position.position,
-        sentence_lang: resolved.sentence_lang,
-        sentence_no_break: resolved.sentence_no_break,
     });
 }
 
@@ -3157,36 +3161,43 @@ impl Worker {
                 id,
                 path,
                 text,
-                style,
+                settings,
                 kind,
-                sentence_lang,
-                sentence_no_break,
             } => {
                 let snapshot = self.db.snapshot_for(&path);
                 let out_tx = self.out_tx.clone();
                 self.read_spawner.spawn(move || {
-                    let sentence =
-                        SentenceOptions::from_resolved(sentence_lang, &sentence_no_break);
-                    run_format(&snapshot, id, &path, &text, style, kind, sentence, &out_tx)
+                    run_format(
+                        &snapshot,
+                        id,
+                        &path,
+                        &text,
+                        kind,
+                        settings.latex_options(kind),
+                        &out_tx,
+                    )
                 });
             }
             WorkerJob::RangeFormat {
                 id,
                 path,
                 text,
-                style,
+                settings,
                 kind,
                 range,
-                sentence_lang,
-                sentence_no_break,
             } => {
                 let snapshot = self.db.snapshot_for(&path);
                 let out_tx = self.out_tx.clone();
                 self.read_spawner.spawn(move || {
-                    let sentence =
-                        SentenceOptions::from_resolved(sentence_lang, &sentence_no_break);
                     run_range_format(
-                        &snapshot, id, &path, &text, style, kind, range, sentence, &out_tx,
+                        &snapshot,
+                        id,
+                        &path,
+                        &text,
+                        kind,
+                        range,
+                        settings.latex_options(kind),
+                        &out_tx,
                     )
                 });
             }
@@ -3194,19 +3205,22 @@ impl Worker {
                 id,
                 path,
                 text,
-                style,
+                settings,
                 kind,
                 position,
-                sentence_lang,
-                sentence_no_break,
             } => {
                 let snapshot = self.db.snapshot_for(&path);
                 let out_tx = self.out_tx.clone();
                 self.read_spawner.spawn(move || {
-                    let sentence =
-                        SentenceOptions::from_resolved(sentence_lang, &sentence_no_break);
                     run_on_type_format(
-                        &snapshot, id, &path, &text, style, kind, position, sentence, &out_tx,
+                        &snapshot,
+                        id,
+                        &path,
+                        &text,
+                        kind,
+                        position,
+                        settings.latex_options(kind),
+                        &out_tx,
                     )
                 });
             }
@@ -4207,18 +4221,16 @@ fn result_id_for(items: &[Diagnostic]) -> String {
 /// (`salsa::Cancelled`), a stale snapshot (`!text_is_current`), or a cache miss,
 /// recompute from the captured `text` via [`format_with_style`] (which itself
 /// guards parse errors) so the client always gets a correct response.
-#[allow(clippy::too_many_arguments)]
 fn run_format(
     snapshot: &Analysis,
     id: RequestId,
     path: &Path,
     text: &TextBuffer,
-    style: FormatOptions,
     kind: FileKind,
-    sentence: SentenceOptions<'_>,
+    options: LatexFormatOptions<'_>,
     out_tx: &WorkerSender,
 ) {
-    let result = match compute_format(snapshot, path, text, style, kind, sentence) {
+    let result = match compute_format(snapshot, path, text, kind, options) {
         Some(edit) => serde_json::to_value(vec![edit]).unwrap_or(serde_json::Value::Null),
         None => serde_json::Value::Null,
     };
@@ -4232,9 +4244,8 @@ fn compute_format(
     snapshot: &Analysis,
     path: &Path,
     text: &TextBuffer,
-    style: FormatOptions,
     kind: FileKind,
-    sentence: SentenceOptions<'_>,
+    options: LatexFormatOptions<'_>,
 ) -> Option<TextEdit> {
     // `Some(Some(s))` = formatted; `Some(None)` = clean refusal (parse/format
     // error); `None` = cache miss / stale snapshot (fall back to the captured text).
@@ -4258,15 +4269,16 @@ fn compute_format(
                 // flavor. The merged signature scope folds in the file's loaded
                 // local packages (those tracked as project members).
                 let root = snapshot.parsed_tree(file);
-                let sigs = snapshot.scope_signatures(file);
-                Some(format_node_with_signatures_sentence(&root, style, sigs, sentence).ok())
+                let mut options = options;
+                options.signatures = Some(snapshot.scope_signatures(file));
+                Some(format_node_with_options(&root, options).ok())
             }
             FileKind::Bib => {
                 if !snapshot.bib_parse_diagnostics(file).is_empty() {
                     return Some(None);
                 }
                 let root = snapshot.parsed_bib_tree(file);
-                Some(bib_format_node(&root, style.style).ok())
+                Some(bib_format_node(&root, options.layout.style).ok())
             }
         }
     }));
@@ -4279,15 +4291,12 @@ fn compute_format(
             | FileKind::Sty
             | FileKind::Cls
             | FileKind::Dtx
-            | FileKind::Ins => format_with_declarations_sentence(
-                text,
-                style,
-                kind.lex_config(),
-                sentence,
-                snapshot.buffer_declarations(path),
-            )
-            .ok(),
-            FileKind::Bib => bib_format_with_style(text, style.style).ok(),
+            | FileKind::Ins => {
+                let mut options = options;
+                options.declarations = Some(snapshot.buffer_declarations(path));
+                format_with_options(text, options).ok()
+            }
+            FileKind::Bib => bib_format_with_style(text, options.layout.style).ok(),
         },
     }?;
 
@@ -4314,13 +4323,12 @@ fn run_range_format(
     id: RequestId,
     path: &Path,
     text: &TextBuffer,
-    style: FormatOptions,
     kind: FileKind,
     range: Range,
-    sentence: SentenceOptions<'_>,
+    options: LatexFormatOptions<'_>,
     out_tx: &WorkerSender,
 ) {
-    let result = match compute_range_format(snapshot, path, text, style, kind, range, sentence) {
+    let result = match compute_range_format(snapshot, path, text, kind, range, options) {
         Some(edits) => serde_json::to_value(edits).unwrap_or(serde_json::Value::Null),
         None => serde_json::Value::Null,
     };
@@ -4334,15 +4342,13 @@ fn run_range_format(
 /// The formatter expands the selection to document blocks and returns their
 /// replacement. Diffing that replacement against the original slice produces
 /// minimal edits. Shares [`compute_format`]'s salsa fast-path and reparse fallback.
-#[allow(clippy::too_many_arguments)]
 fn compute_range_format(
     snapshot: &Analysis,
     path: &Path,
     text: &TextBuffer,
-    style: FormatOptions,
     kind: FileKind,
     sel_range: Range,
-    sentence: SentenceOptions<'_>,
+    options: LatexFormatOptions<'_>,
 ) -> Option<Vec<TextEdit>> {
     // Range formatting is LaTeX-only for now; bib falls back to no edits.
     match kind {
@@ -4376,10 +4382,9 @@ fn compute_range_format(
             return Some(None);
         }
         let root = snapshot.parsed_tree(file);
-        let sigs = snapshot.scope_signatures(file);
-        Some(Some(range_edits_for_root(
-            &root, text, &idx, sel, style, sigs, sentence,
-        )))
+        let mut options = options;
+        options.signatures = Some(snapshot.scope_signatures(file));
+        Some(Some(range_edits_for_root(&root, text, &idx, sel, options)))
     }));
 
     match cached {
@@ -4387,19 +4392,13 @@ fn compute_range_format(
         Ok(Some(None)) => None,
         Ok(None) | Err(_) => {
             let declared = snapshot.buffer_declarations(path);
-            let parsed = parse_with_declarations(text, kind.lex_config(), declared);
+            let parsed = parse_with_declarations(text, options.lex_config, declared);
             if !parsed.errors.is_empty() {
                 return None;
             }
-            range_edits_for_root(
-                &parsed.syntax(),
-                text,
-                &idx,
-                sel,
-                style,
-                &declared_scope(declared),
-                sentence,
-            )
+            let mut options = options;
+            options.declarations = Some(declared);
+            range_edits_for_root(&parsed.syntax(), text, &idx, sel, options)
         }
     }
 }
@@ -4408,17 +4407,14 @@ fn compute_range_format(
 /// result against the original slice into minimal edits. `None` when the selection
 /// touches no block or the formatter refuses; `Some(vec![])` when already
 /// formatted.
-#[allow(clippy::too_many_arguments)]
 fn range_edits_for_root(
     root: &SyntaxNode,
     text: &str,
     idx: &LineIndex,
     sel: TextRange,
-    style: FormatOptions,
-    external: &SignatureDb,
-    sentence: SentenceOptions<'_>,
+    options: LatexFormatOptions<'_>,
 ) -> Option<Vec<TextEdit>> {
-    let replacement = format_node_selection(root, style, external, sel, sentence).ok()??;
+    let replacement = format_node_selection_with_options(root, sel, options).ok()??;
     let base = usize::from(replacement.range.start());
     let end = usize::from(replacement.range.end());
     if replacement.text == text[base..end] {
@@ -4441,14 +4437,12 @@ fn run_on_type_format(
     id: RequestId,
     path: &Path,
     text: &TextBuffer,
-    style: FormatOptions,
     kind: FileKind,
     position: Position,
-    sentence: SentenceOptions<'_>,
+    options: LatexFormatOptions<'_>,
     out_tx: &WorkerSender,
 ) {
-    let result = match compute_on_type_format(snapshot, path, text, style, kind, position, sentence)
-    {
+    let result = match compute_on_type_format(snapshot, path, text, kind, position, options) {
         Some(edits) => serde_json::to_value(edits).unwrap_or(serde_json::Value::Null),
         None => serde_json::Value::Null,
     };
@@ -4465,15 +4459,13 @@ fn run_on_type_format(
 /// and the shared range machinery ([`range_edits_for_root`]) computes the edit
 /// against the containing top-level block. Shares the salsa fast-path / reparse-
 /// fallback shape.
-#[allow(clippy::too_many_arguments)]
 fn compute_on_type_format(
     snapshot: &Analysis,
     path: &Path,
     text: &TextBuffer,
-    style: FormatOptions,
     kind: FileKind,
     position: Position,
-    sentence: SentenceOptions<'_>,
+    options: LatexFormatOptions<'_>,
 ) -> Option<Vec<TextEdit>> {
     match kind {
         FileKind::Tex
@@ -4505,10 +4497,9 @@ fn compute_on_type_format(
         if !closes_multiline_construct(&root, text, off) {
             return Some(Some(Some(Vec::new())));
         }
-        let sigs = snapshot.scope_signatures(file);
-        Some(Some(range_edits_for_root(
-            &root, text, &idx, sel, style, sigs, sentence,
-        )))
+        let mut options = options;
+        options.signatures = Some(snapshot.scope_signatures(file));
+        Some(Some(range_edits_for_root(&root, text, &idx, sel, options)))
     }));
 
     match cached {
@@ -4516,7 +4507,7 @@ fn compute_on_type_format(
         Ok(Some(None)) => None,
         Ok(None) | Err(_) => {
             let declared = snapshot.buffer_declarations(path);
-            let parsed = parse_with_declarations(text, kind.lex_config(), declared);
+            let parsed = parse_with_declarations(text, options.lex_config, declared);
             if !parsed.errors.is_empty() {
                 return None;
             }
@@ -4524,15 +4515,9 @@ fn compute_on_type_format(
             if !closes_multiline_construct(&root, text, off) {
                 return Some(Vec::new());
             }
-            range_edits_for_root(
-                &root,
-                text,
-                &idx,
-                sel,
-                style,
-                &declared_scope(declared),
-                sentence,
-            )
+            let mut options = options;
+            options.declarations = Some(declared);
+            range_edits_for_root(&root, text, &idx, sel, options)
         }
     }
 }
@@ -8226,7 +8211,7 @@ mod tests {
         let uri = file_uri_in(dir.path());
 
         let settings = state.resolve_settings(&uri);
-        assert_eq!(settings.style.prose_wrap, Some(WrapMode::Semantic));
+        assert_eq!(settings.format.layout.prose_wrap, Some(WrapMode::Semantic));
         let Message::Notification(notification) = receiver.try_recv().unwrap() else {
             panic!("expected an LSP log notification");
         };
@@ -8255,8 +8240,8 @@ mod tests {
         });
         let resolved = state.resolve_settings(&file_uri_in(dir.path()));
         assert!(!resolved.use_request_tab_size);
-        assert_eq!(resolved.style.style.line_width, 100);
-        assert_eq!(resolved.style.style.indent_width, 8);
+        assert_eq!(resolved.format.layout.style.line_width, 100);
+        assert_eq!(resolved.format.layout.style.indent_width, 8);
     }
 
     #[test]
@@ -8269,13 +8254,13 @@ mod tests {
         });
         let resolved = state.resolve_settings(&file_uri_in(dir.path()));
         assert!(resolved.use_request_tab_size);
-        assert_eq!(resolved.style.style.line_width, 40);
+        assert_eq!(resolved.format.layout.style.line_width, 40);
         // Unset editor knob keeps the built-in default.
         assert_eq!(
-            resolved.style.style.indent_width,
+            resolved.format.layout.style.indent_width,
             FormatStyle::default().indent_width
         );
-        assert_eq!(resolved.style.style.wrap, WrapMode::Reflow);
+        assert_eq!(resolved.format.layout.style.wrap, WrapMode::Reflow);
     }
 
     #[test]
@@ -8288,7 +8273,7 @@ mod tests {
         .expect("write config");
         let mut state = state_with_editor(EditorSettings::default());
         let resolved = state.resolve_settings(&file_uri_in(dir.path()));
-        assert_eq!(resolved.style.style.wrap, WrapMode::Preserve);
+        assert_eq!(resolved.format.layout.style.wrap, WrapMode::Preserve);
     }
 
     #[test]
@@ -8301,7 +8286,7 @@ mod tests {
         .expect("write config");
         let mut state = state_with_editor(EditorSettings::default());
         let resolved = state.resolve_settings(&file_uri_in(dir.path()));
-        assert_eq!(resolved.style.style.wrap, WrapMode::Stable);
+        assert_eq!(resolved.format.layout.style.wrap, WrapMode::Stable);
     }
 
     #[test]
@@ -8406,13 +8391,22 @@ mod tests {
             ..Default::default()
         });
         let uri = file_uri_in(dir.path());
-        assert_eq!(state.resolve_settings(&uri).style.style.line_width, 40);
+        assert_eq!(
+            state.resolve_settings(&uri).format.layout.style.line_width,
+            40
+        );
         // A later editor change is masked by the cache until it is cleared (the
         // `didChangeConfiguration` handler clears it).
         state.editor_settings.line_width = Some(72);
-        assert_eq!(state.resolve_settings(&uri).style.style.line_width, 40);
+        assert_eq!(
+            state.resolve_settings(&uri).format.layout.style.line_width,
+            40
+        );
         state.config_cache.clear();
-        assert_eq!(state.resolve_settings(&uri).style.style.line_width, 72);
+        assert_eq!(
+            state.resolve_settings(&uri).format.layout.style.line_width,
+            72
+        );
     }
 
     #[test]
@@ -8429,14 +8423,23 @@ mod tests {
         let uri = file_uri_in(&nested);
         let mut state = state_with_editor(EditorSettings::default());
 
-        assert_eq!(state.resolve_settings(&uri).style.style.line_width, 60);
+        assert_eq!(
+            state.resolve_settings(&uri).format.layout.style.line_width,
+            60
+        );
 
         let nearer = nested.join("badness.toml");
         std::fs::write(&nearer, "[format]\nline-width = 40\n").expect("write nearer config");
-        assert_eq!(state.resolve_settings(&uri).style.style.line_width, 40);
+        assert_eq!(
+            state.resolve_settings(&uri).format.layout.style.line_width,
+            40
+        );
 
         std::fs::remove_file(nearer).expect("remove nearer config");
-        assert_eq!(state.resolve_settings(&uri).style.style.line_width, 60);
+        assert_eq!(
+            state.resolve_settings(&uri).format.layout.style.line_width,
+            60
+        );
     }
 
     #[test]
@@ -8454,14 +8457,23 @@ mod tests {
             line_width: Some(40),
             ..Default::default()
         });
-        assert_eq!(state.resolve_settings(&uri).style.style.line_width, 60);
+        assert_eq!(
+            state.resolve_settings(&uri).format.layout.style.line_width,
+            60
+        );
 
         // A worktree's `.git` file stops discovery just like a directory does.
         let boundary = nested.join(".git");
         std::fs::write(&boundary, "gitdir: elsewhere\n").unwrap();
-        assert_eq!(state.resolve_settings(&uri).style.style.line_width, 40);
+        assert_eq!(
+            state.resolve_settings(&uri).format.layout.style.line_width,
+            40
+        );
         std::fs::remove_file(boundary).unwrap();
-        assert_eq!(state.resolve_settings(&uri).style.style.line_width, 60);
+        assert_eq!(
+            state.resolve_settings(&uri).format.layout.style.line_width,
+            60
+        );
     }
 
     #[test]
@@ -8526,7 +8538,10 @@ mod tests {
         std::fs::write(dir.path().join("badness.toml"), "extend = 'shared.toml'\n").unwrap();
         let uri = file_uri_in(dir.path());
         let mut state = state_with_editor(EditorSettings::default());
-        assert_eq!(state.resolve_settings(&uri).style.style.line_width, 40);
+        assert_eq!(
+            state.resolve_settings(&uri).format.layout.style.line_width,
+            40
+        );
 
         let modified = std::fs::metadata(&base).unwrap().modified().unwrap();
         std::fs::write(&base, "[format]\nline-width = 60\n").unwrap();
@@ -8536,7 +8551,10 @@ mod tests {
             .unwrap()
             .set_modified(modified + std::time::Duration::from_secs(2))
             .unwrap();
-        assert_eq!(state.resolve_settings(&uri).style.style.line_width, 60);
+        assert_eq!(
+            state.resolve_settings(&uri).format.layout.style.line_width,
+            60
+        );
     }
 
     #[test]
@@ -8603,11 +8621,17 @@ mod tests {
         symlink(&first, &alias).unwrap();
         let uri = file_uri_in(&alias.join("chapters"));
         let mut state = state_with_editor(EditorSettings::default());
-        assert_eq!(state.resolve_settings(&uri).style.style.line_width, 40);
+        assert_eq!(
+            state.resolve_settings(&uri).format.layout.style.line_width,
+            40
+        );
 
         std::fs::remove_file(&alias).unwrap();
         symlink(&second, &alias).unwrap();
-        assert_eq!(state.resolve_settings(&uri).style.style.line_width, 60);
+        assert_eq!(
+            state.resolve_settings(&uri).format.layout.style.line_width,
+            60
+        );
     }
 
     #[test]
@@ -8632,16 +8656,31 @@ mod tests {
             line_width: Some(30),
             ..Default::default()
         });
-        assert_eq!(state.resolve_settings(&uri).style.style.line_width, 60);
+        assert_eq!(
+            state.resolve_settings(&uri).format.layout.style.line_width,
+            60
+        );
 
         std::fs::write(&config_target, "[format]\nline-width = 40\n").unwrap();
-        assert_eq!(state.resolve_settings(&uri).style.style.line_width, 40);
+        assert_eq!(
+            state.resolve_settings(&uri).format.layout.style.line_width,
+            40
+        );
         std::fs::remove_file(config_target).unwrap();
-        assert_eq!(state.resolve_settings(&uri).style.style.line_width, 60);
+        assert_eq!(
+            state.resolve_settings(&uri).format.layout.style.line_width,
+            60
+        );
         std::fs::create_dir(&git_target).unwrap();
-        assert_eq!(state.resolve_settings(&uri).style.style.line_width, 30);
+        assert_eq!(
+            state.resolve_settings(&uri).format.layout.style.line_width,
+            30
+        );
         std::fs::remove_dir(git_target).unwrap();
-        assert_eq!(state.resolve_settings(&uri).style.style.line_width, 60);
+        assert_eq!(
+            state.resolve_settings(&uri).format.layout.style.line_width,
+            60
+        );
     }
 
     #[test]
@@ -8653,7 +8692,7 @@ mod tests {
         });
         let resolved = state.resolve_settings(&uri("untitled:Untitled-1"));
         assert!(resolved.use_request_tab_size);
-        assert_eq!(resolved.style.style.line_width, 55);
+        assert_eq!(resolved.format.layout.style.line_width, 55);
         // A non-file buffer never joins the anchor-dir cache.
         assert!(state.config_cache.is_empty());
     }

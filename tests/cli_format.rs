@@ -59,6 +59,37 @@ fn format(dir: &Path, args: &[&str]) -> Output {
 }
 
 #[test]
+fn skip_environments_applies_to_stdin_files_and_check() {
+    let dir = repo_dir();
+    std::fs::write(
+        dir.path().join("badness.toml"),
+        "[format]\nskip-environments = ['IEEEeqnarray']\n",
+    )
+    .unwrap();
+    let kept = "\\begin{IEEEeqnarray}{rCl}\na  & =   & b   \n\\end{IEEEeqnarray}\n";
+    let starred = kept.replace("IEEEeqnarray", "IEEEeqnarray*");
+    let input = format!("{kept}\n{starred}\n{kept}\nSome     prose.\n");
+    let path = dir.path().join("doc.tex");
+    std::fs::write(&path, &input).unwrap();
+
+    let stdin = format_stdin(dir.path(), &[], Some(&input));
+    assert!(stdin.status.success(), "{stdin:?}");
+    let expected = String::from_utf8(stdin.stdout).unwrap();
+    assert_eq!(expected.matches(kept).count(), 2, "{expected}");
+    assert!(!expected.contains(&starred), "{expected}");
+    assert!(expected.ends_with("Some prose.\n"), "{expected}");
+
+    let check = format(dir.path(), &["--check", "doc.tex"]);
+    assert_eq!(check.status.code(), Some(1), "{check:?}");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), input);
+    let output = format(dir.path(), &["doc.tex"]);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), expected);
+    let check = format(dir.path(), &["--check", "doc.tex"]);
+    assert!(check.status.success(), "{check:?}");
+}
+
+#[test]
 fn formatting_does_not_create_label_diagnostics() {
     let dir = repo_dir();
     let path = dir.path().join("doc.tex");

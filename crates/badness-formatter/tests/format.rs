@@ -5004,6 +5004,53 @@ const HAND_ALIGNED: &str =
     "\\begin{tabular}{ll}\n  a   &   b \\\\\n  ccc &   d \\\\\n\\end{tabular}\n";
 
 #[test]
+fn skip_environments_preserves_nested_math() {
+    let names = ["aligned".to_owned()];
+    let mut options = LatexFormatOptions::default();
+    options.skip_environments = &names;
+    let protected = "\\begin{aligned}[t]\nx   &=   y \\\\\n   z&=w\n\\end{aligned}";
+    let input = format!("\\begin{{equation}}\na+b+{protected}\n\\end{{equation}}\n");
+    let formatted = format_with_options(&input, options).unwrap();
+    assert!(formatted.contains(protected), "{formatted}");
+    assert!(formatted.contains("+ b"), "{formatted}");
+    check_format_invariants_with(&input, options.lex_config, |text| {
+        format_with_options(text, options)
+    })
+    .unwrap();
+}
+
+#[test]
+fn skip_environments_preserves_a_selection_inside_document() {
+    let names = ["document".to_owned()];
+    let mut options = LatexFormatOptions::default();
+    options.skip_environments = &names;
+    let input = "\\begin{document}\nKeep   this   paragraph.\n\\end{document}\n";
+    let root = parse(input).syntax();
+    let position = TextSize::from(input.find("this").unwrap() as u32);
+    let replacement =
+        format_node_selection_with_options(&root, TextRange::empty(position), options)
+            .unwrap()
+            .unwrap();
+    let start = usize::from(replacement.range.start());
+    let end = usize::from(replacement.range.end());
+    assert_eq!(replacement.text, input[start..end]);
+}
+
+#[test]
+fn skip_environments_preserves_docstrip_margins() {
+    let names = ["quote".to_owned()];
+    let mut options = LatexFormatOptions::default();
+    options.skip_environments = &names;
+    options.lex_config = dtx_config();
+    let protected = "\\begin{quote}\n%      Keep   this   line.\n%  \\end{quote}";
+    let input = format!("% Some    prose.\n%\n% {protected}\n");
+    let formatted = format_with_options(&input, options).unwrap();
+    assert!(formatted.contains(&format!("% {protected}")), "{formatted}");
+    assert!(formatted.starts_with("% Some prose.\n"), "{formatted}");
+    assert_eq!(format_with_options(&formatted, options).unwrap(), formatted);
+}
+
+#[test]
 fn baseline_reformats_the_hand_aligned_table() {
     let out = format(HAND_ALIGNED).expect("formats");
     assert_ne!(

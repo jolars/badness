@@ -170,9 +170,11 @@ they belong to.
 ## Turning the formatter off
 
 Sometimes you want to preserve a block laid out by hand, such as a `tikzpicture`
-aligned by eye or a table whose columns line up in the source. Comment
-directives turn the formatter off for the selected construct, region, or file.
-Content inside is reproduced byte for byte.
+aligned by eye or a table whose columns line up in the source. To preserve every
+instance of an environment, list its name in
+[`skip-environments`](../reference/configuration.md#skip-environments) in
+`badness.toml`. Use comment directives to preserve an individual construct,
+region, or file.
 
 Skip the next construct:
 

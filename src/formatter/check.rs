@@ -17,7 +17,8 @@ use crate::file_discovery::{
     ExcludeFilter, FileDiscoveryError, FileKind, SUPPORTED_FILE_EXTENSIONS, collect_lint_files,
 };
 use crate::formatter::{
-    FormatError, FormatOptions, SentenceOptions, format_file_with_packages_sentence,
+    FormatError, FormatOptions, LatexFormatOptions, SentenceOptions,
+    format_file_with_packages_options,
 };
 
 /// A file whose formatted output differs from what is on disk. Both texts are
@@ -140,6 +141,18 @@ pub fn check_paths_with_style(
     declared: &ResolvedDeclarations,
     exclude: &ExcludeFilter,
 ) -> Result<CheckResult, CheckError> {
+    let mut options = LatexFormatOptions::new(style);
+    options.sentence = sentence;
+    options.declarations = Some(declared);
+    check_paths_with_options(paths, options, exclude)
+}
+
+/// Check files using the same options as ordinary formatting.
+pub fn check_paths_with_options(
+    paths: &[PathBuf],
+    options: LatexFormatOptions<'_>,
+    exclude: &ExcludeFilter,
+) -> Result<CheckResult, CheckError> {
     if paths.is_empty() {
         return Err(CheckError::MissingPaths);
     }
@@ -164,47 +177,40 @@ pub fn check_paths_with_style(
     // would change. The order-preserving collect keeps `changed_files`
     // deterministic, and returning the first `Err` in that order reports the same
     // failure the serial loop would.
-    let results: Vec<Result<Option<ChangedFile>, CheckError>> =
-        files
-            .par_iter()
-            .map(|(path, kind)| {
-                let content = fs::read_to_string(path).map_err(|err| CheckError::ReadError {
-                    path: path.clone(),
-                    source: err.to_string(),
-                })?;
+    let results: Vec<Result<Option<ChangedFile>, CheckError>> = files
+        .par_iter()
+        .map(|(path, kind)| {
+            let content = fs::read_to_string(path).map_err(|err| CheckError::ReadError {
+                path: path.clone(),
+                source: err.to_string(),
+            })?;
 
-                let formatted =
-                    match kind {
-                        FileKind::Tex
-                        | FileKind::CodeTex
-                        | FileKind::Sty
-                        | FileKind::Cls
-                        | FileKind::Dtx
-                        | FileKind::Ins => format_file_with_packages_sentence(
-                            &content,
-                            path,
-                            style,
-                            kind.lex_config(),
-                            sentence,
-                            declared,
-                        )
-                        .map_err(|err| CheckError::FormatError {
-                            path: path.clone(),
-                            source: err,
-                        })?,
-                        FileKind::Bib => crate::bib::format_with_style(&content, style.style)
-                            .map_err(|err| CheckError::BibFormatError {
-                                path: path.clone(),
-                                source: err,
-                            })?,
-                    };
-                Ok((formatted != content).then(|| ChangedFile {
-                    path: path.clone(),
-                    original: content,
-                    formatted,
-                }))
-            })
-            .collect();
+            let mut options = options;
+            options.lex_config = kind.lex_config();
+            let formatted = match kind {
+                FileKind::Tex
+                | FileKind::CodeTex
+                | FileKind::Sty
+                | FileKind::Cls
+                | FileKind::Dtx
+                | FileKind::Ins => format_file_with_packages_options(&content, path, options)
+                    .map_err(|err| CheckError::FormatError {
+                        path: path.clone(),
+                        source: err,
+                    })?,
+                FileKind::Bib => crate::bib::format_with_style(&content, options.layout.style)
+                    .map_err(|err| CheckError::BibFormatError {
+                        path: path.clone(),
+                        source: err,
+                    })?,
+            };
+            Ok((formatted != content).then(|| ChangedFile {
+                path: path.clone(),
+                original: content,
+                formatted,
+            }))
+        })
+        .collect();
 
     let mut changed_files = Vec::new();
     for result in results {

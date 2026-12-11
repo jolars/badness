@@ -153,6 +153,9 @@ pub struct FormatConfig {
     /// omitted (or `auto`), each file keeps the endings it was written with.
     #[serde(default)]
     pub line_ending: Option<LineEndingConfig>,
+    /// Exact LaTeX environment names whose source layout the formatter preserves.
+    #[serde(default)]
+    pub skip_environments: Vec<String>,
     /// Document language (a BCP-47-style code, e.g. `en`, `de`, `pt-BR`), used by
     /// the sentence-based wrap modes to pick the sentence-boundary
     /// abbreviation profile. Unknown or absent languages fall back to English.

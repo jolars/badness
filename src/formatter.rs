@@ -10,7 +10,10 @@ pub mod check;
 
 pub use badness_formatter::formatter::*;
 
-pub use check::{ChangedFile, CheckError, CheckResult, check_paths, check_paths_with_style};
+pub use check::{
+    ChangedFile, CheckError, CheckResult, check_paths, check_paths_with_options,
+    check_paths_with_style,
+};
 
 use crate::declarations::ResolvedDeclarations;
 use crate::parser::{LexConfig, parse_with_declarations};
@@ -49,7 +52,22 @@ pub fn format_file_with_packages_sentence(
     sentence: SentenceOptions<'_>,
     declared: &ResolvedDeclarations,
 ) -> Result<String, FormatError> {
-    let parsed = parse_with_declarations(content, config, declared);
+    let mut options = LatexFormatOptions::new(style);
+    options.lex_config = config.into();
+    options.sentence = sentence;
+    options.declarations = Some(declared);
+    format_file_with_packages_options(content, path, options)
+}
+
+/// Format an on-disk file with resolved LaTeX options and its disk-backed signature scope.
+pub(crate) fn format_file_with_packages_options(
+    content: &str,
+    path: &std::path::Path,
+    options: LatexFormatOptions<'_>,
+) -> Result<String, FormatError> {
+    let default_declarations = ResolvedDeclarations::default();
+    let declared = options.declarations.unwrap_or(&default_declarations);
+    let parsed = parse_with_declarations(content, options.lex_config, declared);
     if !parsed.errors.is_empty() {
         return Err(FormatError::ParseErrors {
             count: parsed.errors.len(),
@@ -57,5 +75,8 @@ pub fn format_file_with_packages_sentence(
     }
     let root = parsed.syntax();
     let external = disk_scope_signatures(&root, path, declared);
-    format_node_with_signatures_sentence(&root, style, &external, sentence)
+    let mut options = options;
+    options.signatures = Some(&external);
+    options.declarations = None; // Already in the disk-backed signature scope.
+    format_node_with_options(&root, options)
 }

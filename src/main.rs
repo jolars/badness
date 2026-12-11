@@ -22,8 +22,9 @@ use crate::formatter::perturb::{
     survey_trivia_invariance,
 };
 use crate::formatter::{
-    ChangedFile, FormatOptions, ItemIndent, LineEnding, MathWrap, SentenceOptions, WrapMode,
-    check_paths_with_style, format_file_with_packages_sentence, format_with_declarations_sentence,
+    ChangedFile, FormatOptions, ItemIndent, LatexFormatOptions, LineEnding, MathWrap,
+    SentenceOptions, WrapMode, check_paths_with_options, format_file_with_packages_options,
+    format_with_options,
 };
 use crate::incremental::normalize_path;
 use crate::linter::{
@@ -178,22 +179,14 @@ fn main() -> ExitCode {
                 math_wrap,
                 line_ending,
             );
-            // The sentence boundary profile, resolved once from
-            // `[format] lang` + `[format.no-break-abbreviations]`; `scratch` owns the
-            // merged entries for the whole format run. Ignored by other wrap modes.
             let mut abbrev_scratch = Vec::new();
-            let sentence = SentenceOptions::resolve(
-                config.format.lang.as_deref(),
-                &config.format.no_break_abbreviations,
-                &mut abbrev_scratch,
-            );
+            let declarations = config.resolved_declarations();
+            let options = latex_options(&config, style, &declarations, &mut abbrev_scratch);
             run_format(
                 &paths,
                 check,
                 stdin_filepath.as_deref(),
-                style,
-                sentence,
-                &config.resolved_declarations(),
+                options,
                 &exclude_filter,
                 out,
             )
@@ -306,20 +299,15 @@ fn main() -> ExitCode {
                     };
                 let style = resolve_style(&config, line_width, None, None, wrap, None, None);
                 let mut abbrev_scratch = Vec::new();
-                let sentence = SentenceOptions::resolve(
-                    config.format.lang.as_deref(),
-                    &config.format.no_break_abbreviations,
-                    &mut abbrev_scratch,
-                );
+                let declarations = config.resolved_declarations();
+                let options = latex_options(&config, style, &declarations, &mut abbrev_scratch);
                 run_debug_format(
                     &paths,
                     checks,
                     report,
                     dump_dir.as_deref(),
                     dump_passes,
-                    style,
-                    sentence,
-                    &config.resolved_declarations(),
+                    options,
                     &exclude_filter,
                 )
             }
@@ -352,6 +340,23 @@ fn run_debug_echo_args(out: &Path, args: &[String]) -> ExitCode {
             exit_error()
         }
     }
+}
+
+fn latex_options<'a>(
+    config: &'a Config,
+    style: FormatOptions,
+    declarations: &'a ResolvedDeclarations,
+    abbrev_scratch: &'a mut Vec<String>,
+) -> LatexFormatOptions<'a> {
+    let mut options = LatexFormatOptions::new(style);
+    options.sentence = SentenceOptions::resolve(
+        config.format.lang.as_deref(),
+        &config.format.no_break_abbreviations,
+        abbrev_scratch,
+    );
+    options.skip_environments = &config.format.skip_environments;
+    options.declarations = Some(declarations);
+    options
 }
 
 /// CLI flags override the corresponding configured policies and widths.
@@ -458,6 +463,7 @@ const STARTER_CONFIG: &str = "\
                         # (preserve -> preserve, else break)
 # line-ending = \"auto\"  # auto | lf | crlf | native
                           # auto keeps the endings each file was written with
+# skip-environments = [\"IEEEeqnarray\"]  # keep the authored layout
 
 # Optional overrides. Omitted widths inherit [format].line-width.
 # [format.prose]
@@ -1582,14 +1588,11 @@ fn color_enabled(choice: ColorChoice, is_terminal: bool) -> bool {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn run_format(
     paths: &[PathBuf],
     check: bool,
     stdin_filepath: Option<&Path>,
-    style: FormatOptions,
-    sentence: SentenceOptions<'_>,
-    declared: &ResolvedDeclarations,
+    options: LatexFormatOptions<'_>,
     exclude: &ExcludeFilter,
     out: OutputOptions,
 ) -> ExitCode {
@@ -1603,12 +1606,12 @@ fn run_format(
                 "`--check` reports on files and cannot read from stdin",
             );
         }
-        return run_check(paths, style, sentence, declared, exclude, out);
+        return run_check(paths, options, exclude, out);
     }
     match inputs_or_exit(paths, "format", FORMAT_MISSING_INPUT) {
         // Stdin has no directory to walk, so the exclude filter never applies.
-        Inputs::Stdin => run_format_stdin(stdin_filepath, style, sentence, declared),
-        Inputs::Paths(paths) => run_format_paths(paths, style, sentence, declared, exclude),
+        Inputs::Stdin => run_format_stdin(stdin_filepath, options),
+        Inputs::Paths(paths) => run_format_paths(paths, options, exclude),
     }
 }
 
@@ -1616,13 +1619,11 @@ fn run_format(
 /// the report. With `--quiet`, emit only the file list.
 fn run_check(
     paths: &[PathBuf],
-    style: FormatOptions,
-    sentence: SentenceOptions<'_>,
-    declared: &ResolvedDeclarations,
+    options: LatexFormatOptions<'_>,
     exclude: &ExcludeFilter,
     out: OutputOptions,
 ) -> ExitCode {
-    let result = match check_paths_with_style(paths, style, sentence, declared, exclude) {
+    let result = match check_paths_with_options(paths, options, exclude) {
         Ok(result) => result,
         Err(err) => {
             eprintln!("badness: {err}");
@@ -1715,9 +1716,7 @@ fn write_diff<W: Write>(out: &mut W, file: &ChangedFile, use_color: bool) -> std
 /// stdin stays LaTeX, the long-standing conservative default.
 fn run_format_stdin(
     stdin_filepath: Option<&Path>,
-    style: FormatOptions,
-    sentence: SentenceOptions<'_>,
-    declared: &ResolvedDeclarations,
+    mut options: LatexFormatOptions<'_>,
 ) -> ExitCode {
     let mut input = String::new();
     if let Err(err) = std::io::stdin().read_to_string(&mut input) {
@@ -1732,11 +1731,11 @@ fn run_format_stdin(
         | FileKind::Cls
         | FileKind::Dtx
         | FileKind::Ins => {
-            format_with_declarations_sentence(&input, style, kind.lex_config(), sentence, declared)
-                .map_err(|e| e.to_string())
+            options.lex_config = kind.lex_config();
+            format_with_options(&input, options).map_err(|e| e.to_string())
         }
         FileKind::Bib => {
-            crate::bib::format_with_style(&input, style.style).map_err(|e| e.to_string())
+            crate::bib::format_with_style(&input, options.layout.style).map_err(|e| e.to_string())
         }
     };
     match formatted {
@@ -1771,9 +1770,7 @@ fn report_discovery_error(err: &FileDiscoveryError) {
 /// formatter by [`FileKind`].
 fn run_format_paths(
     paths: &[PathBuf],
-    style: FormatOptions,
-    sentence: SentenceOptions<'_>,
-    declared: &ResolvedDeclarations,
+    options: LatexFormatOptions<'_>,
     exclude: &ExcludeFilter,
 ) -> ExitCode {
     let files = match collect_lint_files(paths, exclude) {
@@ -1804,24 +1801,18 @@ fn run_format_paths(
                 Ok(content) => content,
                 Err(err) => return Some(format!("badness: cannot read {}: {err}", path.display())),
             };
+            let mut options = options;
+            options.lex_config = kind.lex_config();
             let formatted = match kind {
                 FileKind::Tex
                 | FileKind::CodeTex
                 | FileKind::Sty
                 | FileKind::Cls
                 | FileKind::Dtx
-                | FileKind::Ins => format_file_with_packages_sentence(
-                    &content,
-                    path,
-                    style,
-                    kind.lex_config(),
-                    sentence,
-                    declared,
-                )
-                .map_err(|e| e.to_string()),
-                FileKind::Bib => {
-                    crate::bib::format_with_style(&content, style.style).map_err(|e| e.to_string())
-                }
+                | FileKind::Ins => format_file_with_packages_options(&content, path, options)
+                    .map_err(|e| e.to_string()),
+                FileKind::Bib => crate::bib::format_with_style(&content, options.layout.style)
+                    .map_err(|e| e.to_string()),
             };
             match formatted {
                 Ok(formatted) => {
@@ -2131,18 +2122,14 @@ fn write_debug_artifacts(
 /// A first-pass [`FormatError`] is a `format-error` finding (the invariant
 /// could not be evaluated); a second-pass error on the first pass's own output
 /// *is* a fixed-point violation and is reported as `idempotency`.
-// One parameter per formatting axis the real `format` path carries, so the
-// oracles run through exactly the pipeline they are checking.
-#[allow(clippy::too_many_arguments)]
 fn run_debug_checks_for_file(
     path: &Path,
     kind: FileKind,
     content: &str,
-    style: FormatOptions,
-    sentence: SentenceOptions<'_>,
-    declared: &ResolvedDeclarations,
+    mut options: LatexFormatOptions<'_>,
     checks: DebugChecksArg,
 ) -> DebugArtifacts {
+    options.lex_config = kind.lex_config();
     let mut artifacts = DebugArtifacts::default();
 
     if matches!(checks, DebugChecksArg::Losslessness | DebugChecksArg::All) {
@@ -2165,18 +2152,9 @@ fn run_debug_checks_for_file(
 
     if matches!(checks, DebugChecksArg::Idempotency | DebugChecksArg::All) {
         let fmt = |input: &str| match kind {
-            FileKind::Bib => {
-                crate::bib::format_with_style(input, style.style).map_err(|e| e.to_string())
-            }
-            _ => format_file_with_packages_sentence(
-                input,
-                path,
-                style,
-                kind.lex_config(),
-                sentence,
-                declared,
-            )
-            .map_err(|e| e.to_string()),
+            FileKind::Bib => crate::bib::format_with_style(input, options.layout.style)
+                .map_err(|e| e.to_string()),
+            _ => format_file_with_packages_options(input, path, options).map_err(|e| e.to_string()),
         };
         match fmt(content) {
             Err(msg) => artifacts.failures.push(DebugFailure {
@@ -2245,18 +2223,10 @@ fn run_debug_checks_for_file(
     // Pin reflow because Preserve reproduces authored line breaks, and
     // skip BibTeX because this check depends on the LaTeX CST.
     if checks == DebugChecksArg::Trivia && kind != FileKind::Bib {
-        let mut style = style;
-        style.set_wrap_preset(WrapMode::Reflow);
+        let mut options = options;
+        options.layout.set_wrap_preset(WrapMode::Reflow);
         let fmt = |input: &str| {
-            format_file_with_packages_sentence(
-                input,
-                path,
-                style,
-                kind.lex_config(),
-                sentence,
-                declared,
-            )
-            .map_err(|e| e.to_string())
+            format_file_with_packages_options(input, path, options).map_err(|e| e.to_string())
         };
         match check_trivia_convergence(content, kind.lex_config(), DEFAULT_SINGLE_FLIP_SAMPLES, fmt)
         {
@@ -2282,18 +2252,10 @@ fn run_debug_checks_for_file(
     // This opt-in check detects layout choices that preserve an authored
     // break even when both trivia variants are independently idempotent.
     if checks == DebugChecksArg::TriviaStrict && kind != FileKind::Bib {
-        let mut style = style;
-        style.set_wrap_preset(WrapMode::Reflow);
+        let mut options = options;
+        options.layout.set_wrap_preset(WrapMode::Reflow);
         let fmt = |input: &str| {
-            format_file_with_packages_sentence(
-                input,
-                path,
-                style,
-                kind.lex_config(),
-                sentence,
-                declared,
-            )
-            .map_err(|e| e.to_string())
+            format_file_with_packages_options(input, path, options).map_err(|e| e.to_string())
         };
         match survey_trivia_invariance(content, kind.lex_config(), DEFAULT_SINGLE_FLIP_SAMPLES, fmt)
         {
@@ -2330,16 +2292,13 @@ fn run_debug_checks_for_file(
 /// `badness debug format`: check invariants over the discovered files, writing
 /// nothing back. Exit 0 when everything passes, 1 on any failure or unreadable
 /// file (config and discovery errors keep their usual codes upstream).
-#[allow(clippy::too_many_arguments)]
 fn run_debug_format(
     paths: &[PathBuf],
     checks: DebugChecksArg,
     report: bool,
     dump_dir: Option<&Path>,
     dump_passes: bool,
-    style: FormatOptions,
-    sentence: SentenceOptions<'_>,
-    declared: &ResolvedDeclarations,
+    options: LatexFormatOptions<'_>,
     exclude: &ExcludeFilter,
 ) -> ExitCode {
     if paths.is_empty() {
@@ -2372,7 +2331,7 @@ fn run_debug_format(
             let label = path.display().to_string();
             let outcome = match std::fs::read_to_string(path) {
                 Ok(content) => Ok(run_debug_checks_for_file(
-                    path, *kind, &content, style, sentence, declared, checks,
+                    path, *kind, &content, options, checks,
                 )),
                 Err(err) => Err(format!("badness: cannot read {label}: {err}")),
             };

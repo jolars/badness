@@ -131,6 +131,9 @@ pub enum Command {
     /// With paths, formats each file in place. Reads stdin (to stdout) when
     /// given `-`, or when paths are omitted and stdin is not a terminal.
     ///
+    /// To preserve specific environments, set `skip-environments` in the
+    /// `[format]` section of `badness.toml`.
+    ///
     /// Supported extensions are `.tex`, `.sty`, `.cls`, `.dtx`, `.ins`, `.tikz`,
     /// `.pgf`, and `.bib`. Binary PGF images are skipped during directory scans.
     Format {

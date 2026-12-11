@@ -30,6 +30,7 @@ item-indent = "indent"
 wrap = "stable"
 math-wrap = "single-line"
 line-ending = "crlf"
+skip-environments = ["IEEEeqnarray", "align*"]
 lang = "de"
 
 [format.no-break-abbreviations]

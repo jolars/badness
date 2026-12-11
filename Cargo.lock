@@ -193,7 +193,7 @@ dependencies = [
  "serde",
  "serde_json",
  "smol_str",
- "syntax",
+ "syntax 0.0.0 (git+https://github.com/latex-lsp/texlab?rev=a2645eb6f98752f8807320e8f049b2acc68ede1d)",
  "tempfile",
 ]
 
@@ -529,6 +529,15 @@ dependencies = [
  "option-ext",
  "redox_users",
  "windows-sys",
+]
+
+[[package]]
+name = "distro"
+version = "0.0.0"
+source = "git+https://github.com/latex-lsp/texlab?rev=a2645eb6f98752f8807320e8f049b2acc68ede1d#a2645eb6f98752f8807320e8f049b2acc68ede1d"
+dependencies = [
+ "anyhow",
+ "rustc-hash 2.1.3",
 ]
 
 [[package]]
@@ -1095,7 +1104,7 @@ name = "parser"
 version = "0.0.0"
 source = "git+https://github.com/latex-lsp/texlab?rev=adc91ff8a3b56ba4b72c489db33f32cfbb8b2c5c#adc91ff8a3b56ba4b72c489db33f32cfbb8b2c5c"
 dependencies = [
- "distro",
+ "distro 0.0.0 (git+https://github.com/latex-lsp/texlab?rev=adc91ff8a3b56ba4b72c489db33f32cfbb8b2c5c)",
  "log",
  "logos",
  "once_cell",
@@ -1104,7 +1113,7 @@ dependencies = [
  "rowan 0.16.1",
  "rustc-hash 2.1.3",
  "shellexpand",
- "syntax",
+ "syntax 0.0.0 (git+https://github.com/latex-lsp/texlab?rev=adc91ff8a3b56ba4b72c489db33f32cfbb8b2c5c)",
  "tempfile",
  "versions",
 ]
@@ -1730,9 +1739,21 @@ dependencies = [
 [[package]]
 name = "syntax"
 version = "0.0.0"
+source = "git+https://github.com/latex-lsp/texlab?rev=a2645eb6f98752f8807320e8f049b2acc68ede1d#a2645eb6f98752f8807320e8f049b2acc68ede1d"
+dependencies = [
+ "distro 0.0.0 (git+https://github.com/latex-lsp/texlab?rev=a2645eb6f98752f8807320e8f049b2acc68ede1d)",
+ "itertools",
+ "rowan 0.16.1",
+ "rustc-hash 2.1.3",
+ "serde",
+]
+
+[[package]]
+name = "syntax"
+version = "0.0.0"
 source = "git+https://github.com/latex-lsp/texlab?rev=adc91ff8a3b56ba4b72c489db33f32cfbb8b2c5c#adc91ff8a3b56ba4b72c489db33f32cfbb8b2c5c"
 dependencies = [
- "distro",
+ "distro 0.0.0 (git+https://github.com/latex-lsp/texlab?rev=adc91ff8a3b56ba4b72c489db33f32cfbb8b2c5c)",
  "itertools",
  "rowan 0.16.1",
  "rustc-hash 2.1.3",

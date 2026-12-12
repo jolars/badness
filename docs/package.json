@@ -20,6 +20,6 @@
     "prettier": "^3.10.2",
     "vitepress": "1.6.4",
     "vue": "^3.5.47",
-    "wrangler": "4.172.1"
+    "wrangler": "4.173.1"
   }
 }

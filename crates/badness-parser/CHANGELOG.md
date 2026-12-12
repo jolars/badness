@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.16.0](https://github.com/jolars/badness/compare/badness-parser-v0.15.0...badness-parser-v0.16.0) (2026-12-12)
+
+### Breaking changes
+
+- **engine:** allow new configuration fields and error variants ([`eab793e`](https://github.com/jolars/badness/commit/eab793e318b62a7e60ad461560c0fd8ff04ff70e))
+
+### Features
+
+- **engine:** allow new configuration fields and error variants ([`eab793e`](https://github.com/jolars/badness/commit/eab793e318b62a7e60ad461560c0fd8ff04ff70e))
+- **engine:** add default-based embedding options ([`4b0fef2`](https://github.com/jolars/badness/commit/4b0fef27d32e88cac34281fc9393950d1942885f))
+- **lsp:** add a bibliography sorting action ([`3215418`](https://github.com/jolars/badness/commit/3215418c38375cc0fad374f870549b3fe40f9417)), refs [#294](https://github.com/jolars/badness/issues/294)
+
+### Bug Fixes
+
+- **lint:** recognize `lstinputlisting` labels ([`ab412fe`](https://github.com/jolars/badness/commit/ab412fecb8f0072a5d0630866ac8832405627b27)), fixes [#289](https://github.com/jolars/badness/issues/289)
+- **formatter:** lay out braced TikZ loops as one construct ([`6db49a6`](https://github.com/jolars/badness/commit/6db49a63a10dcd2866f711f261e3999bea196767)), refs [#279](https://github.com/jolars/badness/issues/279)
+- **formatter:** keep TikZ pic names on one line ([`c5bfa9a`](https://github.com/jolars/badness/commit/c5bfa9a072b76d49a6f3e9cc9b2b8b1d000ac565)), fixes [#277](https://github.com/jolars/badness/issues/277)
+- **formatter:** separate TikZ setters and braced loops ([`0121a37`](https://github.com/jolars/badness/commit/0121a374aff6a531454f4fe051dff9361dbdeee4)), fixes [#274](https://github.com/jolars/badness/issues/274)
+- **formatter:** use TikZ statement layout in `circuitikz` ([`c73e98c`](https://github.com/jolars/badness/commit/c73e98cf5e82cde2828c0b87fd49552892068708)), fixes [#273](https://github.com/jolars/badness/issues/273)
+- **parser:** keep empty math inside bracket options ([`8f0d2e1`](https://github.com/jolars/badness/commit/8f0d2e1fff51fa6dd06ef1711b8adb2593d6efdb)), fixes [#272](https://github.com/jolars/badness/issues/272)
+
+### Performance Improvements
+
+- **parser:** splice spaces inside prose paragraphs ([`2fb5365`](https://github.com/jolars/badness/commit/2fb53651444b1333b89eb32cb73daac818c984c5))
+- **lsp:** speed up folding range collection ([`2d9317f`](https://github.com/jolars/badness/commit/2d9317f39c5676c3dfef3a45beb2e86f5b04ac78))
+
 ## [0.15.0](https://github.com/jolars/badness/compare/badness-parser-v0.14.0...badness-parser-v0.15.0) (2026-12-03)
 
 ### Features

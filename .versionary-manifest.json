@@ -1,11 +1,11 @@
 {
   "manifest-version": 1,
-  "baseline-sha": "a4a6b742f0e6f7772c1859dcb47363445391636b",
+  "baseline-sha": "57b418919bd8effe431b51fde1095da267375a06",
   "release-targets": [
     {
       "path": ".",
-      "version": "0.32.0",
-      "tag": "v0.32.0",
+      "version": "1.0.0",
+      "tag": "v1.0.0",
       "dependencies": [
         "crates/badness-formatter",
         "crates/badness-parser"
@@ -13,21 +13,21 @@
     },
     {
       "path": "crates/badness-formatter",
-      "version": "0.15.0",
-      "tag": "badness-formatter-v0.15.0",
+      "version": "0.16.0",
+      "tag": "badness-formatter-v0.16.0",
       "dependencies": [
         "crates/badness-parser"
       ]
     },
     {
       "path": "crates/badness-parser",
-      "version": "0.15.0",
-      "tag": "badness-parser-v0.15.0"
+      "version": "0.16.0",
+      "tag": "badness-parser-v0.16.0"
     },
     {
       "path": "editors/code",
-      "version": "0.32.0",
-      "tag": "badness-code-v0.32.0",
+      "version": "1.0.0",
+      "tag": "badness-code-v1.0.0",
       "dependencies": [
         "."
       ]
@@ -36,8 +36,8 @@
   "pending-release-targets": [
     {
       "path": ".",
-      "version": "0.32.0",
-      "tag": "v0.32.0",
+      "version": "1.0.0",
+      "tag": "v1.0.0",
       "dependencies": [
         "crates/badness-formatter",
         "crates/badness-parser"
@@ -45,21 +45,21 @@
     },
     {
       "path": "crates/badness-formatter",
-      "version": "0.15.0",
-      "tag": "badness-formatter-v0.15.0",
+      "version": "0.16.0",
+      "tag": "badness-formatter-v0.16.0",
       "dependencies": [
         "crates/badness-parser"
       ]
     },
     {
       "path": "crates/badness-parser",
-      "version": "0.15.0",
-      "tag": "badness-parser-v0.15.0"
+      "version": "0.16.0",
+      "tag": "badness-parser-v0.16.0"
     },
     {
       "path": "editors/code",
-      "version": "0.32.0",
-      "tag": "badness-code-v0.32.0",
+      "version": "1.0.0",
+      "tag": "badness-code-v1.0.0",
       "dependencies": [
         "."
       ]

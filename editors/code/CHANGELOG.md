@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.0.0](https://github.com/jolars/badness/compare/badness-code-v0.32.0...badness-code-v1.0.0) (2026-12-12)
+
+### Dependencies
+
+- updated badness to v1.0.0
+
 ## [0.32.0](https://github.com/jolars/badness/compare/badness-code-v0.31.0...badness-code-v0.32.0) (2026-12-03)
 
 ### Dependencies

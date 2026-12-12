@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## [1.0.0](https://github.com/jolars/badness/compare/v0.32.0...v1.0.0) (2026-12-12)
 
 ### Highlights
 
@@ -14,6 +14,49 @@ wrap = "reflow"
 wrap = "sentence-wrap"
 line-width = 100
 ```
+
+### Breaking changes
+
+- raise minimum Rust version to 1.95 ([`802d1df`](https://github.com/jolars/badness/commit/802d1df21c2551c0350e861a2d4b77a3d9be892c))
+- **format:** add sentence-wrap and semantic-wrap ([`d835a76`](https://github.com/jolars/badness/commit/d835a7637c49a3adb2540961835c9bec2901e633))
+- distinguish CLI failures from findings ([`a05c6a5`](https://github.com/jolars/badness/commit/a05c6a58b723c2e65d85efa83112113380e42dd2))
+- ship `badness` as a binary-only package ([`03cb142`](https://github.com/jolars/badness/commit/03cb1422d691cb6b0617a2d9d93f2b0aeb64a28f))
+- release 1.0.0 ([`0bc3580`](https://github.com/jolars/badness/commit/0bc35809dd34652e570ed8a2c4b43378f39e1546))
+
+### Features
+
+- **formatter:** skip configured LaTeX environments ([`3537d5f`](https://github.com/jolars/badness/commit/3537d5f75903f827451f77aadc3c2f0694708f53)), fixes [#303](https://github.com/jolars/badness/issues/303)
+- **engine:** add default-based embedding options ([`4b0fef2`](https://github.com/jolars/badness/commit/4b0fef27d32e88cac34281fc9393950d1942885f))
+- **lsp:** add a bibliography sorting action ([`3215418`](https://github.com/jolars/badness/commit/3215418c38375cc0fad374f870549b3fe40f9417)), refs [#294](https://github.com/jolars/badness/issues/294)
+- **format:** return the replacement for a range selection ([`60e1141`](https://github.com/jolars/badness/commit/60e1141ee93e9cbbd41c571bce7aaafc1f79f1c2))
+- **format:** add wrapping policies by domain ([`544912b`](https://github.com/jolars/badness/commit/544912b9db7de16ffcb87b3aec4ebf4423c3532a))
+- **format:** add sentence-wrap and semantic-wrap ([`d835a76`](https://github.com/jolars/badness/commit/d835a7637c49a3adb2540961835c9bec2901e633))
+
+### Bug Fixes
+
+- **formatter:** indent operand-free TeX conditionals ([`0b6b77c`](https://github.com/jolars/badness/commit/0b6b77c3795dcc99710d42f9bf9dde5562bc7158)), fixes [#286](https://github.com/jolars/badness/issues/286)
+- **formatter:** preserve bibliography entry order ([`923a46b`](https://github.com/jolars/badness/commit/923a46bcd43f00a2d5f298be3b3d54129c154325)), fixes [#294](https://github.com/jolars/badness/issues/294)
+- **lsp:** scope LaTeX declarations to each source file ([`32a9dc4`](https://github.com/jolars/badness/commit/32a9dc4a8ca602182b88eaa0238e982f23752f9d))
+- **lint:** recognize `lstinputlisting` labels ([`ab412fe`](https://github.com/jolars/badness/commit/ab412fecb8f0072a5d0630866ac8832405627b27)), fixes [#289](https://github.com/jolars/badness/issues/289)
+- **config:** warn when sentence modes ignore prose width ([`ad1aeb0`](https://github.com/jolars/badness/commit/ad1aeb01c3041d29e613edce8e0b6727e43e3168))
+- distinguish CLI failures from findings ([`a05c6a5`](https://github.com/jolars/badness/commit/a05c6a58b723c2e65d85efa83112113380e42dd2))
+- **formatter:** keep relations tight after opening delimiters ([`25fc15b`](https://github.com/jolars/badness/commit/25fc15b025a32b092e8a83a2d0664ae49aab4206)), fixes [#282](https://github.com/jolars/badness/issues/282)
+- **deps:** replace yanked `pin-project-lite` version ([`07b87a8`](https://github.com/jolars/badness/commit/07b87a81ccf435fea2e11133958f091d595fdbc1)), fixes [#283](https://github.com/jolars/badness/issues/283)
+- **parser:** keep empty math inside bracket options ([`8f0d2e1`](https://github.com/jolars/badness/commit/8f0d2e1fff51fa6dd06ef1711b8adb2593d6efdb)), fixes [#272](https://github.com/jolars/badness/issues/272)
+
+### Performance Improvements
+
+- **parser:** splice spaces inside prose paragraphs ([`2fb5365`](https://github.com/jolars/badness/commit/2fb53651444b1333b89eb32cb73daac818c984c5))
+- **lsp:** limit bibliography discovery to changed sources ([`84260ea`](https://github.com/jolars/badness/commit/84260ea00f041313fd3f5fe25afecf3cda5136a4))
+- **lsp:** scope cross-file analysis to documents ([`eb763d2`](https://github.com/jolars/badness/commit/eb763d2ec9fcef78577aa9153d4c6fec207bdf30))
+- **lsp:** reduce work in symbol rename ([`e5ee3bd`](https://github.com/jolars/badness/commit/e5ee3bde09f1432f8c38c64859cbe50a9268dcc4))
+- **lsp:** speed up folding range collection ([`2d9317f`](https://github.com/jolars/badness/commit/2d9317f39c5676c3dfef3a45beb2e86f5b04ac78))
+- **lsp:** reduce rename latency ([`121cd7b`](https://github.com/jolars/badness/commit/121cd7b35adc4f06228c25b222b3fb282d5e9bda))
+
+### Dependencies
+
+- updated crates/badness-formatter to v0.16.0
+- updated crates/badness-parser to v0.16.0
 
 ## [0.32.0](https://github.com/jolars/badness/compare/v0.31.0...v0.32.0) (2026-12-03)
 

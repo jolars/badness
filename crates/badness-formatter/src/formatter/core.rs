@@ -10,7 +10,7 @@ use rowan::{
 };
 
 use super::colspec::{self, ColAlign};
-use crate::ast::{AstNode, Begin, Command, Environment, Group, command_name};
+use crate::ast::{AstNode, Begin, Command, Environment, Group, Optional, command_name};
 use crate::declarations::ResolvedDeclarations;
 use crate::directives;
 use crate::parser::is_def_prefix_command;
@@ -2645,6 +2645,9 @@ fn reflow_elements_checked(
     let unit_glue: Option<Vec<bool>> =
         (kind == ReflowKind::StatementInterior).then(|| statement_glue(&elements));
     let carries_doc_margin = run_carries_doc_margin(&elements, cx);
+    let break_after_linebreak = wrap != WrapMode::Preserve
+        && !carries_doc_margin
+        && matches!(kind, ReflowKind::Prose | ReflowKind::ProseArg);
     let hug_statement_groups = kind == ReflowKind::StatementInterior && !carries_doc_margin;
     let recognize_foreach = cx.code_wrap == WrapMode::Reflow
         && !carries_doc_margin
@@ -2733,6 +2736,7 @@ fn reflow_elements_checked(
         match &elements[idx] {
             // Whitespace / newline run: a physical-line and atom boundary.
             SyntaxElement::Token(token) if is_collapsible_trivia(token.kind()) => {
+                let preceding = elements[..idx].last();
                 let newlines = consume_widened_gap_slice(&elements, &mut idx);
                 // A unit-internal gap (the TikZ unit model, statement interiors
                 // only): glue the neighbors into one atom with a single space -
@@ -2761,6 +2765,27 @@ fn reflow_elements_checked(
                     // A blank line ends the line and promotes the next separator.
                     b.end_line();
                     b.pending_sep = Ir::empty_line();
+                    line_all_commands = true;
+                    line_has_content = false;
+                    line_margined = false;
+                } else if break_after_linebreak
+                    && elements.get(idx).is_some_and(|next| {
+                        !matches!(
+                            next.kind(),
+                            SyntaxKind::COMMENT
+                                | SyntaxKind::L_BRACKET
+                                | SyntaxKind::OPTIONAL
+                                | SyntaxKind::R_BRACE
+                                | SyntaxKind::R_BRACKET
+                        )
+                    })
+                    && preceding
+                        .and_then(SyntaxElement::as_node)
+                        .is_some_and(|node| is_forced_prose_linebreak(node, cx))
+                {
+                    // End the fill at an existing gap. Leave comments to their
+                    // own lowering and keep glued successors attached.
+                    b.end_line();
                     line_all_commands = true;
                     line_has_content = false;
                     line_margined = false;
@@ -9650,6 +9675,28 @@ fn command_is_sectioning(command: &SyntaxNode, cx: LowerCtx<'_>) -> bool {
 /// preceding section heading.
 fn command_is_label(command: &SyntaxNode) -> bool {
     command_name(command).as_deref() == Some("label")
+}
+
+/// LaTeX's \linebreak defaults to strength 4, the only forced break.
+/// The generic parser can attach further groups, so require either the bare
+/// command or exactly one closed optional argument with a literal strength 4.
+fn is_forced_prose_linebreak(node: &SyntaxNode, cx: LowerCtx<'_>) -> bool {
+    if node.kind() != SyntaxKind::COMMAND
+        || command_name(node).as_deref() != Some("linebreak")
+        || cx.signatures.overrides_command(node)
+        || cx.suppressed(node.text_range())
+    {
+        return false;
+    }
+
+    let mut args = node.children();
+    match (args.next(), args.next()) {
+        (None, _) => true,
+        (Some(arg), None) => Optional::cast(arg)
+            .and_then(|optional| optional.inner())
+            .is_some_and(|(_, text)| text.trim_matches([' ', '\t', '\r', '\n']) == "4"),
+        _ => false,
+    }
 }
 
 /// Whether `command` is a curated *block-level* command (`\usepackage`,

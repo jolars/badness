@@ -729,6 +729,7 @@ const FIXTURES: &[(&str, WrapMode, usize)] = &[
     ("reflow_tie_no_break", WrapMode::Reflow, 12),
     ("reflow_forced_break", WrapMode::Reflow, 80),
     ("reflow_forced_break_with_optarg", WrapMode::Reflow, 80),
+    ("issue_308_linebreak", WrapMode::Reflow, 80),
     ("reflow_comment_ends_line", WrapMode::Reflow, 80),
     ("reflow_comment_own_line", WrapMode::Reflow, 80),
     ("reflow_in_environment", WrapMode::Reflow, 20),

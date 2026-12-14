@@ -112,14 +112,14 @@ fn key_command(name: &str, semantic_name: &str) -> Option<KeyCommand> {
         Some(KeyCommand::Label)
     } else if let Some(kind) = ref_command(semantic_name) {
         Some(KeyCommand::Reference(kind))
+    } else if let Some(kind) = cite_command(semantic_name) {
+        Some(KeyCommand::Citation(kind))
     } else if name == "hyperref" {
         Some(KeyCommand::Reference(RefCommand::Hyperref))
     } else if let Some(kind) = glossary_definer(name) {
         Some(KeyCommand::Glossary(kind))
-    } else if let Some(kind) = color_definer(name) {
-        Some(KeyCommand::Color(kind))
     } else {
-        cite_command(semantic_name).map(KeyCommand::Citation)
+        color_definer(name).map(KeyCommand::Color)
     }
 }
 

@@ -100,6 +100,32 @@ pub fn flow_word(name: &str) -> Option<FlowWord> {
     }
 }
 
+/// Fixed control-flow spellings that cannot stand for an environment delimiter.
+pub(crate) fn reserves_command_spelling(name: &str) -> bool {
+    flow_word(name).is_some()
+        || operand_skips(name).is_some()
+        || matches!(
+            name,
+            CSNAME_OPENER
+                | CSNAME_CLOSER
+                | "ifnum"
+                | "ifdim"
+                | "ifodd"
+                | "ifvmode"
+                | "ifhmode"
+                | "ifmmode"
+                | "ifinner"
+                | "ifvoid"
+                | "ifhbox"
+                | "ifvbox"
+                | "ifeof"
+                | "iftrue"
+                | "iffalse"
+                | "ifcase"
+                | "ifincsname"
+        )
+}
+
 /// Pair-and-trust: a lowercase-`if`-prefixed name opens a conditional unless it
 /// is a known brace-argument macro. Reads the *name*, no leading backslash.
 ///

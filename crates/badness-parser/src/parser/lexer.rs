@@ -120,10 +120,14 @@ impl ParseCtx {
                     .insert(SmolStr::new(name), sig.clone());
             }
         }
+        // A declared delimiter names a project command. Catalog entries for
+        // raw arguments must not change its lexing when new signatures land.
         for (name, target) in db.env_begin_aliases() {
+            self.suppress(SmolStr::new(name));
             self.insert_begin_alias(SmolStr::new(name), SmolStr::new(target));
         }
         for (name, target) in db.env_end_aliases() {
+            self.suppress(SmolStr::new(name));
             self.insert_end_alias(SmolStr::new(name), SmolStr::new(target));
         }
     }
@@ -152,19 +156,16 @@ impl ParseCtx {
         if let Some(sig) = self.declared_environment(name) {
             return sig.verbatim_body.then(|| &*sig.args);
         }
-        self.environments.get(name).map(Vec::as_slice)
+        self.environments.get(name).map(Vec::as_slice).or_else(|| {
+            builtin()
+                .environment(name)
+                .filter(|sig| sig.verbatim_body)
+                .map(|sig| sig.args.as_ref())
+        })
     }
 
     pub(crate) fn is_verbatim_environment(&self, name: &str) -> bool {
-        match self.declared_environment(name) {
-            Some(sig) => sig.verbatim_body,
-            None => {
-                self.environments.contains_key(name)
-                    || builtin()
-                        .environment(name)
-                        .is_some_and(|env| env.verbatim_body)
-            }
-        }
+        self.verbatim_environment_args(name).is_some()
     }
 
     pub(crate) fn insert_begin_alias(&mut self, name: SmolStr, target: SmolStr) {
@@ -528,7 +529,7 @@ impl<'a> Lexer<'a> {
             return false;
         }
         let rest = self.rest();
-        let Some(consumed) = lex_verbatim_arg_environment(rest, &mut self.out) else {
+        let Some(consumed) = lex_verbatim_arg_environment(rest, self.ctx, &mut self.out) else {
             return false;
         };
         self.consume(consumed);
@@ -687,7 +688,12 @@ impl<'a> Lexer<'a> {
     }
 }
 
-#[cfg(any(feature = "unstable", test))]
+pub(super) fn reserves_command_spelling(text: &str) -> bool {
+    matches!(text, "\\verb" | "\\makeatletter" | "\\makeatother")
+        || expl_toggle(text).is_some()
+        || reads_following_text(text)
+}
+
 pub(crate) fn reads_following_text(text: &str) -> bool {
     matches!(
         text,
@@ -853,15 +859,7 @@ fn doc_class_enables_bar(after: &str) -> bool {
 
 fn lex_verbatim_environment(rest: &str, ctx: &ParseCtx, out: &mut Vec<Token>) -> Option<usize> {
     let (name, prefix_len) = begin_name(rest)?;
-    let args: &[ArgSpec] = match ctx.verbatim_environment_args(name) {
-        Some(args) => args,
-        None => {
-            &builtin()
-                .environment(name)
-                .filter(|e| e.verbatim_body)?
-                .args
-        }
-    };
+    let args = ctx.verbatim_environment_args(name)?;
 
     push_env_delimiter(out, "\\begin", name);
 
@@ -896,9 +894,11 @@ fn verbatim_body_len(body: &str, name: &str) -> usize {
     body.len()
 }
 
-fn lex_verbatim_arg_environment(rest: &str, out: &mut Vec<Token>) -> Option<usize> {
+fn lex_verbatim_arg_environment(rest: &str, ctx: &ParseCtx, out: &mut Vec<Token>) -> Option<usize> {
     let (name, prefix_len) = begin_name(rest)?;
-    builtin().environment(name).filter(|e| e.verbatim_arg)?;
+    ctx.declared_environment(name)
+        .or_else(|| builtin().environment(name))
+        .filter(|e| e.verbatim_arg)?;
 
     let region = &rest[prefix_len..];
     let mut args_len = 0;

@@ -94,6 +94,9 @@ comparison, not a byte target.
 - A declaration names a spelling; it must not force impossible pairing.
 - Parser-side semantic facts must be curated or declarative and falsifiable by
   source shape, so that a failed gate can demote them to generic syntax.
+- Keep declaration validation independent of catalog membership. Reserve
+  lexer and grammar spellings for syntax, and let explicit declarations
+  supply project behavior for other names.
 - Gate mismatches demote to generic syntax. Do not emit low-confidence parser
   diagnostics for routine macro patterns.
 - A shape gate must mirror the parse path it guards. Test both permissive and

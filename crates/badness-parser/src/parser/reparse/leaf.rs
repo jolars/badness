@@ -305,7 +305,7 @@ mod tests {
     use Verdict::*;
 
     const TEXT_READS: &[(&str, Verdict)] = &[
-        ("self.text(),", ControlSequence),
+        ("if begins_path_statement(self.text()) {", ControlSequence),
         (
             "SyntaxKind::WORD if self.in_path_statement && self.text().contains(';') => {",
             Guarded("the `;` presence ban, gated on `WORD`"),

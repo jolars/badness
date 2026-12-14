@@ -1,0 +1,27 @@
+---
+source: crates/badness-parser/tests/parser.rs
+expression: "format!(\"{root:#?}\")"
+---
+ROOT@0..42
+  ENVIRONMENT@0..41
+    BEGIN@0..5
+      CONTROL_WORD@0..5 "\\href"
+    PARAGRAPH@5..35
+      GROUP@5..35
+        L_BRACE@5..6 "{"
+        WORD@6..10 "Text"
+        WHITESPACE@10..11 " "
+        WORD@11..15 "with"
+        WHITESPACE@15..16 " "
+        COMMAND@16..33
+          CONTROL_WORD@16..21 "\\emph"
+          GROUP@21..33
+            L_BRACE@21..22 "{"
+            WORD@22..32 "formatting"
+            R_BRACE@32..33 "}"
+        WORD@33..34 "."
+        R_BRACE@34..35 "}"
+    NEWLINE@35..36 "\n"
+    END@36..41
+      CONTROL_WORD@36..41 "\\emph"
+  NEWLINE@41..42 "\n"

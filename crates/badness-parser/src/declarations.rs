@@ -26,6 +26,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use smol_str::SmolStr;
 
+use crate::parser::grammar::reserves_command_spelling;
 use crate::parser::lexer::is_control_word_name;
 use crate::semantic::builder::{cite_command, ref_command};
 use crate::semantic::signature::{EnvironmentSig, SignatureDb, builtin};
@@ -187,14 +188,7 @@ impl Declarations {
                     name: SmolStr::new(name),
                 }));
             }
-            if is_builtin_command(name) {
-                // Preserve the workaround for these formerly unrecognized
-                // cleveref commands. Both already take the same key list as cref.
-                if matches!(name.as_str(), "Cpageref" | "labelcpageref")
-                    && entry.like.as_deref() == Some("cref")
-                {
-                    continue;
-                }
+            if matches!(name.as_str(), "label" | "hyperref") || reserves_command_spelling(name) {
                 return Err(error(DeclarationErrorKind::BuiltinCommandName {
                     name: SmolStr::new(name),
                 }));
@@ -215,7 +209,9 @@ impl Declarations {
                     },
                 });
             }
-            commands.insert(name.clone(), target.clone());
+            if !same_key_behavior(name, target) {
+                commands.insert(name.clone(), target.clone());
+            }
         }
 
         // Which entry already claimed a spelling, so a second claim is an error
@@ -291,10 +287,7 @@ impl Declarations {
                             name: spelling.clone(),
                         }));
                     }
-                    // Refuse curated commands such as `\emph`: stealing
-                    // their opener could change argument attachment. CWL-only
-                    // names may come from packages this project never loads.
-                    if builtin().command(spelling.as_str()).is_some() {
+                    if reserves_command_spelling(spelling.as_str()) {
                         return Err(error(DeclarationErrorKind::SpellingIsABuiltinCommand {
                             name: spelling.clone(),
                         }));
@@ -418,7 +411,7 @@ pub enum DeclarationErrorKind {
     EmptyCommandEntry,
     /// A command map key that could never lex as one control word.
     InvalidCommandName { name: SmolStr },
-    /// A declaration attempted to reclassify a curated built-in command.
+    /// A declaration attempted to reclassify a reserved built-in command.
     BuiltinCommandName { name: SmolStr },
     /// `like` did not name a curated reference or citation command.
     UnknownCommandLikeTarget { target: SmolStr },
@@ -458,22 +451,19 @@ pub enum DeclarationErrorKind {
     /// A spelling the lexer could never produce as one control word, so it
     /// could never match anything.
     NotAControlWord { name: CommandName },
-    /// A spelling the curated database already knows as a command. Not a
-    /// no-op -- it would take effect, on a command the project did not mean to
-    /// redefine.
+    /// A spelling reserved by the lexer or grammar.
     SpellingIsABuiltinCommand { name: CommandName },
 }
 
-/// Whether the curated data already knows `name` as a command.
-///
-/// All three sources have to be asked, because `signatures.json` is not a
-/// superset of the ref/cite family tables: it carries layout data, and citation
-/// commands such as `\supercite` and `\Textcite` have no entry there.
-/// Asking it alone would let a declaration reclassify one of them: `like = "ref"`
-/// on `\supercite` would turn a citation into a label reference, which is exactly
-/// what this gate exists to prevent.
-fn is_builtin_command(name: &str) -> bool {
-    builtin().command(name).is_some() || ref_command(name).is_some() || cite_command(name).is_some()
+/// Drop declarations that add no key behavior, retaining each native reference
+/// kind. Equation references have distinct behavior even among single-key refs.
+fn same_key_behavior(name: &str, target: &str) -> bool {
+    match (ref_command(name), ref_command(target)) {
+        (Some(existing), Some(requested)) => {
+            existing == requested || (existing.is_key_list() && requested.is_key_list())
+        }
+        _ => cite_command(name).is_some_and(|existing| Some(existing) == cite_command(target)),
+    }
 }
 
 /// The environment named by `spelling` when it is the written-out delimiter
@@ -537,7 +527,7 @@ impl fmt::Display for DeclarationErrorKind {
             ),
             Self::BuiltinCommandName { name } => write!(
                 f,
-                "`\\{name}` is already a curated LaTeX command; command declarations may only name project commands"
+                "`\\{name}` is reserved by Badness and cannot be reclassified"
             ),
             Self::UnknownCommandLikeTarget { target } => write!(
                 f,
@@ -592,9 +582,7 @@ impl fmt::Display for DeclarationErrorKind {
             ),
             Self::SpellingIsABuiltinCommand { name } => write!(
                 f,
-                "`{name}` is already a LaTeX command badness knows; a delimiter spelling must \
-                 be a command of your own, or the declaration would change what `{name}` means \
-                 everywhere in the project"
+                "`{name}` is reserved by the lexer or parser and cannot serve as an environment delimiter"
             ),
         }
     }
@@ -771,24 +759,30 @@ mod tests {
     }
 
     #[test]
-    fn a_family_command_absent_from_the_signature_database_may_not_be_redeclared() {
-        for name in ["supercite", "Textcite", "fnotecite"] {
-            let json = format!(r#"{{"commands": {{"{name}": {{"like": "ref"}}}}}}"#);
-            let err = resolve_err(&json);
-            assert_eq!(err.key, format!("commands.{name}"), "{err}");
-            assert!(matches!(
-                err.kind,
-                DeclarationErrorKind::BuiltinCommandName { .. }
-            ));
-        }
+    fn declared_key_behavior_takes_precedence_over_the_catalog() {
+        let declared = from_json(
+            r#"{"commands": {
+                "emph": {"like": "ref"},
+                "supercite": {"like": "ref"},
+                "eqref": {"like": "cref"}
+            }}"#,
+        )
+        .resolve()
+        .expect("resolves");
+        assert_eq!(declared.command_like("emph"), Some("ref"));
+        assert_eq!(declared.command_like("supercite"), Some("ref"));
+        assert_eq!(declared.command_like("eqref"), Some("cref"));
     }
 
     #[test]
-    fn cleveref_page_reference_workarounds_are_redundant() {
+    fn declarations_with_equivalent_key_behavior_are_redundant() {
         let declared = from_json(
             r#"{"commands": {
                  "Cpageref": {"like": "cref"},
-                 "labelcpageref": {"like": "cref"}
+                 "labelcpageref": {"like": "cref"},
+                 "labelcref": {"like": "vref"},
+                 "Textcite": {"like": "cite"},
+                 "eqref": {"like": "eqref"}
                }}"#,
         )
         .resolve()
@@ -842,16 +836,12 @@ mod tests {
                 "commands.bad-name",
             ),
             (
-                r#"{"commands": {"section": {"like": "ref"}}}"#,
-                "commands.section",
+                r#"{"commands": {"label": {"like": "ref"}}}"#,
+                "commands.label",
             ),
             (
-                r#"{"commands": {"Cpageref": {"like": "ref"}}}"#,
-                "commands.Cpageref",
-            ),
-            (
-                r#"{"commands": {"labelcref": {"like": "cref"}}}"#,
-                "commands.labelcref",
+                r#"{"commands": {"iftrue": {"like": "ref"}}}"#,
+                "commands.iftrue",
             ),
         ] {
             let err = resolve_err(json);
@@ -1019,15 +1009,27 @@ mod tests {
     }
 
     #[test]
-    fn a_spelling_that_is_already_a_builtin_command_is_rejected() {
-        let err =
-            resolve_err(r#"{"environments": {"center": {"begin": ["\\emph"], "end": ["\\ec"]}}}"#);
-        assert_eq!(err.key, "environments.center.begin");
-        assert!(matches!(
-            err.kind,
-            DeclarationErrorKind::SpellingIsABuiltinCommand { .. }
-        ));
-        assert!(err.to_string().contains("emph"), "{err}");
+    fn reserved_parser_spellings_cannot_be_environment_delimiters() {
+        for name in [
+            "begin",
+            "end",
+            "iftrue",
+            "fi",
+            "verb",
+            "newcommand",
+            "ExplSyntaxOn",
+        ] {
+            for side in ["begin", "end"] {
+                let err = resolve_err(&format!(
+                    r#"{{"environments": {{"center": {{"{side}": ["{name}"]}}}}}}"#
+                ));
+                assert_eq!(err.key, format!("environments.center.{side}"));
+                assert!(matches!(
+                    err.kind,
+                    DeclarationErrorKind::SpellingIsABuiltinCommand { .. }
+                ));
+            }
+        }
     }
 
     #[test]

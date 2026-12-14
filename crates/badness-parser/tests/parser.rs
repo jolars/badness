@@ -2567,6 +2567,61 @@ fn declared_alias_tree() {
     insta::assert_snapshot!(declared_tree("\\bea a^2 &= b \\eea\n", EQNARRAY_DECL));
 }
 
+#[test]
+fn declared_catalog_alias_tree() {
+    let input = include_str!("corpus/declared_catalog_alias.tex");
+    let declared = declared(
+        r#"{"environments": {
+        "center": {"begin": ["href"], "end": ["emph"]}
+    }}"#,
+    );
+    let parsed = parse_with_declarations(input, LatexFlavor::Document, &declared);
+    let root = parsed.syntax();
+    assert_eq!(root.text().to_string(), input);
+    assert!(parsed.errors().is_empty(), "{:?}", parsed.errors());
+    assert_eq!(
+        root.descendants()
+            .filter(|node| node.kind() == SyntaxKind::ENVIRONMENT)
+            .count(),
+        1,
+    );
+    assert!(
+        !root
+            .descendants_with_tokens()
+            .any(|element| element.kind() == SyntaxKind::VERB)
+    );
+    assert!(
+        parse(input)
+            .syntax()
+            .descendants_with_tokens()
+            .any(|element| { element.kind() == SyntaxKind::VERB })
+    );
+    insta::assert_snapshot!(format!("{root:#?}"));
+}
+
+#[test]
+fn declared_environment_shadows_catalog_verbatim_modes() {
+    let declared = declared(
+        r#"{"environments": {
+        "verbatim": {"like": "center"},
+        "function": {"like": "center"}
+    }}"#,
+    );
+    for input in [
+        "\\begin{verbatim}\n$a$\n\\end{verbatim}\n",
+        "\\begin{function}{$a$}\n\\end{function}\n",
+    ] {
+        let parsed = parse_with_declarations(input, LatexFlavor::Document, &declared);
+        let root = parsed.syntax();
+        assert_eq!(root.text().to_string(), input);
+        assert!(parsed.errors().is_empty(), "{:?}", parsed.errors());
+        assert!(
+            root.descendants()
+                .any(|node| node.kind() == SyntaxKind::MATH)
+        );
+    }
+}
+
 /// The control: the same input with no declaration is two plain commands, so
 /// the snapshot above cannot be read as something the parser did anyway.
 #[test]

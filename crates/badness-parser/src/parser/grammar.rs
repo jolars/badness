@@ -52,6 +52,27 @@ pub(crate) const END_CMD: &str = "\\end";
 const LEFT_CMD: &str = "\\left";
 const RIGHT_CMD: &str = "\\right";
 
+/// Syntax owned by the lexer or grammar cannot double as an environment
+/// alias. This check is independent of the layout signature catalog.
+pub(crate) fn reserves_command_spelling(name: &str) -> bool {
+    let head = format!("\\{name}");
+    matches!(
+        head.as_str(),
+        BEGIN_CMD | END_CMD | LEFT_CMD | RIGHT_CMD | XYMATRIX_CMD | "\\middle"
+    ) || super::lexer::reserves_command_spelling(&head)
+        || conditional::reserves_command_spelling(name)
+        || is_definition_body_command(&head)
+        || is_big_delimiter_command(&head)
+        || begins_path_statement(&head)
+}
+
+fn begins_path_statement(head: &str) -> bool {
+    matches!(
+        head,
+        r"\draw" | r"\path" | r"\fill" | r"\filldraw" | r"\clip" | r"\shade" | r"\shadedraw"
+    )
+}
+
 fn is_xymatrix_setup_switch(switch: &str) -> bool {
     if matches!(switch, "1" | "!" | "!R" | "!C" | "!0" | "!R0" | "!C0") {
         return true;
@@ -963,16 +984,7 @@ impl<'t> Parser<'t> {
         match k {
             k if Self::is_trivia(k) => self.bump(),
             SyntaxKind::CONTROL_WORD => {
-                if matches!(
-                    self.text(),
-                    r"\draw"
-                        | r"\path"
-                        | r"\fill"
-                        | r"\filldraw"
-                        | r"\clip"
-                        | r"\shade"
-                        | r"\shadedraw"
-                ) {
+                if begins_path_statement(self.text()) {
                     self.in_path_statement = true;
                 }
                 // Inside a definition body or an expl3 region, `\begin`/`\end`

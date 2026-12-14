@@ -300,6 +300,30 @@ mod tests {
     }
 
     #[test]
+    fn catalog_collisions_preserve_explicit_key_behavior() {
+        let model = declared_model(
+            "\\supercite{label}\\Cpageref{one,two}",
+            r#"{"commands": {
+                "supercite": {"like": "ref"},
+                "Cpageref": {"like": "cref"}
+            }}"#,
+        );
+        assert!(model.citations().is_empty());
+        assert_eq!(
+            model
+                .refs()
+                .iter()
+                .map(|reference| (reference.name.as_str(), reference.command))
+                .collect::<Vec<_>>(),
+            [
+                ("label", RefCommand::Ref),
+                ("one", RefCommand::CpageRefUpper),
+                ("two", RefCommand::CpageRefUpper),
+            ]
+        );
+    }
+
+    #[test]
     fn declared_environment_inherits_label_key_behavior() {
         let model = declared_model(
             "\\begin{mylisting}[label=custom:list]\nbody\n\\end{mylisting}\n",

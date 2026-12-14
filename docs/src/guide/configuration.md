@@ -43,8 +43,10 @@ exists, whether you pass the file directly, scan the whole project, or open
 the file in your editor. Use [`extend`](../reference/configuration.md#extend) to
 inherit settings from another file.
 
-For stdin, discovery starts in the working directory. Use `--stdin-filepath`
-to select the input language.
+For stdin, `--stdin-filepath` supplies both the input language and the location
+for config discovery. The path can name a file that has yet to be saved. If
+its directory does not exist, discovery starts at the nearest existing parent.
+Without `--stdin-filepath`, discovery starts in the working directory.
 
 If no project file is found, Badness next checks the `BADNESS_CONFIG`
 environment variable. When set (and non-empty), it names a config file to use

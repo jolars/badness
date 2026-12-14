@@ -8,7 +8,7 @@ A formatter, linter, and language server for LaTeX
 
 - **`--config <PATH>`**
 
-  Use this configuration for all inputs to `format`, `lint`, `parse`, or `debug format`. By default, named files use the nearest `badness.toml` and stdin uses the working directory
+  Use this configuration for all inputs to `format`, `lint`, `parse`, or `debug format`. By default, discovery uses the input file's directory or the working directory for stdin without a filename
 
 - **`--no-config`**
 
@@ -56,7 +56,7 @@ Supported extensions are `.tex`, `.sty`, `.cls`, `.dtx`, `.ins`, `.tikz`, `.pgf`
 
 - **`--stdin-filepath <PATH>`**
 
-  Treat stdin as BibTeX if this path ends in `.bib`, or LaTeX otherwise. This path only selects the language for stdin
+  Treat stdin as BibTeX if this path ends in `.bib`, or LaTeX otherwise. Use the path's directory for config discovery. Badness reads the content from stdin
 
 - **`--line-width <LINE_WIDTH>`**
 
@@ -148,7 +148,7 @@ Supported extensions are `.tex`, `.sty`, `.cls`, `.dtx`, `.ins`, `.tikz`, `.pgf`
 
 - **`--stdin-filepath <PATH>`**
 
-  Treat stdin as BibTeX if this path ends in `.bib`, or LaTeX otherwise. This path only selects the language for stdin
+  Treat stdin as BibTeX if this path ends in `.bib`, or LaTeX otherwise. Use the path's directory for config discovery. Badness reads the content from stdin
 
 - **`--exclude <PATTERN>`**
 

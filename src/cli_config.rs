@@ -30,9 +30,22 @@ impl CliConfig {
             .map_err(|error| error.to_string())
     }
 
-    pub(crate) fn load_stdin(&self, exclude: &[String]) -> Result<Config, String> {
+    pub(crate) fn load_stdin(
+        &self,
+        path: Option<&Path>,
+        exclude: &[String],
+    ) -> Result<Config, String> {
         let cwd = current_dir()?;
-        let (config, source) = Config::resolve(self.explicit.as_deref(), self.no_config, &cwd)
+        let path = path.map(|path| cwd.join(path));
+        let directory = if !self.no_config
+            && self.explicit.is_none()
+            && let Some(path) = path.as_deref()
+        {
+            stdin_directory(file_directory(path, &cwd))?
+        } else {
+            &cwd
+        };
+        let (config, source) = Config::resolve(self.explicit.as_deref(), self.no_config, directory)
             .map_err(|error| error.to_string())?;
         // Validate exclude patterns just as for named input.
         exclude_filter(&config, &source, &cwd, exclude)?;
@@ -184,6 +197,23 @@ fn file_directory<'a>(path: &'a Path, cwd: &'a Path) -> &'a Path {
     path.parent()
         .filter(|directory| !directory.as_os_str().is_empty())
         .unwrap_or(cwd)
+}
+
+// A buffer can name a file in a directory that has not been created yet.
+fn stdin_directory(directory: &Path) -> Result<&Path, String> {
+    for ancestor in directory.ancestors() {
+        match std::fs::metadata(ancestor) {
+            Ok(metadata) if metadata.is_dir() => return Ok(ancestor),
+            Ok(_) => {}
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) => {}
+            Err(error) => return Err(format!("cannot access {}: {error}", ancestor.display())),
+        }
+    }
+    Err(format!("no existing directory for {}", directory.display()))
 }
 
 fn absolute_path(cwd: &Path, path: &Path) -> PathBuf {

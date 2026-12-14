@@ -27,8 +27,9 @@ Status: `[ ]` todo · `[~]` in progress · `[x]` done
   serialization errors, including unrepresentable filenames, as failures. Test
   exit codes, stdout, and stderr together.
 - [x] **Align CLI and language-server config discovery.** Named files use the
-  nearest project config, including directory scans. Stdin starts in the
-  working directory, and `--config` applies one file to the entire invocation.
+  nearest project config, including directory scans and stdin with
+  `--stdin-filepath`. Stdin without a filename starts in the working directory.
+  `--config` applies one config to the entire invocation.
 - [ ] **Settle config validation.** Keep valid declarations working when the
   built-in catalog gains a command or environment. Define a general collision
   policy that preserves structural safety and replaces the cleveref-specific

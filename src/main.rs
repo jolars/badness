@@ -789,7 +789,7 @@ fn run_lint(
             }
         }
     } else {
-        let config = match cli.load_stdin(&exclude) {
+        let config = match cli.load_stdin(stdin_filepath, &exclude) {
             Ok(config) => config,
             Err(error) => return config_error(error),
         };
@@ -1526,7 +1526,7 @@ fn run_format(
         inputs_or_exit(paths, "format", FORMAT_MISSING_INPUT),
         Inputs::Stdin
     ) {
-        let config = match cli.load_stdin(&exclude) {
+        let config = match cli.load_stdin(stdin_filepath, &exclude) {
             Ok(config) => config,
             Err(error) => return config_error(error),
         };

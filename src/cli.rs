@@ -107,8 +107,8 @@ pub struct Cli {
     #[command(subcommand)]
     pub command: Command,
     /// Use this configuration for all inputs to `format`, `lint`, `parse`, or
-    /// `debug format`. By default, named files use the nearest `badness.toml`
-    /// and stdin uses the working directory.
+    /// `debug format`. By default, discovery uses the input file's directory
+    /// or the working directory for stdin without a filename.
     #[arg(long, value_name = "PATH", global = true, conflicts_with = "no_config")]
     pub config: Option<PathBuf>,
     /// Ignore any `badness.toml` (project, `$BADNESS_CONFIG`, or global) and
@@ -147,7 +147,8 @@ pub enum Command {
         #[arg(long)]
         check: bool,
         /// Treat stdin as BibTeX if this path ends in `.bib`, or LaTeX otherwise.
-        /// This path only selects the language for stdin.
+        /// Use the path's directory for config discovery. Badness reads the
+        /// content from stdin.
         #[arg(long, value_name = "PATH")]
         stdin_filepath: Option<PathBuf>,
         /// Maximum line width before the formatter breaks a line; 0 disables
@@ -199,7 +200,8 @@ pub enum Command {
         #[arg(long)]
         unsafe_fixes: bool,
         /// Treat stdin as BibTeX if this path ends in `.bib`, or LaTeX otherwise.
-        /// This path only selects the language for stdin.
+        /// Use the path's directory for config discovery. Badness reads the
+        /// content from stdin.
         #[arg(long, value_name = "PATH")]
         stdin_filepath: Option<PathBuf>,
         /// Gitignore-style pattern to skip during directory discovery (repeatable).

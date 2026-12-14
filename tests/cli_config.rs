@@ -351,23 +351,83 @@ fn lint_resolves_references_across_files_with_different_declarations() {
 }
 
 #[test]
-fn parse_uses_the_named_files_config_but_stdin_uses_the_working_directory() {
+fn parse_uses_the_named_files_config() {
+    let dir = repo_dir();
+    let root = dir.path();
+    std::fs::create_dir(root.join("chapters")).unwrap();
+    std::fs::write(root.join("badness.toml"), "").unwrap();
+    std::fs::write(root.join("chapters/badness.toml"), ALIAS_CONFIG).unwrap();
+    std::fs::write(root.join("chapters/doc.tex"), ALIAS_DOC).unwrap();
+
+    let output = run(root, &["parse", "chapters/doc.tex"]);
+    assert!(output.status.success(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stdout).contains("ENVIRONMENT"));
+}
+
+#[test]
+fn format_stdin_uses_the_filename_for_config_discovery() {
     let dir = repo_dir();
     let root = dir.path();
     std::fs::create_dir(root.join("chapters")).unwrap();
     std::fs::write(root.join("badness.toml"), "[format]\nline-width = 20\n").unwrap();
     std::fs::write(
         root.join("chapters/badness.toml"),
-        format!("[format]\nline-width = 100\n{ALIAS_CONFIG}"),
+        "[format]\nline-width = 100\n",
     )
     .unwrap();
-    std::fs::write(root.join("chapters/doc.tex"), ALIAS_DOC).unwrap();
 
-    let output = run(root, &["parse", "chapters/doc.tex"]);
-    assert!(output.status.success(), "{output:?}");
-    assert!(String::from_utf8_lossy(&output.stdout).contains("ENVIRONMENT"));
+    let bare = format_stdin(root, None, &[]);
+    assert!(bare.status.success(), "{bare:?}");
+    assert!(max_line_width(&bare.stdout) <= 20, "{bare:?}");
 
-    let output = format_stdin(root, None, &["--stdin-filepath", "chapters/doc.tex"]);
-    assert!(output.status.success(), "{output:?}");
-    assert!(max_line_width(&output.stdout) <= 20, "{output:?}");
+    for name in ["chapters/doc.tex", "chapters/unsaved/doc.tex"] {
+        let named = format_stdin(root, None, &["--stdin-filepath", name]);
+        assert!(named.status.success(), "{named:?}");
+        assert_eq!(named.stdout, LONG_LINE.as_bytes());
+    }
+
+    let explicit = format_stdin(
+        root,
+        None,
+        &[
+            "--config",
+            "badness.toml",
+            "--stdin-filepath",
+            "chapters/doc.tex",
+        ],
+    );
+    assert!(explicit.status.success(), "{explicit:?}");
+    assert_eq!(explicit.stdout, bare.stdout);
+}
+
+#[test]
+fn lint_stdin_uses_the_filename_for_config_discovery() {
+    let dir = repo_dir();
+    let root = dir.path();
+    std::fs::create_dir(root.join("chapters")).unwrap();
+    std::fs::write(root.join("badness.toml"), "[lint]\nselect = []\n").unwrap();
+    std::fs::write(
+        root.join("chapters/badness.toml"),
+        "[lint]\nselect = ['ellipsis']\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("input.tex"), "Wait ... what\n").unwrap();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_badness"))
+        .args([
+            "lint",
+            "--output=json",
+            "--stdin-filepath",
+            "chapters/unsaved.tex",
+            "-",
+        ])
+        .current_dir(root)
+        .env_remove("BADNESS_CONFIG")
+        .stdin(std::fs::File::open(root.join("input.tex")).unwrap())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let findings: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(findings[0]["rule"], "ellipsis");
+    assert_eq!(findings[0]["path"], "<stdin>");
 }

@@ -26,9 +26,10 @@ Status: `[ ]` todo · `[~]` in progress · `[x]` done
   fields used by Panache. Emit `[]` for successful all-excluded runs. Report
   serialization errors, including unrepresentable filenames, as failures. Test
   exit codes, stdout, and stderr together.
-- [ ] **Settle config discovery and validation.** Document and test one CLI
-  config per invocation, discovered from the working directory, and document
-  the LSP's per-document discovery. Keep valid declarations working when the
+- [x] **Align CLI and language-server config discovery.** Named files use the
+  nearest project config, including directory scans. Stdin starts in the
+  working directory, and `--config` applies one file to the entire invocation.
+- [ ] **Settle config validation.** Keep valid declarations working when the
   built-in catalog gains a command or environment. Define a general collision
   policy that preserves structural safety and replaces the cleveref-specific
   exceptions. Align explicit width bounds across the CLI, TOML, and editor

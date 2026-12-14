@@ -106,8 +106,9 @@ pub enum LineEndingArg {
 pub struct Cli {
     #[command(subcommand)]
     pub command: Command,
-    /// Use this `badness.toml` for `format`, `lint`, `parse`, or `debug format`
-    /// instead of discovering one.
+    /// Use this configuration for all inputs to `format`, `lint`, `parse`, or
+    /// `debug format`. By default, named files use the nearest `badness.toml`
+    /// and stdin uses the working directory.
     #[arg(long, value_name = "PATH", global = true, conflicts_with = "no_config")]
     pub config: Option<PathBuf>,
     /// Ignore any `badness.toml` (project, `$BADNESS_CONFIG`, or global) and

@@ -635,12 +635,12 @@ impl Config {
     /// filesystem root. The global user config is *not* consulted here; that
     /// fallback lives in [`resolve`](Self::resolve).
     pub fn discover(start: &Path) -> Result<Option<(PathBuf, Self)>, ConfigError> {
-        Self::discover_with_paths(start).map(|found| found.map(|(path, config, _)| (path, config)))
+        Self::discover_path(start)?
+            .map(|path| Self::load_from(&path).map(|config| (path, config)))
+            .transpose()
     }
 
-    fn discover_with_paths(
-        start: &Path,
-    ) -> Result<Option<(PathBuf, Self, Vec<PathBuf>)>, ConfigError> {
+    fn discover_path(start: &Path) -> Result<Option<PathBuf>, ConfigError> {
         let canonical = start.canonicalize().map_err(|source| ConfigError::Io {
             path: start.to_path_buf(),
             source,
@@ -648,11 +648,10 @@ impl Config {
         for dir in canonical.ancestors() {
             let candidate = dir.join(CONFIG_FILE_NAME);
             if candidate.is_file() {
-                let (config, paths) = Self::load_from_with_paths(&candidate)?;
-                return Ok(Some((candidate, config, paths)));
+                return Ok(Some(candidate));
             }
             if dir.join(".git").exists() {
-                return Ok(None);
+                break;
             }
         }
         Ok(None)
@@ -680,13 +679,7 @@ impl Config {
         no_config: bool,
         anchor: &Path,
     ) -> Result<(Self, ConfigSource, Vec<PathBuf>), ConfigError> {
-        Self::resolve_with_fallbacks_and_paths(
-            explicit,
-            no_config,
-            anchor,
-            env_config_path().as_deref(),
-            global_config_path().as_deref(),
-        )
+        ConfigSource::for_directory(explicit, no_config, anchor)?.load_with_paths()
     }
 
     /// [`resolve`](Self::resolve) with the env and global fallback paths
@@ -704,6 +697,7 @@ impl Config {
             .map(|(config, source, _)| (config, source))
     }
 
+    #[cfg(test)]
     fn resolve_with_fallbacks_and_paths(
         explicit: Option<&Path>,
         no_config: bool,
@@ -711,31 +705,7 @@ impl Config {
         env: Option<&Path>,
         global: Option<&Path>,
     ) -> Result<(Self, ConfigSource, Vec<PathBuf>), ConfigError> {
-        if no_config {
-            return Ok((Self::default(), ConfigSource::None, Vec::new()));
-        }
-        if let Some(path) = explicit {
-            let (config, paths) = Self::load_from_with_paths(path)?;
-            return Ok((config, ConfigSource::Explicit(path.to_path_buf()), paths));
-        }
-        if let Some((path, config, paths)) = Self::discover_with_paths(anchor)? {
-            return Ok((config, ConfigSource::Discovered(path), paths));
-        }
-        // A set `$BADNESS_CONFIG` shadows the global config entirely, and a
-        // missing or broken file is a hard error rather than a fall-through:
-        // it is the config that would apply, and silently ignoring it would
-        // hide a typo'd path indefinitely.
-        if let Some(path) = env {
-            let (config, paths) = Self::load_from_with_paths(path)?;
-            return Ok((config, ConfigSource::Env(path.to_path_buf()), paths));
-        }
-        // Same rationale: a broken global config is a hard error, not a
-        // silent fall-through to built-in defaults.
-        if let Some(path) = global {
-            let (config, paths) = Self::load_from_with_paths(path)?;
-            return Ok((config, ConfigSource::Global(path.to_path_buf()), paths));
-        }
-        Ok((Self::default(), ConfigSource::None, Vec::new()))
+        ConfigSource::select(explicit, no_config, anchor, env, global)?.load_with_paths()
     }
 }
 
@@ -875,7 +845,7 @@ fn merge_config_tables(child: &mut toml::Table, parent: toml::Table) {
 /// anchors them at its own directory, while the global config has no project
 /// location and anchors at the caller's directory instead (see
 /// [`exclude_root`](Self::exclude_root)).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ConfigSource {
     /// Loaded from an explicit `--config <path>`.
     Explicit(PathBuf),
@@ -892,6 +862,51 @@ pub enum ConfigSource {
 }
 
 impl ConfigSource {
+    pub(crate) fn for_directory(
+        explicit: Option<&Path>,
+        no_config: bool,
+        directory: &Path,
+    ) -> Result<Self, ConfigError> {
+        Self::select(
+            explicit,
+            no_config,
+            directory,
+            env_config_path().as_deref(),
+            global_config_path().as_deref(),
+        )
+    }
+
+    fn select(
+        explicit: Option<&Path>,
+        no_config: bool,
+        directory: &Path,
+        env: Option<&Path>,
+        global: Option<&Path>,
+    ) -> Result<Self, ConfigError> {
+        if no_config {
+            return Ok(Self::None);
+        }
+        if let Some(path) = explicit {
+            return Ok(Self::Explicit(path.to_path_buf()));
+        }
+        if let Some(path) = Config::discover_path(directory)? {
+            return Ok(Self::Discovered(path));
+        }
+        // Select the fallback before loading it so a broken file is reported.
+        if let Some(path) = env {
+            return Ok(Self::Env(path.to_path_buf()));
+        }
+        Ok(global.map_or(Self::None, |path| Self::Global(path.to_path_buf())))
+    }
+
+    fn load_with_paths(self) -> Result<(Config, Self, Vec<PathBuf>), ConfigError> {
+        let (config, paths) = match self.path() {
+            Some(path) => Config::load_from_with_paths(path)?,
+            None => (Config::default(), Vec::new()),
+        };
+        Ok((config, self, paths))
+    }
+
     /// Path of the resolved config file, if any.
     pub fn path(&self) -> Option<&Path> {
         match self {

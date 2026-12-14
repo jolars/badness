@@ -5,26 +5,28 @@
 //! `clap_complete` / `clapdown`).
 
 mod cli;
+mod cli_config;
 include!("modules.rs");
 
 use std::io::{BufWriter, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use crate::config::{Config, ConfigSource};
+use crate::cli_config::{CliConfig, ConfiguredFile, DiscoveryError};
+use crate::config::Config;
 use crate::declarations::ResolvedDeclarations;
 use crate::file_discovery::{
-    ExcludeFilter, FileDiscoveryError, FileKind, SUPPORTED_FILE_EXTENSIONS, collect_lint_files,
-    file_kind_or_tex,
+    FileDiscoveryError, FileKind, SUPPORTED_FILE_EXTENSIONS, file_kind_or_tex,
 };
+use crate::formatter::check::{CheckError, check_files};
 use crate::formatter::perturb::{
     ConvergenceError, DEFAULT_SINGLE_FLIP_SAMPLES, check_trivia_convergence, nontrivia_content,
     survey_trivia_invariance,
 };
+use crate::formatter::sentence::{SentenceLanguage, resolve_owned};
 use crate::formatter::{
     ChangedFile, FormatOptions, ItemIndent, LatexFormatOptions, LineEnding, MathWrap,
-    SentenceOptions, WrapMode, check_paths_with_options, format_file_with_packages_options,
-    format_with_options,
+    SentenceOptions, WrapMode, format_file_with_packages_options, format_with_options,
 };
 use crate::incremental::normalize_path;
 use crate::linter::{
@@ -34,6 +36,7 @@ use crate::linter::{
 use crate::project::include::collect_include_edges_with;
 use crate::project::scopes::{DocumentRoot, DocumentScopes};
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
 
 use crate::cli::{
     Cli, ColorChoice, Command, DebugChecksArg, DebugCommand, ItemIndentArg, LineEndingArg,
@@ -137,6 +140,10 @@ fn main() -> ExitCode {
         quiet,
     } = Cli::parse();
     let out = OutputOptions { color, quiet };
+    let cli_config = CliConfig {
+        explicit: config_arg,
+        no_config,
+    };
     match command {
         Command::Format {
             paths,
@@ -151,43 +158,26 @@ fn main() -> ExitCode {
             exclude,
             force_exclude,
         } => {
-            // Discover/load `badness.toml` from the working directory (one config
-            // per invocation), falling back to the global user config. The exclude
-            // filter is rooted at the config's directory so its patterns resolve
-            // relative to it.
-            let anchor = match cwd_anchor() {
-                Ok(anchor) => anchor,
-                Err(code) => return code,
+            let prepare = move |config: Config| {
+                let style = resolve_style(
+                    &config,
+                    line_width,
+                    indent_width,
+                    item_indent,
+                    wrap,
+                    math_wrap,
+                    line_ending,
+                );
+                CliFormatSettings::new(config, style)
             };
-            let (config, config_source) =
-                match resolve_config(config_arg.as_deref(), no_config, &anchor) {
-                    Ok(resolved) => resolved,
-                    Err(code) => return code,
-                };
-            let exclude_filter =
-                match build_exclude_filter(&config, &config_source, &anchor, &exclude) {
-                    Ok(filter) => filter.with_force_exclude(force_exclude),
-                    Err(code) => return code,
-                };
-
-            let style = resolve_style(
-                &config,
-                line_width,
-                indent_width,
-                item_indent,
-                wrap,
-                math_wrap,
-                line_ending,
-            );
-            let mut abbrev_scratch = Vec::new();
-            let declarations = config.resolved_declarations();
-            let options = latex_options(&config, style, &declarations, &mut abbrev_scratch);
             run_format(
+                &cli_config,
                 &paths,
                 check,
                 stdin_filepath.as_deref(),
-                options,
-                &exclude_filter,
+                exclude,
+                force_exclude,
+                prepare,
                 out,
             )
         }
@@ -207,61 +197,41 @@ fn main() -> ExitCode {
             if let Some(rule) = explain {
                 return run_explain(&rule);
             }
-            let anchor = match cwd_anchor() {
-                Ok(anchor) => anchor,
-                Err(code) => return code,
+            let prepare = move |mut config: Config| {
+                if !select.is_empty() {
+                    config.lint.select = Some(select.clone());
+                }
+                config.lint.extend_select.extend_from_slice(&extend_select);
+                if !ignore.is_empty() {
+                    config.lint.ignore.clone_from(&ignore);
+                }
+                let (rules, unknown) = RuleSelection::resolve(
+                    config.lint.select.as_deref(),
+                    &config.lint.extend_select,
+                    &config.lint.ignore,
+                );
+                for id in &unknown {
+                    eprintln!("badness: warning: unknown lint rule `{id}`");
+                }
+                LintSettings {
+                    rules,
+                    declared: config.resolved_declarations(),
+                }
             };
-            let (mut config, config_source) =
-                match resolve_config(config_arg.as_deref(), no_config, &anchor) {
-                    Ok(resolved) => resolved,
-                    Err(code) => return code,
-                };
-            let exclude_filter =
-                match build_exclude_filter(&config, &config_source, &anchor, &exclude) {
-                    Ok(filter) => filter.with_force_exclude(force_exclude),
-                    Err(code) => return code,
-                };
-            // CLI `--select`/`--ignore` override the configured selection when given.
-            if !select.is_empty() {
-                config.lint.select = Some(select);
-            }
-            config.lint.extend_select.extend(extend_select);
-            if !ignore.is_empty() {
-                config.lint.ignore = ignore;
-            }
-            let (rules, unknown) = RuleSelection::resolve(
-                config.lint.select.as_deref(),
-                &config.lint.extend_select,
-                &config.lint.ignore,
-            );
-            for id in &unknown {
-                eprintln!("badness: warning: unknown lint rule `{id}`");
-            }
             run_lint(
+                &cli_config,
                 &paths,
                 fix,
                 unsafe_fixes,
                 stdin_filepath.as_deref(),
-                &exclude_filter,
-                &rules,
-                &config.resolved_declarations(),
+                exclude,
+                force_exclude,
+                prepare,
                 lint_output_mode(output),
                 out.color,
             )
         }
-        Command::Parse { path } => {
-            // Resolve the same declarations as formatting and linting so
-            // the CST dump reflects the selected configuration.
-            let anchor = match cwd_anchor() {
-                Ok(anchor) => anchor,
-                Err(code) => return code,
-            };
-            let (config, _) = match resolve_config(config_arg.as_deref(), no_config, &anchor) {
-                Ok(resolved) => resolved,
-                Err(code) => return code,
-            };
-            run_parse(path.as_slice(), &config.resolved_declarations())
-        }
+        Command::Parse { path } => run_parse(&cli_config, path.as_slice()),
         Command::Lsp => run_lsp(),
         Command::InverseSearch {
             input,
@@ -283,32 +253,20 @@ fn main() -> ExitCode {
                 exclude,
                 force_exclude,
             } => {
-                let anchor = match cwd_anchor() {
-                    Ok(anchor) => anchor,
-                    Err(code) => return code,
+                let prepare = move |config: Config| {
+                    let style = resolve_style(&config, line_width, None, None, wrap, None, None);
+                    CliFormatSettings::new(config, style)
                 };
-                let (config, config_source) =
-                    match resolve_config(config_arg.as_deref(), no_config, &anchor) {
-                        Ok(resolved) => resolved,
-                        Err(code) => return code,
-                    };
-                let exclude_filter =
-                    match build_exclude_filter(&config, &config_source, &anchor, &exclude) {
-                        Ok(filter) => filter.with_force_exclude(force_exclude),
-                        Err(code) => return code,
-                    };
-                let style = resolve_style(&config, line_width, None, None, wrap, None, None);
-                let mut abbrev_scratch = Vec::new();
-                let declarations = config.resolved_declarations();
-                let options = latex_options(&config, style, &declarations, &mut abbrev_scratch);
                 run_debug_format(
+                    &cli_config,
                     &paths,
                     checks,
                     report,
                     dump_dir.as_deref(),
                     dump_passes,
-                    options,
-                    &exclude_filter,
+                    exclude,
+                    force_exclude,
+                    prepare,
                 )
             }
             DebugCommand::EchoArgs { out, args } => run_debug_echo_args(&out, &args),
@@ -342,21 +300,42 @@ fn run_debug_echo_args(out: &Path, args: &[String]) -> ExitCode {
     }
 }
 
-fn latex_options<'a>(
-    config: &'a Config,
-    style: FormatOptions,
-    declarations: &'a ResolvedDeclarations,
-    abbrev_scratch: &'a mut Vec<String>,
-) -> LatexFormatOptions<'a> {
-    let mut options = LatexFormatOptions::new(style);
-    options.sentence = SentenceOptions::resolve(
-        config.format.lang.as_deref(),
-        &config.format.no_break_abbreviations,
-        abbrev_scratch,
-    );
-    options.skip_environments = &config.format.skip_environments;
-    options.declarations = Some(declarations);
-    options
+struct CliFormatSettings {
+    layout: FormatOptions,
+    sentence_lang: SentenceLanguage,
+    sentence_no_break: Vec<String>,
+    skip_environments: Vec<String>,
+    declared: ResolvedDeclarations,
+}
+
+impl CliFormatSettings {
+    fn new(config: Config, layout: FormatOptions) -> Self {
+        let (sentence_lang, sentence_no_break) = resolve_owned(
+            config.format.lang.as_deref(),
+            &config.format.no_break_abbreviations,
+        );
+        Self {
+            layout,
+            sentence_lang,
+            sentence_no_break,
+            declared: config.resolved_declarations(),
+            skip_environments: config.format.skip_environments,
+        }
+    }
+
+    fn options(&self) -> LatexFormatOptions<'_> {
+        let mut options = LatexFormatOptions::new(self.layout);
+        options.sentence =
+            SentenceOptions::from_resolved(self.sentence_lang, &self.sentence_no_break);
+        options.skip_environments = &self.skip_environments;
+        options.declarations = Some(&self.declared);
+        options
+    }
+}
+
+struct LintSettings {
+    rules: RuleSelection,
+    declared: ResolvedDeclarations,
 }
 
 /// CLI flags override the corresponding configured policies and widths.
@@ -398,49 +377,29 @@ fn resolve_style(
     style
 }
 
-/// The directory to anchor config discovery and exclude-pattern roots at: the
-/// current working directory.
 fn cwd_anchor() -> Result<PathBuf, ExitCode> {
-    std::env::current_dir().map_err(|err| {
-        eprintln!("badness: cannot determine the current directory: {err}");
-        exit_error()
-    })
+    std::env::current_dir()
+        .map_err(|error| config_error(format!("cannot determine the current directory: {error}")))
 }
 
-/// Resolve the effective config, mapping any [`ConfigError`] to a stderr message
-/// and exit code 2.
-fn resolve_config(
-    explicit: Option<&Path>,
-    no_config: bool,
-    anchor: &Path,
-) -> Result<(Config, ConfigSource), ExitCode> {
-    Config::resolve(explicit, no_config, anchor).map_err(|err| {
-        eprintln!("badness: {err}");
-        exit_error()
-    })
+fn config_error(message: String) -> ExitCode {
+    eprintln!("badness: {message}");
+    exit_error()
 }
 
-/// Build the directory-discovery exclude filter from the resolved config plus any
-/// `--exclude` CLI patterns. Patterns resolve relative to the directory holding
-/// `badness.toml`, or relative to `anchor` for the env and global user configs
-/// and the no-config case ([`ConfigSource::exclude_root`]).
-fn build_exclude_filter(
-    config: &Config,
-    source: &ConfigSource,
-    anchor: &Path,
-    cli_excludes: &[String],
-) -> Result<ExcludeFilter, ExitCode> {
-    let root = source.exclude_root(anchor);
-    let patterns = config.exclude_patterns(cli_excludes);
-    ExcludeFilter::new(root, &patterns).map_err(|err| {
-        eprintln!("badness: {err}");
-        exit_error()
-    })
+fn discovery_error(error: DiscoveryError) -> ExitCode {
+    match error {
+        DiscoveryError::Config(message) => config_error(message),
+        DiscoveryError::Walk(error) => {
+            report_discovery_error(&error);
+            exit_error()
+        }
+    }
 }
 
-/// A commented starter `badness.toml` showing defaults and examples.
 const STARTER_CONFIG: &str = "\
 # badness configuration. All keys are optional; values are defaults or examples.
+# Put this file in your project root. For each file, the nearest badness.toml applies.
 
 # Inherit settings from another config; relative paths use this file's directory.
 # extend = \"../shared/badness.toml\"
@@ -584,9 +543,8 @@ fn run_explain(id: &str) -> ExitCode {
     }
 }
 
-/// Result of reading one discovered source in parallel: its `(path, text, kind)`
-/// on success, or the `(path, error)` to report on failure.
-type ReadResult = Result<(PathBuf, String, FileKind), (PathBuf, std::io::Error)>;
+type LintSource = (PathBuf, String, FileKind, Arc<LintSettings>);
+type ReadResult = Result<LintSource, (PathBuf, std::io::Error)>;
 
 #[derive(Default)]
 struct SupplementalBibliographies {
@@ -709,21 +667,18 @@ fn analyze_source(
 /// inputs. These files feed citation resolution but are not themselves lint
 /// targets, so a system-wide database cannot unexpectedly add standalone
 /// BibTeX findings to `badness lint doc.tex`.
-fn supplemental_bibliographies(
-    sources: &[(PathBuf, String, FileKind)],
-    declared: &ResolvedDeclarations,
-) -> SupplementalBibliographies {
+fn supplemental_bibliographies(sources: &[LintSource]) -> SupplementalBibliographies {
     let mut out = SupplementalBibliographies::default();
     let mut loaded: BTreeSet<PathBuf> = sources
         .iter()
-        .map(|(path, _, _)| lint_path_identity(path))
+        .map(|(path, _, _, _)| lint_path_identity(path))
         .collect();
 
-    for (path, content, kind) in sources {
+    for (path, content, kind, settings) in sources {
         if !kind.is_latex() {
             continue;
         }
-        let parsed = parse_with_declarations(content, kind.lex_config(), declared);
+        let parsed = parse_with_declarations(content, kind.lex_config(), &settings.declared);
         let root = parsed.syntax();
         let identity = lint_path_identity(path);
         let base_dir = identity.parent();
@@ -775,79 +730,54 @@ fn lint_path_identity(path: &Path) -> PathBuf {
     normalize_path(path)
 }
 
-fn collect_unique_lint_files(
-    paths: &[PathBuf],
-    exclude: &ExcludeFilter,
-) -> Result<Vec<(PathBuf, FileKind)>, FileDiscoveryError> {
-    let mut files = collect_lint_files(paths, exclude)?;
-    let mut seen = HashSet::new();
-    files.retain(|(path, _)| seen.insert(lint_path_identity(path)));
-    Ok(files)
-}
-
-/// Lint each path (or stdin), rendering parse diagnostics. Exits non-zero if
-/// any diagnostics are reported or any file fails to read. With `fix`, safe
-/// autofixes (plus unsafe ones when `unsafe_fixes` is set) are applied in place
-/// first; the reporting pass below then shows whatever findings remain.
+/// Lint each file or stdin, applying fixes before the reporting pass.
 #[allow(clippy::too_many_arguments)]
 fn run_lint(
+    cli: &CliConfig,
     paths: &[PathBuf],
     fix: bool,
     unsafe_fixes: bool,
     stdin_filepath: Option<&Path>,
-    exclude: &ExcludeFilter,
-    rules: &RuleSelection,
-    declared: &ResolvedDeclarations,
+    exclude: Vec<String>,
+    force_exclude: bool,
+    prepare: impl Fn(Config) -> LintSettings + Send + 'static,
     mode: OutputMode,
     color: ColorChoice,
 ) -> ExitCode {
-    let paths = match inputs_or_exit(paths, "lint", LINT_MISSING_INPUT) {
-        Inputs::Stdin => None,
-        Inputs::Paths(paths) => Some(paths),
-    };
+    let inputs = inputs_or_exit(paths, "lint", LINT_MISSING_INPUT);
 
-    // Apply fixes in place first; the reporting pass below then re-reads from
-    // disk and shows whatever findings remain. This is a two-pass flow.
-    // Stdin has nowhere to write back, so `--fix` only acts on files.
-    if fix
-        && let Some(paths) = paths
-        && let Some(code) = apply_fixes_to_paths(paths, unsafe_fixes, exclude, rules, declared)
-    {
-        return code;
-    }
-
-    // Hold each file's text (and which pipeline it feeds) in memory keyed by the
-    // label we report it under, so the renderer can fetch source for snippets
-    // without re-reading from disk (and so stdin, which has no path, still gets a
-    // source). Stdin has no extension to dispatch on, so it is LaTeX unless
-    // `--stdin-filepath` names the buffer (`.bib` -> BibTeX); the label stays
-    // `<stdin>` regardless, so the named path never reaches the report or disk.
-    let mut sources: Vec<(PathBuf, String, FileKind)> = Vec::new();
+    // Keep source text for diagnostic snippets and one shared project analysis
+    // across files, even when those files use different configurations.
+    let mut sources: Vec<LintSource> = Vec::new();
     let mut failed = false;
 
-    if let Some(paths) = paths {
-        let files = match collect_unique_lint_files(paths, exclude) {
+    if let Inputs::Paths(paths) = inputs {
+        let mut files = match cli.discover(paths, exclude, force_exclude, prepare) {
             Ok(files) => files,
-            Err(err) => {
-                report_discovery_error(&err);
-                return exit_error();
-            }
+            Err(error) => return discovery_error(error),
         };
-        if files.is_empty() && !exclude.force() {
+        let mut seen = HashSet::new();
+        files.retain(|(path, _, _)| seen.insert(lint_path_identity(path)));
+        if files.is_empty() && !force_exclude {
             eprintln!(
                 "badness: no {SUPPORTED_FILE_EXTENSIONS} files found under the provided input paths"
             );
             return exit_error();
+        }
+        if fix && let Some(code) = apply_fixes_to_paths(&files, unsafe_fixes) {
+            return code;
         }
         // Read every file in parallel (IO-bound; the OS serves many opens at once).
         // Order-preserving collect keeps `sources` in the discovered (sorted) order,
         // then a serial fold reports read failures deterministically.
         let read_results: Vec<ReadResult> = files
             .par_iter()
-            .map(|(path, kind)| match std::fs::read_to_string(path) {
-                Ok(content) => Ok((path.clone(), content, *kind)),
-                Err(err) => Err((path.clone(), err)),
-            })
+            .map(
+                |(path, kind, settings)| match std::fs::read_to_string(path) {
+                    Ok(content) => Ok((path.clone(), content, *kind, Arc::clone(settings))),
+                    Err(err) => Err((path.clone(), err)),
+                },
+            )
             .collect();
         for result in read_results {
             match result {
@@ -859,22 +789,22 @@ fn run_lint(
             }
         }
     } else {
+        let config = match cli.load_stdin(&exclude) {
+            Ok(config) => config,
+            Err(error) => return config_error(error),
+        };
+        let settings = Arc::new(prepare(config));
         let mut input = String::new();
         if let Err(err) = std::io::stdin().read_to_string(&mut input) {
             eprintln!("badness: cannot read stdin: {err}");
             return exit_error();
         }
         let kind = stdin_filepath.map_or(FileKind::Tex, file_kind_or_tex);
-        sources.push((PathBuf::from("<stdin>"), input, kind));
+        sources.push((PathBuf::from("<stdin>"), input, kind, settings));
     }
 
-    let supplemental = supplemental_bibliographies(&sources, declared);
-    let mut diagnostics =
-        collect_project_diagnostics_with_bibliographies(&sources, declared, &supplemental);
-
-    // Drop findings from rules the config/CLI deselected. Parse diagnostics
-    // (`rule == "parse"`) are always kept (see `RuleSelection::is_active`).
-    diagnostics.retain(|d| rules.is_active(d.rule));
+    let supplemental = supplemental_bibliographies(&sources);
+    let mut diagnostics = collect_project_diagnostics(&sources, &supplemental);
 
     // Findings from the two pipelines arrive interleaved by file; sort so the
     // renderer presents them deterministically (by path, then position).
@@ -903,7 +833,7 @@ fn run_lint(
         // not a linear scan of every source (quadratic over a large project).
         let source_index: HashMap<&Path, &str> = sources
             .iter()
-            .map(|(p, text, _)| (p.as_path(), text.as_str()))
+            .map(|(p, text, _, _)| (p.as_path(), text.as_str()))
             .collect();
         let source_for = |path: &Path| source_index.get(path).map(|s| s.to_string());
         // The text modes print to stderr, so that is the stream `--color auto`
@@ -929,28 +859,15 @@ fn run_lint(
     }
 }
 
-/// Run the project lint pipeline over in-memory `sources`, returning every
-/// finding (parse + lint, unfiltered by rule selection and unsorted).
+/// Run project-wide lint resolution and filter findings by each file's rules.
 fn collect_project_diagnostics(
-    sources: &[(PathBuf, String, FileKind)],
-    declared: &ResolvedDeclarations,
-) -> Vec<Diagnostic> {
-    collect_project_diagnostics_with_bibliographies(
-        sources,
-        declared,
-        &SupplementalBibliographies::default(),
-    )
-}
-
-fn collect_project_diagnostics_with_bibliographies(
-    sources: &[(PathBuf, String, FileKind)],
-    declared: &ResolvedDeclarations,
+    sources: &[LintSource],
     supplemental: &SupplementalBibliographies,
 ) -> Vec<Diagnostic> {
     // Rayon collects the per-file analyses in source order.
     let identities: Vec<_> = sources
         .iter()
-        .map(|(path, _, _)| {
+        .map(|(path, _, _, _)| {
             if path == Path::new("<stdin>") {
                 path.clone()
             } else {
@@ -961,12 +878,14 @@ fn collect_project_diagnostics_with_bibliographies(
     let display_paths: HashMap<_, _> = identities
         .iter()
         .cloned()
-        .zip(sources.iter().map(|(path, _, _)| path.clone()))
+        .zip(sources.iter().map(|(path, _, _, _)| path.clone()))
         .collect();
     let analyses: Vec<FileAnalysis> = sources
         .par_iter()
         .zip(&identities)
-        .map(|((_, content, kind), path)| analyze_source(path, content, *kind, declared))
+        .map(|((_, content, kind, settings), path)| {
+            analyze_source(path, content, *kind, &settings.declared)
+        })
         .collect();
 
     let mut diagnostics: Vec<Diagnostic> = Vec::new();
@@ -1064,6 +983,13 @@ fn collect_project_diagnostics_with_bibliographies(
     for result in lint_results {
         diagnostics.extend(result);
     }
+    let rules_by_file: HashMap<_, _> = identities
+        .iter()
+        .zip(sources)
+        .map(|(path, (_, _, _, settings))| (path.as_path(), &settings.rules))
+        .collect();
+    diagnostics
+        .retain(|diagnostic| rules_by_file[diagnostic.path.as_path()].is_active(diagnostic.rule));
     let restore_path = |path: &mut PathBuf| {
         if let Some(display) = resolved.display_paths.get(path) {
             path.clone_from(display);
@@ -1083,32 +1009,11 @@ fn collect_project_diagnostics_with_bibliographies(
     diagnostics
 }
 
-/// Discover lintable files under `paths` and apply autofixes in place. Returns
-/// `Some(exit_code)` only on a hard error (discovery / IO); on success returns
-/// `None` so the caller falls through to the normal reporting pass.
-///
-/// Both `.tex` and `.bib` files are fixed, each through its own linter; rules that
-/// emit no autofix (the report-only majority) leave their findings for the
-/// reporting pass that follows.
+/// Apply autofixes before the reporting pass.
 fn apply_fixes_to_paths(
-    paths: &[PathBuf],
+    files: &[ConfiguredFile<LintSettings>],
     include_unsafe: bool,
-    exclude: &ExcludeFilter,
-    rules: &RuleSelection,
-    declared: &ResolvedDeclarations,
 ) -> Option<ExitCode> {
-    let files = match collect_unique_lint_files(paths, exclude) {
-        Ok(files) => files,
-        Err(err) => {
-            report_discovery_error(&err);
-            return Some(exit_error());
-        }
-    };
-    if files.is_empty() {
-        // Let the reporting pass handle the empty set, including JSON output.
-        return None;
-    }
-
     // Fix each file in parallel: `fix_file` is a pure per-file fixpoint (read, lint,
     // apply, write back) with no shared mutable state, and distinct output files
     // never race. The order-preserving collect lets the serial fold below report
@@ -1116,8 +1021,14 @@ fn apply_fixes_to_paths(
     // order, mirroring `run_format_paths`.
     let outcomes: Vec<FixOutcome> = files
         .par_iter()
-        .map(
-            |(path, kind)| match fix_file(path, *kind, include_unsafe, rules, declared) {
+        .map(|(path, kind, settings)| {
+            match fix_file(
+                path,
+                *kind,
+                include_unsafe,
+                &settings.rules,
+                &settings.declared,
+            ) {
                 Ok(0) => FixOutcome::Unchanged,
                 Ok(n) => FixOutcome::Applied {
                     path: path.clone(),
@@ -1126,8 +1037,8 @@ fn apply_fixes_to_paths(
                 Err(err) => {
                     FixOutcome::Failed(format!("badness: cannot fix {}: {err}", path.display()))
                 }
-            },
-        )
+            }
+        })
         .collect();
 
     let mut failed = false;
@@ -1147,7 +1058,7 @@ fn apply_fixes_to_paths(
     // Second pass: cross-file fixes, which need whole-project resolution the
     // per-file pass above deliberately lacks. A no-op unless a rule emits a fix
     // that reaches into another file.
-    if let Err(err) = apply_cross_file_fixes(&files, include_unsafe, rules, declared) {
+    if let Err(err) = apply_cross_file_fixes(files, include_unsafe) {
         eprintln!("badness: cannot apply cross-file fixes: {err}");
         failed = true;
     }
@@ -1260,17 +1171,14 @@ fn apply_project_fixes(
 /// Run after per-file fixes so resolution sees the updated sources. Rebuild
 /// resolution after each batch because a fix can change labels and references.
 fn apply_cross_file_fixes(
-    files: &[(PathBuf, FileKind)],
+    files: &[ConfiguredFile<LintSettings>],
     include_unsafe: bool,
-    rules: &RuleSelection,
-    declared: &ResolvedDeclarations,
 ) -> std::io::Result<()> {
     // Only LaTeX-family files take part in cross-file resolution (`.bib` has none
     // yet); a set of one can't host a cross-file edit.
-    let members: Vec<(PathBuf, FileKind)> = files
+    let members: Vec<_> = files
         .iter()
-        .filter(|(_, k)| !matches!(k, FileKind::Bib))
-        .cloned()
+        .filter(|(_, kind, _)| kind.is_latex())
         .collect();
     if members.len() <= 1 {
         return Ok(());
@@ -1279,13 +1187,16 @@ fn apply_cross_file_fixes(
     // Read the current on-disk text of every member (already carries the per-file
     // pass's edits). Snapshot each file's pre-fix parse-error count for the guard.
     let mut texts: HashMap<PathBuf, String> = HashMap::new();
-    let kinds: HashMap<PathBuf, FileKind> = members.iter().cloned().collect();
+    let settings_by_path: HashMap<_, _> = members
+        .iter()
+        .map(|(path, kind, settings)| (path.as_path(), (*kind, settings.as_ref())))
+        .collect();
     let mut errors_before: HashMap<PathBuf, usize> = HashMap::new();
-    for (path, kind) in &members {
+    for (path, kind, settings) in &members {
         let text = std::fs::read_to_string(path)?;
         errors_before.insert(
             path.clone(),
-            debug_parse_error_count(&text, *kind, declared),
+            debug_parse_error_count(&text, *kind, &settings.declared),
         );
         texts.insert(path.clone(), text);
     }
@@ -1293,23 +1204,23 @@ fn apply_cross_file_fixes(
     let mut changed: BTreeSet<PathBuf> = BTreeSet::new();
     let mut skipped = 0usize;
     for _ in 0..MAX_FIX_ITERATIONS {
-        let sources: Vec<(PathBuf, String, FileKind)> = members
+        let sources: Vec<LintSource> = members
             .iter()
-            .map(|(p, k)| (p.clone(), texts[p].clone(), *k))
+            .map(|(p, k, settings)| (p.clone(), texts[p].clone(), *k, Arc::clone(settings)))
             .collect();
-        let fixes: Vec<(PathBuf, Fix)> = collect_project_diagnostics(&sources, declared)
-            .into_iter()
-            .filter(|d| rules.is_active(d.rule))
-            .filter_map(|d| {
-                let fix = d.fix?;
-                // Local-only fixes were already handled by the per-file pass; this
-                // pass owns only the ones that reach into another file.
-                fix.edits
-                    .iter()
-                    .any(|e| e.path.is_some())
-                    .then_some((d.path, fix))
-            })
-            .collect();
+        let fixes: Vec<(PathBuf, Fix)> =
+            collect_project_diagnostics(&sources, &SupplementalBibliographies::default())
+                .into_iter()
+                .filter_map(|d| {
+                    let fix = d.fix?;
+                    // Local-only fixes were already handled by the per-file pass; this
+                    // pass owns only the ones that reach into another file.
+                    fix.edits
+                        .iter()
+                        .any(|e| e.path.is_some())
+                        .then_some((d.path, fix))
+                })
+                .collect();
         if fixes.is_empty() {
             break;
         }
@@ -1328,8 +1239,14 @@ fn apply_cross_file_fixes(
     }
 
     for path in changed {
-        let kind = kinds[&path];
-        debug_assert_fixes_preserved(&path, kind, &texts[&path], errors_before[&path], declared);
+        let (kind, settings) = settings_by_path[path.as_path()];
+        debug_assert_fixes_preserved(
+            &path,
+            kind,
+            &texts[&path],
+            errors_before[&path],
+            &settings.declared,
+        );
         std::fs::write(&path, &texts[&path])?;
     }
     Ok(())
@@ -1403,11 +1320,15 @@ fn plural(n: usize) -> &'static str {
 
 /// Parse a single file (or stdin) and print its CST to stdout. Parse errors are
 /// printed after the tree; the command exits non-zero if any are reported.
-fn run_parse(paths: &[PathBuf], declared: &ResolvedDeclarations) -> ExitCode {
+fn run_parse(cli: &CliConfig, paths: &[PathBuf]) -> ExitCode {
     // Clap caps `parse` at one positional, so the slice holds at most one path.
     let path = match inputs_or_exit(paths, "parse", PARSE_MISSING_INPUT) {
         Inputs::Stdin => None,
         Inputs::Paths(paths) => Some(paths[0].as_path()),
+    };
+    let declared = match cli.load(path) {
+        Ok(config) => config.resolved_declarations(),
+        Err(error) => return config_error(error),
     };
     let input = match path {
         Some(path) => match std::fs::read_to_string(path) {
@@ -1428,7 +1349,7 @@ fn run_parse(paths: &[PathBuf], declared: &ResolvedDeclarations) -> ExitCode {
     };
 
     let config = path.map_or(LexConfig::default(), |p| file_kind_or_tex(p).lex_config());
-    let parsed = parse_with_declarations(&input, config, declared);
+    let parsed = parse_with_declarations(&input, config, &declared);
     let mut out = String::new();
     render_cst(&parsed.syntax(), 0, &mut out);
     if let Err(err) = write_stdout(out.as_bytes()) {
@@ -1578,17 +1499,18 @@ fn color_enabled(choice: ColorChoice, is_terminal: bool) -> bool {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_format(
+    cli: &CliConfig,
     paths: &[PathBuf],
     check: bool,
     stdin_filepath: Option<&Path>,
-    options: LatexFormatOptions<'_>,
-    exclude: &ExcludeFilter,
+    exclude: Vec<String>,
+    force_exclude: bool,
+    prepare: impl Fn(Config) -> CliFormatSettings + Send + 'static,
     out: OutputOptions,
 ) -> ExitCode {
     if check {
-        // `--check` reports on files it leaves on disk, so stdin is not an input
-        // here; `run_check` rejects the empty path list on its own.
         if paths.iter().any(|path| is_stdin_path(path)) {
             usage_error(
                 "format",
@@ -1596,24 +1518,52 @@ fn run_format(
                 "`--check` reports on files and cannot read from stdin",
             );
         }
-        return run_check(paths, options, exclude, out);
+        if paths.is_empty() {
+            eprintln!("badness: {}", CheckError::MissingPaths);
+            return exit_error();
+        }
+    } else if matches!(
+        inputs_or_exit(paths, "format", FORMAT_MISSING_INPUT),
+        Inputs::Stdin
+    ) {
+        let config = match cli.load_stdin(&exclude) {
+            Ok(config) => config,
+            Err(error) => return config_error(error),
+        };
+        return run_format_stdin(stdin_filepath, prepare(config).options());
     }
-    match inputs_or_exit(paths, "format", FORMAT_MISSING_INPUT) {
-        // Stdin has no directory to walk, so the exclude filter never applies.
-        Inputs::Stdin => run_format_stdin(stdin_filepath, options),
-        Inputs::Paths(paths) => run_format_paths(paths, options, exclude),
+
+    let files = match cli.discover(paths, exclude, force_exclude, prepare) {
+        Ok(files) => files,
+        Err(DiscoveryError::Walk(error)) if check => {
+            eprintln!("badness: {}", CheckError::from(error));
+            return exit_error();
+        }
+        Err(error) => return discovery_error(error),
+    };
+    if files.is_empty() {
+        if force_exclude {
+            return ExitCode::SUCCESS;
+        }
+        eprintln!("badness: {}", CheckError::NoFiles);
+        return exit_error();
+    }
+
+    if check {
+        run_check(&files, out)
+    } else {
+        run_format_paths(&files)
     }
 }
 
 /// Report changed files and their diffs on stdout so callers can pipe or log
 /// the report. With `--quiet`, emit only the file list.
-fn run_check(
-    paths: &[PathBuf],
-    options: LatexFormatOptions<'_>,
-    exclude: &ExcludeFilter,
-    out: OutputOptions,
-) -> ExitCode {
-    let result = match check_paths_with_options(paths, options, exclude) {
+fn run_check(files: &[ConfiguredFile<CliFormatSettings>], out: OutputOptions) -> ExitCode {
+    let inputs = files
+        .iter()
+        .map(|(path, kind, settings)| (path.as_path(), *kind, settings.options()))
+        .collect();
+    let result = match check_files(inputs) {
         Ok(result) => result,
         Err(err) => {
             eprintln!("badness: {err}");
@@ -1758,40 +1708,19 @@ fn report_discovery_error(err: &FileDiscoveryError) {
 /// Resolve the input paths to `.tex`/`.bib` files and format each in place,
 /// writing only files whose content changes. Each file is routed to its own
 /// formatter by [`FileKind`].
-fn run_format_paths(
-    paths: &[PathBuf],
-    options: LatexFormatOptions<'_>,
-    exclude: &ExcludeFilter,
-) -> ExitCode {
-    let files = match collect_lint_files(paths, exclude) {
-        Ok(files) => files,
-        Err(err) => {
-            report_discovery_error(&err);
-            return exit_error();
-        }
-    };
-    if files.is_empty() {
-        if exclude.force() {
-            return ExitCode::SUCCESS;
-        }
-        eprintln!(
-            "badness: no {SUPPORTED_FILE_EXTENSIONS} files found under the provided input paths"
-        );
-        return exit_error();
-    }
-
+fn run_format_paths(files: &[ConfiguredFile<CliFormatSettings>]) -> ExitCode {
     // Read, format, and write each file in parallel (formatting is a pure function
     // of input plus shipped data, so it is thread-safe; distinct output files never
     // race). Each task returns `Some(message)` on failure; the order-preserving
     // collect lets the serial fold below report errors deterministically.
     let outcomes: Vec<Option<String>> = files
         .par_iter()
-        .map(|(path, kind)| {
+        .map(|(path, kind, settings)| {
             let content = match std::fs::read_to_string(path) {
                 Ok(content) => content,
                 Err(err) => return Some(format!("badness: cannot read {}: {err}", path.display())),
             };
-            let mut options = options;
+            let mut options = settings.options();
             options.lex_config = kind.lex_config();
             let formatted = match kind {
                 FileKind::Tex
@@ -2282,28 +2211,28 @@ fn run_debug_checks_for_file(
 /// `badness debug format`: check invariants over the discovered files, writing
 /// nothing back. Exit 0 when everything passes, 1 on any failure or unreadable
 /// file (config and discovery errors keep their usual codes upstream).
+#[allow(clippy::too_many_arguments)]
 fn run_debug_format(
+    cli: &CliConfig,
     paths: &[PathBuf],
     checks: DebugChecksArg,
     report: bool,
     dump_dir: Option<&Path>,
     dump_passes: bool,
-    options: LatexFormatOptions<'_>,
-    exclude: &ExcludeFilter,
+    exclude: Vec<String>,
+    force_exclude: bool,
+    prepare: impl Fn(Config) -> CliFormatSettings + Send + 'static,
 ) -> ExitCode {
     if paths.is_empty() {
         eprintln!("badness: debug format requires at least one file or directory");
         return exit_error();
     }
-    let files = match collect_lint_files(paths, exclude) {
+    let files = match cli.discover(paths, exclude, force_exclude, prepare) {
         Ok(files) => files,
-        Err(err) => {
-            report_discovery_error(&err);
-            return exit_error();
-        }
+        Err(error) => return discovery_error(error),
     };
     if files.is_empty() {
-        if exclude.force() {
+        if force_exclude {
             return ExitCode::SUCCESS;
         }
         eprintln!(
@@ -2317,11 +2246,15 @@ fn run_debug_format(
     // numbering deterministic.
     let outcomes: Vec<(String, FileKind, Result<DebugArtifacts, String>)> = files
         .par_iter()
-        .map(|(path, kind)| {
+        .map(|(path, kind, settings)| {
             let label = path.display().to_string();
             let outcome = match std::fs::read_to_string(path) {
                 Ok(content) => Ok(run_debug_checks_for_file(
-                    path, *kind, &content, options, checks,
+                    path,
+                    *kind,
+                    &content,
+                    settings.options(),
+                    checks,
                 )),
                 Err(err) => Err(format!("badness: cannot read {label}: {err}")),
             };
@@ -2574,14 +2507,15 @@ mod tests {
         std::fs::write(&main, main_src).unwrap();
         std::fs::write(&chap, chap_src).unwrap();
 
-        let files = vec![(main.clone(), FileKind::Tex), (chap.clone(), FileKind::Tex)];
-        apply_cross_file_fixes(
-            &files,
-            false,
-            &RuleSelection::all(),
-            &ResolvedDeclarations::default(),
-        )
-        .unwrap();
+        let settings = Arc::new(LintSettings {
+            rules: RuleSelection::all(),
+            declared: ResolvedDeclarations::default(),
+        });
+        let files = vec![
+            (main.clone(), FileKind::Tex, Arc::clone(&settings)),
+            (chap.clone(), FileKind::Tex, settings),
+        ];
+        apply_cross_file_fixes(&files, false).unwrap();
 
         assert_eq!(std::fs::read_to_string(&main).unwrap(), main_src);
         assert_eq!(std::fs::read_to_string(&chap).unwrap(), chap_src);
@@ -2591,14 +2525,15 @@ mod tests {
     fn cross_file_pass_skips_single_file_sets() {
         // A lone file can host no cross-file edit, so the pass returns immediately
         // (and never reads the path, which need not even exist).
-        let files = vec![(PathBuf::from("/nonexistent/only.tex"), FileKind::Tex)];
-        apply_cross_file_fixes(
-            &files,
-            false,
-            &RuleSelection::all(),
-            &ResolvedDeclarations::default(),
-        )
-        .unwrap();
+        let files = vec![(
+            PathBuf::from("/nonexistent/only.tex"),
+            FileKind::Tex,
+            Arc::new(LintSettings {
+                rules: RuleSelection::all(),
+                declared: ResolvedDeclarations::default(),
+            }),
+        )];
+        apply_cross_file_fixes(&files, false).unwrap();
     }
 
     #[test]

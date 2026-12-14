@@ -118,7 +118,7 @@ impl ExcludeFilter {
             })
     }
 
-    fn is_excluded(&self, path: &Path, is_dir: bool) -> bool {
+    pub(crate) fn is_excluded(&self, path: &Path, is_dir: bool) -> bool {
         self.matcher.as_ref().is_some_and(|matcher| {
             // Directory walks can start outside the config root; unanchored
             // patterns must still prune matching entries there.
@@ -322,13 +322,28 @@ pub fn collect_lint_files(
     paths: &[PathBuf],
     exclude: &ExcludeFilter,
 ) -> Result<Vec<(PathBuf, FileKind)>, FileDiscoveryError> {
+    let filter = exclude.clone();
+    collect_lint_files_filtered(paths, move |path, is_dir, explicit| {
+        if explicit {
+            is_dir || !filter.force_excludes(path)
+        } else {
+            !filter.is_excluded(path, is_dir)
+        }
+    })
+}
+
+/// Walk the same inputs with an entry filter that can vary by directory.
+pub(crate) fn collect_lint_files_filtered(
+    paths: &[PathBuf],
+    include: impl Fn(&Path, bool, bool) -> bool + Send + Sync + Clone + 'static,
+) -> Result<Vec<(PathBuf, FileKind)>, FileDiscoveryError> {
     let mut files = Vec::new();
 
     for path in paths {
         if path.is_file() {
             // An explicitly named file is processed even if it matches an exclude
             // pattern, unless the filter is in force mode (`--force-exclude`).
-            if exclude.force_excludes(path) {
+            if !include(path, false, true) {
                 continue;
             }
             match disk_file_kind(path) {
@@ -341,11 +356,14 @@ pub fn collect_lint_files(
         }
 
         if path.is_dir() {
+            if !include(path, true, true) {
+                continue;
+            }
             let mut builder = directory_walk(path);
-            let filter = exclude.clone();
+            let include = include.clone();
             builder.filter_entry(move |entry| {
                 let is_dir = entry.file_type().is_some_and(|ft| ft.is_dir());
-                !filter.is_excluded(entry.path(), is_dir)
+                include(entry.path(), is_dir, false)
             });
             for entry in builder.build() {
                 match entry {

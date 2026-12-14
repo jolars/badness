@@ -170,6 +170,17 @@ pub fn check_paths_with_options(
         return Err(CheckError::NoFiles);
     }
 
+    check_files(
+        files
+            .iter()
+            .map(|(path, kind)| (path.as_path(), *kind, options))
+            .collect(),
+    )
+}
+
+pub(crate) fn check_files(
+    files: Vec<(&Path, FileKind, LatexFormatOptions<'_>)>,
+) -> Result<CheckResult, CheckError> {
     let checked_files = files.len();
 
     // Read + format each file in parallel (formatting is a pure function of input
@@ -178,14 +189,13 @@ pub fn check_paths_with_options(
     // deterministic, and returning the first `Err` in that order reports the same
     // failure the serial loop would.
     let results: Vec<Result<Option<ChangedFile>, CheckError>> = files
-        .par_iter()
-        .map(|(path, kind)| {
+        .into_par_iter()
+        .map(|(path, kind, mut options)| {
             let content = fs::read_to_string(path).map_err(|err| CheckError::ReadError {
-                path: path.clone(),
+                path: path.to_path_buf(),
                 source: err.to_string(),
             })?;
 
-            let mut options = options;
             options.lex_config = kind.lex_config();
             let formatted = match kind {
                 FileKind::Tex
@@ -195,17 +205,17 @@ pub fn check_paths_with_options(
                 | FileKind::Dtx
                 | FileKind::Ins => format_file_with_packages_options(&content, path, options)
                     .map_err(|err| CheckError::FormatError {
-                        path: path.clone(),
+                        path: path.to_path_buf(),
                         source: err,
                     })?,
                 FileKind::Bib => crate::bib::format_with_style(&content, options.layout.style)
                     .map_err(|err| CheckError::BibFormatError {
-                        path: path.clone(),
+                        path: path.to_path_buf(),
                         source: err,
                     })?,
             };
             Ok((formatted != content).then(|| ChangedFile {
-                path: path.clone(),
+                path: path.to_path_buf(),
                 original: content,
                 formatted,
             }))

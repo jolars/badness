@@ -8,7 +8,7 @@ A formatter, linter, and language server for LaTeX
 
 - **`--config <PATH>`**
 
-  Use this `badness.toml` for `format`, `lint`, `parse`, or `debug format` instead of discovering one
+  Use this configuration for all inputs to `format`, `lint`, `parse`, or `debug format`. By default, named files use the nearest `badness.toml` and stdin uses the working directory
 
 - **`--no-config`**
 

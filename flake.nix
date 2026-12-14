@@ -21,7 +21,7 @@
 
         badness = pkgs.rustPlatform.buildRustPackage {
           pname = "badness";
-          version = "0.32.0";
+          version = "1.0.0";
 
           src = ./.;
 

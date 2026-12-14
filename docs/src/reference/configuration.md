@@ -469,11 +469,11 @@ bibliography keys. `nocite` also accepts `*`.
 like = "cref"
 ```
 
-A declaration supplies the key behavior for a project command even when its
-name appears in the built-in catalog. If the declaration gives a recognized
-command the same key-list behavior, Badness keeps its built-in interpretation.
-For example, existing `like = "cref"` entries for `Cpageref` and
-`labelcpageref` are redundant.
+A declaration supplies the key behavior for a project command even when its name
+appears in the built-in catalog. If the declaration gives a recognized command
+the same key-list behavior, Badness keeps its built-in interpretation. For
+example, existing `like = "cref"` entries for `Cpageref` and `labelcpageref` are
+redundant.
 
 ## `[environments]`
 
@@ -492,15 +492,15 @@ usual `\begin{…}` and `\end{…}` and list any number on either side.
 
 A delimiter alias can use a spelling from the built-in catalog. Badness still
 requires a matching delimiter in the source before treating it as an
-environment. The lexer and parser reserve structural names such as
-`\begin`, `\end`, `\iftrue`, and `\verb`.
+environment. The lexer and parser reserve structural names such as `\begin`,
+`\end`, `\iftrue`, and `\verb`.
 
 ### `like`
 
 The built-in environment whose behavior to copy. The declaration takes
-precedence when the declared name also appears in the built-in catalog.
-For example, `like = "align"` uses math alignment, and `like = "lstlisting"`
-treats the body as verbatim.
+precedence when the declared name also appears in the built-in catalog. For
+example, `like = "align"` uses math alignment, and `like = "lstlisting"` treats
+the body as verbatim.
 
 **Default value**: unset
 

@@ -36,16 +36,16 @@ support](#editor-support) for other ways to associate the schema.
 
 ## Choose the configuration source
 
-The CLI and language server start in each file's directory and walk upward
-to the nearest `badness.toml`. Badness checks the directory containing `.git`
-and stops there. A file under `chapters/` uses `chapters/badness.toml` if it
-exists, whether you pass the file directly, scan the whole project, or open
-the file in your editor. Use [`extend`](../reference/configuration.md#extend) to
-inherit settings from another file.
+The CLI and language server start in each file's directory and walk upward to
+the nearest `badness.toml`. Badness checks the directory containing `.git` and
+stops there. A file under `chapters/` uses `chapters/badness.toml` if it exists,
+whether you pass the file directly, scan the whole project, or open the file in
+your editor. Use [`extend`](../reference/configuration.md#extend) to inherit
+settings from another file.
 
 For stdin, `--stdin-filepath` supplies both the input language and the location
-for config discovery. The path can name a file that has yet to be saved. If
-its directory does not exist, discovery starts at the nearest existing parent.
+for config discovery. The path can name a file that has yet to be saved. If its
+directory does not exist, discovery starts at the nearest existing parent.
 Without `--stdin-filepath`, discovery starts in the working directory.
 
 If no project file is found, Badness next checks the `BADNESS_CONFIG`
@@ -160,7 +160,8 @@ extend-exclude = ["vendor/", "generated/"]
 
 The formatter and linter use the config for each directory they walk. Excluding
 a directory skips its entire subtree. Explicitly named files are processed by
-default. Add `--force-exclude` to apply their config's exclusions to those files:
+default. Add `--force-exclude` to apply their config's exclusions to those
+files:
 
 ```sh
 badness format --force-exclude generated/tables.tex

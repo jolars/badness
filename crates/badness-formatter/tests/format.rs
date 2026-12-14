@@ -1208,6 +1208,7 @@ const FIXTURES: &[(&str, WrapMode, usize)] = &[
     ("issue_279_tikz_group_openers", WrapMode::Reflow, 80),
     ("issue_281_tikz_path_comments", WrapMode::Reflow, 80),
     ("issue_312_tikz_empty_branch", WrapMode::Reflow, 80),
+    ("issue_312_tikz_path_options_comment", WrapMode::Reflow, 80),
     ("issue_312_tikz_style_code", WrapMode::Reflow, 80),
     ("issue_201_align_leading_label", WrapMode::Sentence, 80),
     ("issue_202_math_intertext", WrapMode::Preserve, 80),

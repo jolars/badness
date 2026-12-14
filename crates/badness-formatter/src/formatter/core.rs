@@ -10273,10 +10273,10 @@ fn split_standalone_statement<'a>(
 /// command-only line.
 /// The trailing comment is the structural boundary: it forces the line break
 /// and preserves this positional classification across passes without
-/// consulting authored newline shape. Non-command content before a comment ends
-/// the prefix, so a genuine path tail such as `\draw (0,0) % note` remains
-/// hanging-indented. This is only a layout gate; it makes no claim about what an
-/// arbitrary macro expands to.
+/// consulting authored newline shape. A complete path ends the prefix at its
+/// head, even when the comment follows the command or its options directly.
+/// Non-command content before a comment also ends the prefix, so a path tail
+/// such as `\draw (0,0) % note` remains hanging-indented.
 fn statement_command_comment_boundaries<'a>(
     elements: &'a [SyntaxElement],
     cx: LowerCtx<'a>,
@@ -10287,12 +10287,12 @@ fn statement_command_comment_boundaries<'a>(
 }
 
 fn statement_command_comment_end(elements: &[SyntaxElement], cx: LowerCtx<'_>) -> Option<usize> {
-    let mut saw_command = false;
+    let mut first_command = None;
     for (idx, element) in elements.iter().enumerate() {
         match element {
             SyntaxElement::Token(token) if token.kind() == SyntaxKind::WHITESPACE => {}
             SyntaxElement::Token(token) if token.kind() == SyntaxKind::NEWLINE => {
-                if saw_command {
+                if first_command.is_some() {
                     return None;
                 }
             }
@@ -10301,14 +10301,15 @@ fn statement_command_comment_end(elements: &[SyntaxElement], cx: LowerCtx<'_>) -
                     && !cx.suppressed(node.text_range())
                     && !(cx.is_dtx && contains_indented_dtx_comment(node)) =>
             {
-                saw_command = true;
+                first_command.get_or_insert(idx);
             }
             SyntaxElement::Token(token)
-                if token.kind() == SyntaxKind::COMMENT
-                    && saw_command
-                    && !cx.suppressed(token.text_range()) =>
+                if token.kind() == SyntaxKind::COMMENT && !cx.suppressed(token.text_range()) =>
             {
-                return Some(idx + 1);
+                let start = first_command?;
+                return tikz_path_end(&elements[start..], cx)
+                    .is_none()
+                    .then_some(idx + 1);
             }
             _ => return None,
         }

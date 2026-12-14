@@ -834,9 +834,10 @@ supplying the extent the formatter needs without parsing the full path language.
 Under `Reflow`, each statement starts a line, and its continuation lines hang
 one indentation step beneath the head. The semicolon determines the statement on
 every pass, so width wrapping cannot change that boundary. Leading comments and
-comment-terminated command-only prefixes stay at body indentation. Content
-without a terminating semicolon retains its authored-line policy. Other wrap
-modes flatten the statement wrappers before laying out the body.
+comment-terminated setup commands stay at body indentation. A complete path gets
+a hanging indent even when a comment follows its head directly. Content without
+a terminating semicolon retains its authored-line policy. Other wrap modes
+flatten the statement wrappers before laying out the body.
 
 Breaks within a statement use `semantic::tikz::statement_glue`. It marks gaps
 that belong inside a unit, keeping a path operator with its argument, `at` with

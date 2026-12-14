@@ -28,10 +28,12 @@ line-width = 100
 indent-width = 4
 item-indent = "indent"
 wrap = "stable"
-math-wrap = "single-line"
 line-ending = "crlf"
 skip-environments = ["IEEEeqnarray", "align*"]
 lang = "de"
+
+[format.math]
+wrap = "single-line"
 
 [format.no-break-abbreviations]
 default = ["ibid."]
@@ -117,7 +119,10 @@ fn validation_errors(source: &str) -> Vec<String> {
 fn schema_validates_domain_wrap_and_width_overrides() {
     let domains = "[format.prose]\nwrap = 'semantic-wrap'\nline-width = 0\n[format.code]\nwrap = 'preserve'\n[format.math]\nwrap = 'reflow'\nline-width = 120\n";
     assert!(validation_errors(domains).is_empty());
+    assert!(validation_errors("[format.math]\nwrap = 'auto'\n").is_empty());
+    assert!(validation_errors("[format]\nmath-wrap = 'break'\n").is_empty());
     assert!(!validation_errors("[format.code]\nwrap = 'sentence'\n").is_empty());
+    assert!(!validation_errors("[format.math]\nwrap = 'break'\n").is_empty());
     assert!(!validation_errors("[format.math]\nline-width = 1001\n").is_empty());
 }
 

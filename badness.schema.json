@@ -69,12 +69,28 @@
       "type": "string"
     },
     "DisplayWrapConfig": {
-      "enum": [
-        "reflow",
-        "preserve",
-        "single-line"
-      ],
-      "type": "string"
+      "oneOf": [
+        {
+          "const": "auto",
+          "description": "Use the math policy of the shared wrapping preset.",
+          "type": "string"
+        },
+        {
+          "const": "reflow",
+          "description": "Break long formulas at top-level relations and binary operators.",
+          "type": "string"
+        },
+        {
+          "const": "preserve",
+          "description": "Keep authored line breaks in the formula.",
+          "type": "string"
+        },
+        {
+          "const": "single-line",
+          "description": "Keep the formula on one line regardless of width.",
+          "type": "string"
+        }
+      ]
     },
     "DomainFormatConfig": {
       "additionalProperties": false,
@@ -263,7 +279,7 @@
               "type": "null"
             }
           ],
-          "description": "The display-math line-break policy. See [`MathWrapConfig`]. When omitted\n(or `auto`), it derives from the effective `wrap`: `preserve` keeps\nauthored math breaks, every other wrap mode uses the amsmath-style\nbreaker."
+          "description": "Compatibility alias for `format.math.wrap`. Use `reflow` in the math\ntable for the legacy value `break`."
         },
         "no-break-abbreviations": {
           "additionalProperties": {

@@ -205,11 +205,10 @@ width to `0` to disable width-based breaks in that domain.
 - `[format.code]` accepts `reflow` and `preserve`. Reflow uses the safe break
   points of supported commands and code environments. Preserve keeps authored
   code lines where possible. Structural layout and indentation still apply.
-- `[format.math]` accepts `reflow`, `preserve`, and `single-line` for
-  single-formula displays. Alignment grids and inline math retain their existing
-  layouts. `reflow` uses the same formula breaker as the flat
-  `math-wrap = "break"`. An explicit `[format.math].wrap` takes precedence over
-  `[format].math-wrap`.
+- `[format.math]` controls line breaks in single-formula displays such as
+  `\[…\]`, `$$…$$`, and `equation`. It accepts `reflow`, `preserve`,
+  `single-line`, and `auto`. Alignment grids and inline math have their own
+  layouts. See [Display math](#display-math) for the available policies.
 
 ```toml
 [format]
@@ -232,28 +231,31 @@ On the CLI, `--wrap` overrides the preset and the prose and code policies,
 `--math-wrap` overrides the math policy, and `--line-width` applies to every
 domain for that invocation.
 
-### `math-wrap`
+<span id="math-wrap"></span>
 
-The flat math policy remains available. It controls line breaks in
-single-formula displays such as `\[…\]`, `$$…$$`, and `equation`.
+### Display math
 
   | Mode          | Behavior                                                                                     |
   | ------------- | -------------------------------------------------------------------------------------------- |
-  | `auto`        | Use `preserve` for the [`wrap`](#wrap) preset `preserve`. Use `break` for other presets.     |
+  | `auto`        | Use `preserve` for the [`wrap`](#wrap) preset `preserve`. Use `reflow` for other presets.    |
   | `preserve`    | Keep the existing breaks.                                                                    |
   | `single-line` | Keep the formula on one line, even if it exceeds `line-width`.                               |
-  | `break`       | Wrap long formulas before top-level relations and binary operators. Align chained relations. |
+  | `reflow`      | Wrap long formulas before top-level relations and binary operators. Align chained relations. |
 
 **Default value**: `"auto"`
 
-**Type**: `"auto" | "preserve" | "single-line" | "break"`
-
-**Example**:
-
 ```toml
-[format]
-math-wrap = "preserve"
+[format.math]
+wrap = "preserve"
 ```
+
+Set `wrap = "auto"` in a child config to use the preset again after inheriting a
+math policy through [`extend`](#extend).
+
+`[format].math-wrap` is a compatibility alias. Its `break` value means
+`[format.math] wrap = "reflow"`. The child config wins across an `extend` chain
+regardless of which spelling either file uses. If a single file sets both keys,
+`[format.math].wrap` wins.
 
 ### `line-ending`
 

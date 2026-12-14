@@ -458,9 +458,6 @@ const STARTER_CONFIG: &str = "\
 # wrap = \"reflow\"  # preset for prose, code, and display math
 # Presets: reflow, stable, preserve, sentence, sentence-wrap, semantic, semantic-wrap
 # Both -wrap modes use the line width in prose. The semantic modes keep authored breaks.
-# math-wrap = \"auto\"  # auto | preserve | single-line | break
-                        # display-math line breaking; auto derives from wrap
-                        # (preserve -> preserve, else break)
 # line-ending = \"auto\"  # auto | lf | crlf | native
                           # auto keeps the endings each file was written with
 # skip-environments = [\"IEEEeqnarray\"]  # keep the authored layout
@@ -474,7 +471,7 @@ const STARTER_CONFIG: &str = "\
 # wrap = \"preserve\"
 #
 # [format.math]
-# wrap = \"reflow\"
+# wrap = \"auto\"  # auto | preserve | single-line | reflow
 # line-width = 120
 
 [lint]

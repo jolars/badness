@@ -143,10 +143,8 @@ pub struct FormatConfig {
     pub code: Option<DomainFormatConfig<CodeWrapConfig>>,
     /// Overrides for display math.
     pub math: Option<DomainFormatConfig<DisplayWrapConfig>>,
-    /// The display-math line-break policy. See [`MathWrapConfig`]. When omitted
-    /// (or `auto`), it derives from the effective `wrap`: `preserve` keeps
-    /// authored math breaks, every other wrap mode uses the amsmath-style
-    /// breaker.
+    /// Compatibility alias for `format.math.wrap`. Use `reflow` in the math
+    /// table for the legacy value `break`.
     #[serde(default)]
     pub math_wrap: Option<MathWrapConfig>,
     /// How formatted line breaks are spelled. See [`LineEndingConfig`]. When
@@ -200,14 +198,20 @@ impl From<CodeWrapConfig> for CodeWrap {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum DisplayWrapConfig {
+    /// Use the math policy of the shared wrapping preset.
+    Auto,
+    /// Break long formulas at top-level relations and binary operators.
     Reflow,
+    /// Keep authored line breaks in the formula.
     Preserve,
+    /// Keep the formula on one line regardless of width.
     SingleLine,
 }
 
 impl From<DisplayWrapConfig> for MathWrap {
     fn from(value: DisplayWrapConfig) -> Self {
         match value {
+            DisplayWrapConfig::Auto => Self::Auto,
             DisplayWrapConfig::Reflow => Self::Break,
             DisplayWrapConfig::Preserve => Self::Preserve,
             DisplayWrapConfig::SingleLine => Self::SingleLine,
@@ -300,6 +304,17 @@ impl From<MathWrapConfig> for MathWrap {
             MathWrapConfig::Preserve => MathWrap::Preserve,
             MathWrapConfig::SingleLine => MathWrap::SingleLine,
             MathWrapConfig::Break => MathWrap::Break,
+        }
+    }
+}
+
+impl MathWrapConfig {
+    fn canonical_name(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Preserve => "preserve",
+            Self::SingleLine => "single-line",
+            Self::Break => "reflow",
         }
     }
 }
@@ -442,9 +457,6 @@ impl FormatConfig {
     pub fn format_options(&self) -> FormatOptions {
         let mut style = FormatStyle::from(self);
         style.wrap = self.wrap.map_or_else(WrapMode::default, Into::into);
-        if let Some(wrap) = self.math.and_then(|domain| domain.wrap) {
-            style.math_wrap = wrap.into();
-        }
         let mut options = FormatOptions::from(style);
         options.set_wrap_preset(style.wrap);
         options.prose_wrap = self.prose.and_then(|domain| domain.wrap).map(Into::into);
@@ -484,11 +496,17 @@ impl From<&FormatConfig> for FormatStyle {
     /// Leave paragraph wrap at its default here. Callers apply the effective
     /// setting after combining config and command-line or editor overrides.
     fn from(config: &FormatConfig) -> Self {
+        let math_wrap = config
+            .math
+            .and_then(|domain| domain.wrap)
+            .map(MathWrap::from)
+            .or_else(|| config.math_wrap.map(MathWrap::from))
+            .unwrap_or_default();
         FormatStyle::default()
             .with_line_width(config.line_width.unwrap_or(DEFAULT_LINE_WIDTH) as usize)
             .with_indent_width(config.indent_width.unwrap_or(DEFAULT_INDENT_WIDTH) as usize)
             .with_item_indent(config.item_indent.into())
-            .with_math_wrap(config.math_wrap.map_or(MathWrap::Auto, Into::into))
+            .with_math_wrap(math_wrap)
             .with_line_ending(config.line_ending.map_or(LineEnding::Auto, Into::into))
     }
 }
@@ -745,6 +763,7 @@ fn merge_extended(
     path: &Path,
     chain: &mut Vec<PathBuf>,
 ) -> Result<toml::Table, ConfigError> {
+    normalize_math_wrap(&mut child, path)?;
     let Some(extend) = child.get("extend") else {
         return Ok(child);
     };
@@ -773,6 +792,32 @@ fn merge_extended(
     let parent = merge_extended(parse_table(&text, &base)?, &base, chain)?;
     merge_config_tables(&mut child, parent);
     Ok(child)
+}
+
+/// Merge both spellings as a single setting. An explicit `math.wrap` in the
+/// same file takes precedence over the alias.
+fn normalize_math_wrap(table: &mut toml::Table, path: &Path) -> Result<(), ConfigError> {
+    let Some(format) = table.get_mut("format").and_then(toml::Value::as_table_mut) else {
+        return Ok(());
+    };
+    let Some(alias) = format.remove("math-wrap") else {
+        return Ok(());
+    };
+    let wrap = alias
+        .try_into::<MathWrapConfig>()
+        .map_err(|error| ConfigError::InvalidValue {
+            path: Some(path.to_path_buf()),
+            field: "format.math-wrap",
+            message: error.message().to_owned(),
+        })?;
+    let math = format
+        .entry("math")
+        .or_insert_with(|| toml::Value::Table(toml::Table::new()));
+    if let Some(math) = math.as_table_mut() {
+        math.entry("wrap")
+            .or_insert_with(|| toml::Value::String(wrap.canonical_name().to_owned()));
+    }
+    Ok(())
 }
 
 fn extend_path(extend: &str, path: &Path) -> PathBuf {
@@ -967,6 +1012,40 @@ mod tests {
         assert_eq!(config.commands["refs"].like.as_deref(), Some("Cref"));
         assert_eq!(config.environments["myenv"].like.as_deref(), Some("align"));
         assert_eq!(config.environments["myenv"].begin[0].as_str(), "bea");
+    }
+
+    #[test]
+    fn extend_merges_math_wrap_aliases_as_one_setting() {
+        let dir = tempdir().unwrap();
+        let base = dir.path().join("base.toml");
+        let child = dir.path().join("badness.toml");
+        for (parent_settings, child_settings, expected) in [
+            (
+                "[format.math]\nwrap = 'preserve'\nline-width = 120\n",
+                "[format]\nmath-wrap = 'break'\n",
+                MathWrap::Break,
+            ),
+            (
+                "[format]\nmath-wrap = 'break'\n[format.math]\nline-width = 120\n",
+                "[format.math]\nwrap = 'preserve'\n",
+                MathWrap::Preserve,
+            ),
+            (
+                "[format]\nmath-wrap = 'single-line'\n[format.math]\nline-width = 120\n",
+                "[format]\nwrap = 'preserve'\n[format.math]\nwrap = 'auto'\n",
+                MathWrap::Preserve,
+            ),
+        ] {
+            fs::write(&base, parent_settings).unwrap();
+            fs::write(&child, format!("extend = 'base.toml'\n{child_settings}")).unwrap();
+
+            let options = Config::load_from(&child).unwrap().format.format_options();
+            assert_eq!(
+                options.style.math_wrap.resolve(options.style.wrap),
+                expected
+            );
+            assert_eq!(options.math_line_width, Some(120));
+        }
     }
 
     #[test]
@@ -1212,6 +1291,16 @@ mod tests {
         assert_eq!(config.format.math_wrap, None);
         let style = FormatStyle::from(&config.format);
         assert_eq!(style.math_wrap, MathWrap::Auto);
+    }
+
+    #[test]
+    fn nested_math_wrap_takes_precedence_in_the_same_file() {
+        let config =
+            parse("[format]\nmath-wrap = 'break'\n[format.math]\nwrap = 'preserve'\n").unwrap();
+        assert_eq!(
+            config.format.format_options().style.math_wrap,
+            MathWrap::Preserve
+        );
     }
 
     #[test]

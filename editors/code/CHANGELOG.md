@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.0.0](https://github.com/jolars/badness/compare/badness-code-v0.32.0...badness-code-v1.0.0) (2026-12-14)
+
+### Breaking changes
+
+- **config:** enforce formatter width bounds consistently ([`c8be334`](https://github.com/jolars/badness/commit/c8be3348b33508985a85f2d8f30ac0f5fc070db9))
+
+### Bug Fixes
+
+- **config:** enforce formatter width bounds consistently ([`c8be334`](https://github.com/jolars/badness/commit/c8be3348b33508985a85f2d8f30ac0f5fc070db9))
+- **deps:** patch vulnerable transitive npm dependencies ([`c6b0648`](https://github.com/jolars/badness/commit/c6b06483e497ae8426421db7d46165e0cba7037c))
+
+### Dependencies
+
+- updated badness to v1.0.0
+
 ## [0.32.0](https://github.com/jolars/badness/compare/badness-code-v0.31.0...badness-code-v0.32.0) (2026-12-03)
 
 ### Dependencies

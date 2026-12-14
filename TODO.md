@@ -53,10 +53,6 @@ Status: `[ ]` todo · `[~]` in progress · `[x]` done
 - [x] **Return the replacement span and text from range formatting.** Let the
   formatter expand the selection. Move the LSP and dprint to the shared entry
   point so they apply the formatter's replacement span consistently.
-- [ ] **Check Rust API compatibility against each stable release.** Run
-  `cargo-semver-checks` against the stable tags and exercise the published
-  `serde` and `schema` features. Keep the Rust 1.95 and Wasm checks in CI and
-  verify downstream builds against the release candidate.
 
 ## Parser
 

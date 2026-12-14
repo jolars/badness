@@ -4,11 +4,11 @@
 
 ### Highlights
 
-This is the first stable release of Badness: 1.0.0. There are breaking changes, and the most visible one is that that `[format].wrap = "semantic"` no longer reflows. For that, use `"semantic-wrap"` instead. This change comes with an addition of several new tables in the configuration, namely `[format.math]`, `[format.prose]`, and `[format.code]`. Each has its own settings for `line-width` and `wrap`, which should make it easier for users to configure a combination of modes to their liking. The following, for instance, sets up `"reflow"` for code and math (because the `[format].wrap` settings adds like bundles/presets for the detailed options), and line width-sensitive sentence wrapping.
+This is the first stable release of Badness: 1.0.0. There are breaking changes, and the most visible one is that that `[format].wrap = "semantic"` no longer reflows. For that, use `"semantic-wrap"` instead. This change comes with an addition of several new tables in the configuration, namely `[format.math]`, `[format.prose]`, and `[format.code]`. Each has its own settings for `line-width` and `wrap`, which should make it easier for users to configure a combination of modes to their liking. The following, for instance, sets up `"preserve"` for code and math (because the `[format].wrap` settings adds like bundles/presets for the detailed options), and line width-sensitive sentence wrapping for prose.
 
 ```toml
 [format]
-wrap = "reflow"
+wrap = "preserve"
 
 [format.prose]
 wrap = "sentence-wrap"

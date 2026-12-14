@@ -28,7 +28,7 @@ jobs:
       - uses: actions/checkout@v6
       - uses: jolars/badness-action@v1
         with:
-          version: v0.26.0
+          version: v1.0.0
 ```
 
 By default, the action runs `badness format --check` and `badness lint` from the
@@ -48,7 +48,7 @@ For a formatting-only check under `chapters/`:
 ```yaml
 - uses: jolars/badness-action@v1
   with:
-    version: v0.26.0
+    version: v1.0.0
     path: chapters/
     lint: "false"
 ```
@@ -71,7 +71,7 @@ to `.pre-commit-config.yaml`:
 ```yaml
 repos:
   - repo: https://github.com/jolars/badness-pre-commit
-    rev: v0.26.0
+    rev: v1.0.0
     hooks:
       - id: badness-lint
       - id: badness-format
@@ -107,9 +107,9 @@ Both hooks pass `--force-exclude`, so `exclude` and `extend-exclude` in
 `badness.toml` apply even though pre-commit supplies filenames explicitly. See
 [file exclusions](../reference/configuration.md#exclude).
 
-The `rev` selects the Badness release: `v0.26.0` installs Badness 0.26.0. Run
-`pre-commit autoupdate` to update hook revisions, then review and commit the
-changes to `.pre-commit-config.yaml`.
+Set `rev: v1.0.0` to install Badness 1.0.0. Run `pre-commit autoupdate` to
+update hook revisions, then review and commit the changes to
+`.pre-commit-config.yaml`.
 
 ## dprint
 
@@ -161,10 +161,13 @@ signatures. A document that depends on those signatures can therefore format
 differently from the CLI. The plugin provides formatting; use the CLI or
 pre-commit for linting.
 
-The plugin is released independently of the CLI. Run `dprint config update`,
-then review and commit the configuration changes. For comparable output, use
-releases with the same `badness-formatter` version and equivalent settings,
-allowing for the difference in local package context.
+The plugin is released independently of the CLI. Plugin 2.0.0 and Badness 1.0.0
+both use `badness-formatter` 0.16.0. If you used `"wrap": "semantic"` with a
+positive width in plugin 1.x, switch to `"wrap": "semantic-wrap"` to keep
+width-based wrapping. Run `dprint config update`, then review and commit the
+configuration changes. For comparable output, use releases with the same
+formatter version and equivalent settings, allowing for the difference in local
+package context.
 
 ## Using with Panache
 

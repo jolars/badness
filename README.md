@@ -118,7 +118,7 @@ distribution is required:
 ```yaml
 repos:
   - repo: https://github.com/jolars/badness-pre-commit
-    rev: v0.26.0
+    rev: v1.0.0
     hooks:
       - id: badness-lint
       - id: badness-format
@@ -139,6 +139,8 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: jolars/badness-action@v1
+        with:
+          version: v1.0.0
 ```
 
 See the [integration guide](https://badness.dev/guide/integrations) for a

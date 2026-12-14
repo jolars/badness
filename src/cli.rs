@@ -8,6 +8,8 @@ use std::path::PathBuf;
 
 use clap::{Parser, Subcommand, ValueEnum};
 
+use crate::width::{MAX_WIDTH, MIN_INDENT_WIDTH, MIN_LINE_WIDTH};
+
 /// CLI surface for `formatter::WrapMode`. Kept here (not in the formatter) so the
 /// formatter API stays clap-free.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -151,13 +153,12 @@ pub enum Command {
         /// content from stdin.
         #[arg(long, value_name = "PATH")]
         stdin_filepath: Option<PathBuf>,
-        /// Maximum line width before the formatter breaks a line; 0 disables
-        /// width-based wrapping.
-        #[arg(long)]
-        line_width: Option<usize>,
-        /// Number of spaces per indent step.
-        #[arg(long)]
-        indent_width: Option<usize>,
+        /// Target line width from 0 to 1000. Set 0 to disable width-based wrapping.
+        #[arg(long, value_parser = clap::value_parser!(u32).range(i64::from(MIN_LINE_WIDTH)..=i64::from(MAX_WIDTH)))]
+        line_width: Option<u32>,
+        /// Spaces per indent step, from 1 to 1000.
+        #[arg(long, value_parser = clap::value_parser!(u32).range(i64::from(MIN_INDENT_WIDTH)..=i64::from(MAX_WIDTH)))]
+        indent_width: Option<u32>,
         /// How to indent continuation lines in list items.
         #[arg(long, value_enum)]
         item_indent: Option<ItemIndentArg>,
@@ -318,8 +319,8 @@ pub enum DebugCommand {
         /// Maximum line width before the formatter breaks a line (overrides
         /// config; the multi-width corpus sweep's knob). Use 0 to disable
         /// width-based wrapping.
-        #[arg(long)]
-        line_width: Option<usize>,
+        #[arg(long, value_parser = clap::value_parser!(u32).range(i64::from(MIN_LINE_WIDTH)..=i64::from(MAX_WIDTH)))]
+        line_width: Option<u32>,
         /// Wrapping preset for prose, code, and display math (the trivia checks
         /// ignore this and pin `reflow`).
         #[arg(long, value_enum)]

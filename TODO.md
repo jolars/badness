@@ -30,11 +30,10 @@ Status: `[ ]` todo · `[~]` in progress · `[x]` done
   nearest project config, including directory scans and stdin with
   `--stdin-filepath`. Stdin without a filename starts in the working directory.
   `--config` applies one config to the entire invocation.
-- [ ] **Settle config validation.** Keep valid declarations working when the
-  built-in catalog gains a command or environment. Define a general collision
-  policy that preserves structural safety and replaces the cleveref-specific
-  exceptions. Align explicit width bounds across the CLI, TOML, and editor
-  settings, and check the dprint integration against the same bounds.
+- [x] **Settle config validation.** Explicit declarations can shadow catalog
+  entries and preserve parser-reserved spellings. Redundant key declarations
+  use the built-in behavior. CLI, TOML, editor settings, and dprint agree on
+  width bounds.
 
 ### Before the engine crates reach 1.0
 

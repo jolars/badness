@@ -116,6 +116,7 @@ use crate::semantic::{
 };
 use crate::syntax::{SyntaxKind, SyntaxNode};
 use crate::text::{LineIndex, LineTable, PositionEncoding, TextBuffer};
+use crate::width::{MAX_WIDTH, MIN_INDENT_WIDTH, MIN_LINE_WIDTH};
 use forward_search::{ForwardSearchRequest, ForwardSearchStatus};
 use name_refs::{NameKind, NameTarget};
 
@@ -360,11 +361,26 @@ impl EditorSettings {
     /// bare options object or a tree namespaced under a `"badness"` key (how
     /// `workspace/didChangeConfiguration` clients typically scope settings).
     fn from_client_value(value: &serde_json::Value) -> Self {
-        let section = value
+        let mut section = value
             .get("badness")
             .filter(|v| v.is_object())
-            .unwrap_or(value);
-        serde_json::from_value(section.clone()).unwrap_or_default()
+            .unwrap_or(value)
+            .clone();
+        if let Some(settings) = section.as_object_mut() {
+            for (key, min) in [
+                ("lineWidth", MIN_LINE_WIDTH),
+                ("indentWidth", MIN_INDENT_WIDTH),
+            ] {
+                if settings.get(key).is_some_and(|width| {
+                    width.as_u64().is_none_or(|width| {
+                        !(u64::from(min)..=u64::from(MAX_WIDTH)).contains(&width)
+                    })
+                }) {
+                    settings.remove(key);
+                }
+            }
+        }
+        serde_json::from_value(section).unwrap_or_default()
     }
 
     fn to_format_style(&self) -> FormatStyle {
@@ -623,7 +639,7 @@ impl ResolvedSettings {
     /// Apply request options after resolving widths so all formatting handlers
     /// honor the same precedence.
     fn into_format_settings(mut self, options: &FormattingOptions) -> FormatSettings {
-        if self.use_request_tab_size && options.tab_size > 0 {
+        if self.use_request_tab_size && (MIN_INDENT_WIDTH..=MAX_WIDTH).contains(&options.tab_size) {
             self.format.layout.style.indent_width = options.tab_size as usize;
         }
         self.format
@@ -8149,6 +8165,35 @@ mod tests {
         let s = EditorSettings::from_client_value(&namespaced);
         assert_eq!(s.line_width, Some(72));
         assert_eq!(s.indent_width, None);
+    }
+
+    #[test]
+    fn invalid_editor_widths_do_not_discard_other_settings() {
+        for line_width in [
+            serde_json::json!(-1),
+            serde_json::json!(1001),
+            serde_json::json!(2.5),
+        ] {
+            let settings = EditorSettings::from_client_value(&serde_json::json!({
+                "badness": {"lineWidth": line_width, "indentWidth": 1000}
+            }));
+            assert_eq!(settings.line_width, None);
+            assert_eq!(settings.indent_width, Some(1000));
+        }
+
+        for indent_width in [0, 1001] {
+            let settings = EditorSettings::from_client_value(&serde_json::json!({
+                "lineWidth": 0, "indentWidth": indent_width
+            }));
+            assert_eq!(settings.line_width, Some(0));
+            assert_eq!(settings.indent_width, None);
+        }
+
+        let settings = EditorSettings::from_client_value(&serde_json::json!({
+            "lineWidth": 1000, "indentWidth": 1
+        }));
+        assert_eq!(settings.line_width, Some(1000));
+        assert_eq!(settings.indent_width, Some(1));
     }
 
     #[test]

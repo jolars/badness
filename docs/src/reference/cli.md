@@ -60,11 +60,11 @@ Supported extensions are `.tex`, `.sty`, `.cls`, `.dtx`, `.ins`, `.tikz`, `.pgf`
 
 - **`--line-width <LINE_WIDTH>`**
 
-  Maximum line width before the formatter breaks a line; 0 disables width-based wrapping
+  Target line width from 0 to 1000. Set 0 to disable width-based wrapping
 
 - **`--indent-width <INDENT_WIDTH>`**
 
-  Number of spaces per indent step
+  Spaces per indent step, from 1 to 1000
 
 - **`--item-indent <ITEM_INDENT>`**
 

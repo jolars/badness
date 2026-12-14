@@ -17,3 +17,4 @@ pub mod project;
 pub mod semantic;
 pub mod syntax;
 pub mod text;
+pub mod width;

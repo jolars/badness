@@ -16,6 +16,8 @@ use clap_mangen::Man;
 // `clap`, so it compiles standalone in the build-script crate).
 #[path = "src/cli.rs"]
 mod cli;
+#[path = "src/width.rs"]
+mod width;
 
 use cli::Cli;
 
@@ -161,6 +163,7 @@ fn generate_cli_markdown() -> std::io::Result<()> {
 
 fn main() -> std::io::Result<()> {
     println!("cargo:rerun-if-changed=src/cli.rs");
+    println!("cargo:rerun-if-changed=src/width.rs");
     println!("cargo:rerun-if-changed=build.rs");
 
     if let Some(outdir) = env::var_os("OUT_DIR") {

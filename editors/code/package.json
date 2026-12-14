@@ -56,11 +56,15 @@
           "markdownDescription": "Enable Badness language features: hover, completion, signature help, go-to-definition, references, document/workspace symbols, rename, code actions, folding, selection ranges, and document links. When `false`, these are suppressed. Formatting and diagnostics are unaffected."
         },
         "badness.lineWidth": {
-          "type": "number",
-          "markdownDescription": "Maximum line width before wrapping. Used when no config determines the width. Unset by default. See [width precedence](https://badness.dev/guide/editor-setup#supplying-settings)."
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000,
+          "markdownDescription": "Target line width. Set to 0 to disable width-based wrapping. Used when no config determines the width. Unset by default. See [width precedence](https://badness.dev/guide/editor-setup#supplying-settings)."
         },
         "badness.indentWidth": {
-          "type": "number",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000,
           "markdownDescription": "Spaces per indent step. Used when no Badness config determines the width. When unset, VS Code supplies its tab size. See [width precedence](https://badness.dev/guide/editor-setup#supplying-settings)."
         },
         "badness.texmf": {

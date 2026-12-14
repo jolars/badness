@@ -341,8 +341,8 @@ struct LintSettings {
 /// CLI flags override the corresponding configured policies and widths.
 fn resolve_style(
     config: &Config,
-    line_width: Option<usize>,
-    indent_width: Option<usize>,
+    line_width: Option<u32>,
+    indent_width: Option<u32>,
     item_indent: Option<ItemIndentArg>,
     wrap: Option<WrapArg>,
     math_wrap: Option<MathWrapArg>,
@@ -350,13 +350,13 @@ fn resolve_style(
 ) -> FormatOptions {
     let mut style = config.format.format_options();
     if let Some(w) = line_width {
-        style.style.line_width = w;
+        style.style.line_width = w as usize;
         style.prose_line_width = None;
         style.code_line_width = None;
         style.math_line_width = None;
     }
     if let Some(w) = indent_width {
-        style.style.indent_width = w;
+        style.style.indent_width = w as usize;
     }
     if let Some(mode) = item_indent {
         style.style.item_indent = item_indent_mode(mode);

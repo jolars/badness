@@ -15,6 +15,7 @@ use crate::declarations::{
 use crate::formatter::{
     CodeWrap, FormatOptions, FormatStyle, ItemIndent, LineEnding, MathWrap, WrapMode,
 };
+use crate::width::{MAX_WIDTH, MIN_INDENT_WIDTH, MIN_LINE_WIDTH};
 
 pub const CONFIG_FILE_NAME: &str = "badness.toml";
 
@@ -23,9 +24,6 @@ pub const CONFIG_FILE_NAME: &str = "badness.toml";
 /// global user config in [`Config::resolve`]'s
 /// precedence, and shadows the global file entirely when set.
 pub const CONFIG_ENV_VAR: &str = "BADNESS_CONFIG";
-
-const MIN_WIDTH: u32 = 1;
-const MAX_WIDTH: u32 = 1000;
 
 const DEFAULT_LINE_WIDTH: u32 = 80;
 const DEFAULT_INDENT_WIDTH: u32 = 2;
@@ -119,14 +117,14 @@ pub struct FormatConfig {
     #[schemars(
         with = "u32",
         default = "default_line_width",
-        range(min = 0, max = 1000)
+        range(min = MIN_LINE_WIDTH, max = MAX_WIDTH)
     )]
     pub line_width: Option<u32>,
     #[serde(default)]
     #[schemars(
         with = "u32",
         default = "default_indent_width",
-        range(min = 1, max = 1000)
+        range(min = MIN_INDENT_WIDTH, max = MAX_WIDTH)
     )]
     pub indent_width: Option<u32>,
     /// How continuation lines in list items are indented from the `\item`
@@ -175,7 +173,7 @@ pub struct DomainFormatConfig<W> {
     /// Override this domain's wrap policy.
     pub wrap: Option<W>,
     /// Override the shared line width. Zero disables width-based wrapping.
-    #[schemars(with = "Option<u32>", range(min = 0, max = 1000))]
+    #[schemars(with = "Option<u32>", range(min = MIN_LINE_WIDTH, max = MAX_WIDTH))]
     pub line_width: Option<u32>,
 }
 
@@ -351,7 +349,7 @@ impl FormatConfig {
     /// originating file path (when known) for diagnostics.
     pub fn validate(&self, path: Option<&Path>) -> Result<(), ConfigError> {
         if let Some(width) = self.line_width {
-            validate_width("line-width", width, 0, path)?;
+            validate_width("line-width", width, MIN_LINE_WIDTH, path)?;
         }
         for (field, width) in [
             (
@@ -368,11 +366,11 @@ impl FormatConfig {
             ),
         ] {
             if let Some(width) = width {
-                validate_width(field, width, 0, path)?;
+                validate_width(field, width, MIN_LINE_WIDTH, path)?;
             }
         }
         if let Some(width) = self.indent_width {
-            validate_width("indent-width", width, MIN_WIDTH, path)?;
+            validate_width("indent-width", width, MIN_INDENT_WIDTH, path)?;
         }
         Ok(())
     }

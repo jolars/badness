@@ -203,6 +203,10 @@ inherited through `extend`. For any remaining width, Badness uses the editor's
 unset, Badness uses the tab size sent with the formatting request. Any width
 still unset uses the built-in default.
 
+Editor settings accept integers from 0 to 1000 for `lineWidth` and from 1 to
+1000 for `indentWidth`. Set `lineWidth` to 0 to disable width-based wrapping.
+Badness ignores out-of-range editor widths and uses the next applicable setting.
+
 The language server also reads the `[build]` section of `badness.toml` to locate
 the `.aux` files and PDF produced by compilation. See the [Configuration
 reference](../reference/configuration.md#build).

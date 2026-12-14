@@ -654,3 +654,28 @@ fn a_broken_declaration_is_a_config_error() {
         "no file is touched when the config is rejected"
     );
 }
+
+#[test]
+fn explicit_width_flags_match_toml_bounds() {
+    let dir = repo_dir();
+    for (flag, value, expected) in [
+        ("--line-width", "0", 0),
+        ("--line-width", "1000", 0),
+        ("--line-width", "1001", 2),
+        ("--indent-width", "0", 2),
+        ("--indent-width", "1", 0),
+        ("--indent-width", "1000", 0),
+        ("--indent-width", "1001", 2),
+    ] {
+        let output = format_stdin(
+            dir.path(),
+            &["--no-config", flag, value, "-"],
+            Some("Text.\n"),
+        );
+        assert_eq!(
+            output.status.code(),
+            Some(expected),
+            "{flag} {value}: {output:?}"
+        );
+    }
+}

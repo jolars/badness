@@ -5685,10 +5685,11 @@ fn is_operand_free_conditional(name: &str) -> bool {
     )
 }
 
-/// Lay out a multiline conditional whose branches each contain a complete TikZ
-/// path. Keep the first authored line of each branch intact because the test's
-/// extent is unknown. The stream preserves that newline on every pass; only
-/// the indentation of the body after it changes.
+/// Lay out a conditional with at least one multiline branch containing a
+/// complete TikZ path. Keep the first authored line of each branch intact
+/// because the test's extent is unknown. A branch with no separate body line
+/// keeps its entire stream, including the gap before the next divider.
+/// These line boundaries survive each pass.
 fn lower_path_conditional(node: &SyntaxNode, cx: LowerCtx<'_>) -> Option<Ir> {
     if cx.in_dtx_doc_region
         || contains_doc_margin(node, cx)
@@ -5705,14 +5706,19 @@ fn lower_path_conditional(node: &SyntaxNode, cx: LowerCtx<'_>) -> Option<Ir> {
         closer,
     } = split_conditional(node)?;
     let mut parts = lower_element_stream(leading.into_iter(), cx);
+    let mut saw_path = false;
     for branch in branches {
         let (elements, gap) = split_branch_gap(&branch);
+        let Some(line_end) = elements
+            .iter()
+            .position(|e| e.kind() == SyntaxKind::NEWLINE)
+        else {
+            parts.extend(lower_element_stream(branch.children_with_tokens(), cx));
+            continue;
+        };
         if gap == Gap::Glued {
             return None;
         }
-        let line_end = elements
-            .iter()
-            .position(|e| e.kind() == SyntaxKind::NEWLINE)?;
         let (header, body) = elements.split_at(line_end);
         let mut content = body.iter().filter(|e| !is_trivia(e.kind()));
         let head = content.next()?.as_node()?;
@@ -5742,9 +5748,10 @@ fn lower_path_conditional(node: &SyntaxNode, cx: LowerCtx<'_>) -> Option<Ir> {
             cx,
         ))));
         parts.push(Ir::hard_line());
+        saw_path = true;
     }
     parts.push(lower_node(&closer, cx));
-    Some(Ir::concat(parts))
+    saw_path.then(|| Ir::concat(parts))
 }
 
 /// The one-line candidate for [`lower_conditional`]: every branch collapsed to a

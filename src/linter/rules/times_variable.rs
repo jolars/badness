@@ -139,7 +139,6 @@ mod tests {
     use crate::linter::fix::apply_fixes;
     use crate::parser::parse;
     use crate::semantic::SemanticModel;
-    use crate::syntax::SyntaxNode;
 
     fn findings(src: &str) -> Vec<Diagnostic> {
         findings_with(src, &ResolvedDeclarations::default())
@@ -153,7 +152,7 @@ mod tests {
     }
 
     fn findings_with(src: &str, declared: &ResolvedDeclarations) -> Vec<Diagnostic> {
-        let root = SyntaxNode::new_root(parse(src).green);
+        let root = parse(src).syntax();
         let model = SemanticModel::build_with_declarations(&root, declared);
         let ctx = RuleContext::new(
             std::path::Path::new("x.tex"),

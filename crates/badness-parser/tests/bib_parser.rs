@@ -19,10 +19,12 @@ fn tree(input: &str) -> String {
 
     let mut out = String::new();
     render(&parsed.syntax(), 0, &mut out);
-    for err in &parsed.errors {
+    for err in parsed.errors() {
         out.push_str(&format!(
             "error @{}..{}: {}\n",
-            err.start, err.end, err.message
+            err.range().start,
+            err.range().end,
+            err.message()
         ));
     }
     out

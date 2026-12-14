@@ -20,10 +20,12 @@ use std::collections::HashMap;
 use rowan::TextSize;
 
 use super::lint_directive_verb;
-use crate::bib::ast::{self, FieldCommentPlacement};
 use crate::bib::semantic::{BibFieldDb, FieldCategory, builtin};
 use crate::bib::syntax::{SyntaxKind, SyntaxNode};
-use crate::bib::{format_suppression_spans, parse};
+use badness_parser::bib::format_suppression_spans;
+use badness_parser::unstable::bib_ast::{self as ast, FieldCommentPlacement};
+
+use crate::bib::parse;
 use crate::directives::Verb;
 use crate::formatter::ir::Ir;
 use crate::formatter::printer::Printer;
@@ -70,9 +72,9 @@ pub fn format(input: &str) -> Result<String, FormatError> {
 /// does not parse cleanly.
 pub fn format_with_style(input: &str, style: FormatStyle) -> Result<String, FormatError> {
     let parsed = parse(input);
-    if !parsed.errors.is_empty() {
+    if !parsed.errors().is_empty() {
         return Err(FormatError::ParseErrors {
-            count: parsed.errors.len(),
+            count: parsed.errors().len(),
         });
     }
     format_node(&parsed.syntax(), style)

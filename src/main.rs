@@ -637,18 +637,9 @@ fn analyze_source(
             // cite keys this `.bib` contributes to the citation resolver.
             let parsed = crate::bib::parse(content);
             let mut diagnostics: Vec<Diagnostic> = parsed
-                .errors
+                .errors()
                 .iter()
-                .map(|err| Diagnostic {
-                    rule: "parse",
-                    severity: crate::linter::Severity::Error,
-                    path: path.to_path_buf(),
-                    start: err.start,
-                    end: err.end,
-                    message: err.message.clone(),
-                    fix: None,
-                    related: Vec::new(),
-                })
+                .map(|err| Diagnostic::from_parse(path.to_path_buf(), err))
                 .collect();
             let root = parsed.syntax();
             let model = crate::bib::semantic::Model::build(&root);
@@ -668,11 +659,11 @@ fn analyze_source(
         | FileKind::Ins => {
             let parsed = parse_with_declarations(content, kind.lex_config(), declared);
             let diagnostics: Vec<Diagnostic> = parsed
-                .errors
+                .errors()
                 .iter()
                 .map(|err| Diagnostic::from_parse(path.to_path_buf(), err))
                 .collect();
-            let green = parsed.green;
+            let (green, _) = parsed.into_parts();
             let root = SyntaxNode::new_root(green.clone());
             let model = SemanticModel::build_with_declarations(&root, declared);
             let includes = collect_include_edges_with(&root, path.parent(), |target| {
@@ -733,7 +724,7 @@ fn supplemental_bibliographies(
             continue;
         }
         let parsed = parse_with_declarations(content, kind.lex_config(), declared);
-        let root = SyntaxNode::new_root(parsed.green);
+        let root = parsed.syntax();
         let identity = lint_path_identity(path);
         let base_dir = identity.parent();
         for target in collect_bib_resource_targets(&root, base_dir) {
@@ -1356,9 +1347,9 @@ fn debug_parse_error_count(
         return 0;
     }
     match kind {
-        FileKind::Bib => crate::bib::parse(content).errors.len(),
+        FileKind::Bib => crate::bib::parse(content).errors().len(),
         _ => parse_with_declarations(content, kind.lex_config(), declared)
-            .errors
+            .errors()
             .len(),
     }
 }
@@ -1383,16 +1374,13 @@ fn debug_assert_fixes_preserved(
     let (reconstructed, errors_after) = match kind {
         FileKind::Bib => {
             let parsed = crate::bib::parse(content);
-            (parsed.syntax().to_string(), parsed.errors.len())
+            (parsed.syntax().to_string(), parsed.errors().len())
         }
         _ => {
             // Same declarations as the `errors_before` snapshot: the two counts
             // are only comparable when both parses recognize the same constructs.
             let parsed = parse_with_declarations(content, kind.lex_config(), declared);
-            (
-                SyntaxNode::new_root(parsed.green.clone()).to_string(),
-                parsed.errors.len(),
-            )
+            (parsed.syntax().to_string(), parsed.errors().len())
         }
     };
     debug_assert_eq!(
@@ -1448,11 +1436,16 @@ fn run_parse(paths: &[PathBuf], declared: &ResolvedDeclarations) -> ExitCode {
         return exit_error();
     }
 
-    if parsed.errors.is_empty() {
+    if parsed.errors().is_empty() {
         ExitCode::SUCCESS
     } else {
-        for err in &parsed.errors {
-            eprintln!("error @{}..{}: {}", err.start, err.end, err.message);
+        for err in parsed.errors() {
+            eprintln!(
+                "error @{}..{}: {}",
+                err.range().start,
+                err.range().end,
+                err.message()
+            );
         }
         EXIT_FINDINGS
     }

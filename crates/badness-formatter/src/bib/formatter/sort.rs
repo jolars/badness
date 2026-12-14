@@ -6,8 +6,8 @@
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
-use crate::bib::ast;
 use crate::bib::syntax::SyntaxNode;
+use badness_parser::unstable::bib_ast as ast;
 
 // Keep related metadata together, including classic BibTeX spellings alongside
 // their BibLaTeX equivalents, so every entry type has the same reading order.

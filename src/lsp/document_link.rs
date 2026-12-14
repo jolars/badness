@@ -110,7 +110,7 @@ mod tests {
     }
 
     fn links_with_texmf(src: &str, base_dir: &Path, texmf: &TexmfIndex) -> Vec<LinkTarget> {
-        let root = SyntaxNode::new_root(parse(src).green);
+        let root = parse(src).syntax();
         document_links(&root, Some(base_dir), texmf)
     }
 

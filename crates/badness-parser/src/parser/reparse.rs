@@ -49,7 +49,7 @@ use crate::parser::core::{Parse, SyntaxError, parse_with_declarations_resolved};
 use crate::parser::lexer::{LexConfig, ParseCtx, dtx_has_expl_signal};
 use crate::syntax::SyntaxNode;
 
-pub use crate::parser::edit::{Edit, apply_edits, diff_edit, try_apply_edits};
+use crate::parser::edit::Edit;
 
 /// Which tier produced a [`Reparsed`]. Surfaced for tests and benchmarks, which
 /// assert the tier a scenario reaches -- a grammar change that silently downgrades
@@ -89,18 +89,18 @@ pub struct Reparsed {
 /// two inputs, needed to reproduce it exactly.
 #[derive(Debug, Clone, Copy)]
 pub struct ReparseBase<'a> {
-    pub text: &'a str,
-    pub green: &'a GreenNode,
-    pub errors: &'a [SyntaxError],
-    pub ctx: &'a ParseCtx,
-    pub config: LexConfig,
+    text: &'a str,
+    green: &'a GreenNode,
+    errors: &'a [SyntaxError],
+    ctx: &'a ParseCtx,
+    config: LexConfig,
     /// The file-level `.dtx` implicit-expl signal (`%<@@=...>` / `\ProvidesExpl*`)
     /// computed from the full base text.
     ///
     /// The lexer derives this before tokenizing; fragment relexes need the same
     /// regime to be faithful.
-    pub implicit_expl: bool,
-    pub declared: &'a ResolvedDeclarations,
+    implicit_expl: bool,
+    declared: &'a ResolvedDeclarations,
 }
 
 impl<'a> ReparseBase<'a> {

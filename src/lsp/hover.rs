@@ -12,9 +12,10 @@ use crate::bib::syntax::{SyntaxKind as BibSyntaxKind, SyntaxNode as BibSyntaxNod
 use crate::lsp::document_link::comma_spans;
 use crate::semantic::completion::{PackageMeta, package_metadata};
 use crate::semantic::pkgmeta::{NeedsFormatDecl, OptionDecl, ProvidesDecl, provides_kind};
-use crate::semantic::signature::{ArgKind, CommandSig, EnvironmentSig, OutlineKind, builtin, cwl};
+use crate::semantic::signature::{ArgKind, CommandSig, EnvironmentSig, OutlineKind, builtin};
 use crate::semantic::{LabelContext, LabelDef, LabelSource, label_context};
 use crate::syntax::{SyntaxKind, SyntaxToken};
+use badness_parser::unstable::cwl;
 use lsp_types::{Hover, HoverContents, MarkupContent, MarkupKind};
 
 /// Build hover contents for the construct at `position`, preferring the snapshot's
@@ -47,10 +48,9 @@ pub(crate) fn compute_hover(
             // still runs against the snapshot's project resolvers, keyed by `path`.
             _ => {
                 let declared = snapshot.buffer_declarations(path);
-                let root = SyntaxNode::new_root(
+                let root =
                     parse_with_declarations(text, file_kind_or_tex(path).lex_config(), declared)
-                        .green,
-                );
+                        .syntax();
                 let model = SemanticModel::build_with_declarations(&root, declared);
                 let scanned = crate::semantic::scan_definitions(&root);
                 build_hover(snapshot, &root, &model, &scanned, path, offset, &idx, build)
@@ -834,7 +834,7 @@ mod tests {
             include_str!("../../benches/documents/small.tex"),
         ];
         for source in sources {
-            let root = SyntaxNode::new_root(parse(source).green);
+            let root = parse(source).syntax();
             for node in root.descendants() {
                 for offset in
                     u32::from(node.text_range().start())..=u32::from(node.text_range().end())

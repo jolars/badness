@@ -1,4 +1,6 @@
-//! Project declarations re-exported for callers of
-//! [`format_with_declarations_sentence`](crate::formatter::format_with_declarations_sentence).
+//! Project declarations shared with the parser crate.
 
-pub use badness_parser::declarations::*;
+pub use badness_parser::declarations::{
+    CommandDecl, CommandDecls, CommandName, DeclarationError, DeclarationErrorKind, Declarations,
+    EnvironmentDecl, EnvironmentDecls, ResolvedDeclarations,
+};

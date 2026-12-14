@@ -68,9 +68,9 @@ pub(crate) fn format_file_with_packages_options(
     let default_declarations = ResolvedDeclarations::default();
     let declared = options.declarations.unwrap_or(&default_declarations);
     let parsed = parse_with_declarations(content, options.lex_config, declared);
-    if !parsed.errors.is_empty() {
+    if !parsed.errors().is_empty() {
         return Err(FormatError::ParseErrors {
-            count: parsed.errors.len(),
+            count: parsed.errors().len(),
         });
     }
     let root = parsed.syntax();

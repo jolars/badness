@@ -24,7 +24,7 @@ fn bib_error_compat_report() {
     for path in &paths {
         let name = path.file_name().unwrap().to_string_lossy();
         let source = fs::read_to_string(path).unwrap_or_else(|err| panic!("{name}: {err}"));
-        let badness_dirty = !badness_parser::bib::parse(&source).errors.is_empty();
+        let badness_dirty = !badness_parser::bib::parse(&source).errors().is_empty();
 
         fs::write(work.path().join("input.bib"), &source)
             .unwrap_or_else(|err| panic!("{name}: cannot stage Biber input: {err}"));

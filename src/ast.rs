@@ -2,3 +2,4 @@
 //! `badness-parser` crate.
 
 pub use badness_parser::ast::*;
+pub use badness_parser::unstable::ast::*;

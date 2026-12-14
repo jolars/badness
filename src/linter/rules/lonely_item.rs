@@ -121,7 +121,7 @@ mod tests {
     use crate::semantic::SemanticModel;
 
     fn findings(src: &str) -> Vec<Diagnostic> {
-        let root = SyntaxNode::new_root(parse(src).green);
+        let root = parse(src).syntax();
         let model = SemanticModel::build(&root);
         let ctx = RuleContext::new(
             std::path::Path::new("x.tex"),

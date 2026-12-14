@@ -178,7 +178,7 @@ pub fn trivia_perturbations(
 ) -> TriviaPerturbations {
     let config = config.into();
     let parsed = parse_with_flavor(input, config);
-    if !parsed.errors.is_empty() {
+    if !parsed.errors().is_empty() {
         return TriviaPerturbations {
             variants: Vec::new(),
             eligible_gaps: 0,
@@ -204,7 +204,7 @@ pub fn trivia_perturbations(
     // (counting) the variant otherwise.
     let push = |label: String, text: String, out: &mut TriviaPerturbations| {
         let parsed = parse_with_flavor(&text, config);
-        if !parsed.errors.is_empty() {
+        if !parsed.errors().is_empty() {
             out.dropped_unsafe += 1;
             return;
         }
@@ -311,7 +311,7 @@ pub fn check_trivia_convergence(
                 String::new(),
             ));
         }
-        if !once_parsed.errors.is_empty() {
+        if !once_parsed.errors().is_empty() {
             return Err(violation(
                 variant,
                 "formatted output does not parse without diagnostics".to_string(),

@@ -70,6 +70,7 @@ annotate-snippets.workspace = true
 badness-formatter = { path = "crates/badness-formatter", version = "0.15.0" }
 badness-parser = { path = "crates/badness-parser", version = "0.15.0", features = [
     "schema",
+    "unstable",
 ] }
 clap = { version = "4.5.51", features = ["derive"] }
 crossbeam-channel.workspace = true

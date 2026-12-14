@@ -16,8 +16,8 @@ use crate::bib::syntax::SyntaxNode as BibSyntaxNode;
 use crate::declarations::ResolvedDeclarations;
 use crate::file_discovery::file_kind_or_tex;
 use crate::parser::{
-    Edit, LexConfig, ParseCtx, ReparseBase, ReparseTier, SyntaxError,
-    parse_with_declarations_resolved, reparse_edits,
+    Edit, LexConfig, ParseCtx, ReparseBase, SyntaxError, parse_with_declarations_resolved,
+    reparse_edits,
 };
 use crate::project::citations::document_cite_names;
 use crate::project::labels::{document_glossary_keys, document_label_names, document_ref_names};
@@ -288,15 +288,9 @@ pub trait IncrementalDb: salsa::Database {
 
     /// Install `prev` as `file`'s base and drop the first `consumed` pending edits.
     ///
-    /// `tier` says whether a splice actually landed, which is what promotes the
+    /// `spliced` says whether a splice actually landed, which is what promotes the
     /// entry to the cache's *hot* class.
-    fn reparse_store(
-        &self,
-        _file: SourceFile,
-        _prev: PrevParse,
-        _tier: Option<ReparseTier>,
-        _consumed: usize,
-    ) {
+    fn reparse_store(&self, _file: SourceFile, _prev: PrevParse, _spliced: bool, _consumed: usize) {
     }
 
     fn reparse_evict(&self, _file: SourceFile) {}
@@ -358,12 +352,11 @@ pub fn parsed_document(db: &dyn IncrementalDb, file: SourceFile) -> ParsedDocume
         .as_ref()
         .and_then(|prev| reparse_edits(&prev.as_reparse_base(declared), &staged, text));
 
-    let tier = reparsed.as_ref().map(|r| r.tier);
     let (green, errors) = match reparsed {
         Some(r) => (r.green, r.errors),
         None => {
             let (parsed, ctx) = parse_with_declarations_resolved(text, config, declared);
-            let (green, errors) = (parsed.green, parsed.errors);
+            let (green, errors) = parsed.into_parts();
             db.reparse_store(
                 file,
                 PrevParse {
@@ -374,7 +367,7 @@ pub fn parsed_document(db: &dyn IncrementalDb, file: SourceFile) -> ParsedDocume
                     config,
                     declared: declared.clone(),
                 },
-                tier,
+                false,
                 staged.len(),
             );
             return ParsedDocument {
@@ -401,7 +394,7 @@ pub fn parsed_document(db: &dyn IncrementalDb, file: SourceFile) -> ParsedDocume
             config,
             declared: declared.clone(),
         },
-        tier,
+        true,
         staged.len(),
     );
 
@@ -415,9 +408,9 @@ fn to_diagnostics(errors: &[SyntaxError]) -> Vec<ParseDiagnosticData> {
     errors
         .iter()
         .map(|error| ParseDiagnosticData {
-            message: error.message.clone(),
-            start: error.start,
-            end: error.end,
+            message: error.message().to_owned(),
+            start: error.range().start,
+            end: error.range().end,
         })
         .collect()
 }
@@ -660,21 +653,20 @@ pub fn parsed_bib_document(db: &dyn IncrementalDb, file: SourceFile) -> ParsedBi
         file: Some(file),
     });
 
-    let parsed = crate::bib::parse(file.text(db));
-    let diagnostics = parsed
-        .errors
+    let (green, errors) = crate::bib::parse(file.text(db)).into_parts();
+    let diagnostics = errors
         .into_iter()
-        .map(|error| ParseDiagnosticData {
-            message: error.message,
-            start: error.start,
-            end: error.end,
+        .map(|error| {
+            let (message, range) = error.into_parts();
+            ParseDiagnosticData {
+                message,
+                start: range.start,
+                end: range.end,
+            }
         })
         .collect();
 
-    ParsedBibDocument {
-        green: parsed.green,
-        diagnostics,
-    }
+    ParsedBibDocument { green, diagnostics }
 }
 
 /// The `.bib` parse diagnostics for `file` (empty when it parses cleanly).
@@ -1385,20 +1377,14 @@ impl IncrementalDb for IncrementalDatabase {
             .unwrap_or_default()
     }
 
-    fn reparse_store(
-        &self,
-        file: SourceFile,
-        prev: PrevParse,
-        tier: Option<ReparseTier>,
-        consumed: usize,
-    ) {
+    fn reparse_store(&self, file: SourceFile, prev: PrevParse, spliced: bool, consumed: usize) {
         let mut cache = self.reparse_cache.lock().unwrap_or_else(recover_poison);
         let used = cache.touch();
         let state = cache.files.entry(file).or_default();
 
         state.prev = Some(Arc::new(prev));
         state.used = used;
-        state.hot |= tier.is_some();
+        state.hot |= spliced;
         // Drain consumed edits even if the splice failed. The newly stored base
         // already includes them, so they cannot replay against it.
         let consumed = consumed.min(state.pending.len());
@@ -1426,10 +1412,11 @@ mod tests {
         let declared = ResolvedDeclarations::default();
         let config = LexConfig::default();
         let (parse, ctx) = parse_with_declarations_resolved(&text, config, &declared);
+        let (green, errors) = parse.into_parts();
         PrevParse {
             text,
-            green: parse.green,
-            errors: parse.errors,
+            green,
+            errors,
             ctx,
             config,
             declared,
@@ -1479,11 +1466,11 @@ mod tests {
     fn eviction_prefers_cold_entries() {
         let mut db = IncrementalDatabase::default();
         let hot = db.upsert_file(Path::new("hot.tex"), "hot\n".to_owned());
-        db.reparse_store(hot, base_for("hot\n"), Some(ReparseTier::Token), 0);
+        db.reparse_store(hot, base_for("hot\n"), true, 0);
 
         for n in 0..MAX_REPARSE_BASES + 10 {
             let cold = db.upsert_file(Path::new(&format!("cold{n}.tex")), "cold\n".to_owned());
-            db.reparse_store(cold, base_for("cold\n"), None, 0);
+            db.reparse_store(cold, base_for("cold\n"), false, 0);
         }
 
         assert!(db.reparse_cache_len() <= MAX_REPARSE_BASES);
@@ -1517,7 +1504,7 @@ mod tests {
             }]),
         );
 
-        db.reparse_store(file, base_for("ax\n"), None, peeked);
+        db.reparse_store(file, base_for("ax\n"), false, peeked);
         let left = db.reparse_pending_edits(file);
         assert_eq!(left.len(), 1, "the late stage must survive");
         assert_eq!(left[0].insert, "b");

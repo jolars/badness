@@ -187,12 +187,11 @@ pub fn resolved_package_options(db: &dyn IncrementalDb) -> ResolvedPackageOption
 mod tests {
     use super::*;
     use crate::parser::parse_with_flavor;
-    use crate::syntax::SyntaxNode;
 
     fn facts(path: &str, src: &str) -> Option<PackageOptionFacts> {
         // `.sty` sources lex with `@` as a letter, like the real load path.
         let kind = crate::file_discovery::file_kind_or_tex(Path::new(path));
-        let root = SyntaxNode::new_root(parse_with_flavor(src, kind.lex_config()).green);
+        let root = parse_with_flavor(src, kind.lex_config()).syntax();
         let model = SemanticModel::build(&root);
         package_option_facts(Path::new(path), &root, &model)
     }

@@ -79,12 +79,12 @@ fn parse_compat_report() {
         };
 
         let parsed = parse(&text);
-        if !parsed.errors.is_empty() {
+        if !parsed.errors().is_empty() {
             if dump_enabled {
                 let badness_lines = render_lines(&project::<Badness>(&parsed.syntax()));
                 let texlab_lines = render_lines(&project_texlab(&text));
                 let errs: String = parsed
-                    .errors
+                    .errors()
                     .iter()
                     .map(|e| format!("    {e:?}\n"))
                     .collect();

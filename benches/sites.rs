@@ -8,7 +8,7 @@ use std::fs;
 use std::path::Path;
 
 use badness_parser::declarations::ResolvedDeclarations;
-use badness_parser::parser::{LatexFlavor, LexConfig, parse_with_declarations_resolved};
+use badness_parser::parser::{LatexFlavor, LexConfig, parse_with_declarations};
 use badness_parser::syntax::SyntaxKind;
 
 /// Where the corpus lives, relative to the workspace root `cargo bench` runs from.
@@ -219,7 +219,7 @@ pub fn config() -> LexConfig {
 /// of the mismatch if it does not. See [`Site::expected_leaf`].
 pub fn check_site_pin(document: &str, text: &str, at: usize, site: Site) -> Option<String> {
     let declared = ResolvedDeclarations::default();
-    let parse = parse_with_declarations_resolved(text, config(), &declared).0;
+    let parse = parse_with_declarations(text, config(), &declared);
     let root = parse.syntax();
     let offset = rowan::TextSize::try_from(at).ok()?;
     let expected = site.expected_leaf();

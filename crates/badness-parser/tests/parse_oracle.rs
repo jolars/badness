@@ -62,7 +62,7 @@ fn texlab_accepts_badness_clean_corpus() {
         let text = fs::read_to_string(&path).expect("read corpus file");
 
         // Only assert on inputs badness accepts cleanly (mirrors air_parser_harness).
-        if !parse(&text).errors.is_empty() {
+        if !parse(&text).errors().is_empty() {
             continue;
         }
 

@@ -4,12 +4,16 @@
 /// Kinds of tokens (terminals, from the lexer) and nodes (composites, from the
 /// parser) in the CST.
 ///
+/// New kinds may be added over time. Token boundaries, node nesting, and raw
+/// discriminants may change between releases.
+///
 /// Token kinds come first, node kinds after; `ROOT` is kept **last** so
 /// [`rowan::Language::kind_from_raw`] can bounds-check the raw discriminant with
 /// a single comparison. Keep the hidden end marker immediately after `ROOT`.
 #[allow(non_camel_case_types)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(u16)]
+#[non_exhaustive]
 pub enum SyntaxKind {
     // --- Tokens (terminals, produced by the lexer) ---
     CONTROL_WORD,   // `\foo`  (backslash + ASCII letters)

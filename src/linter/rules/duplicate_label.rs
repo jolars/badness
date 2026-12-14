@@ -156,10 +156,9 @@ mod tests {
     use super::*;
     use crate::parser::parse;
     use crate::semantic::SemanticModel;
-    use crate::syntax::SyntaxNode;
 
     fn findings(src: &str) -> Vec<Diagnostic> {
-        let root = SyntaxNode::new_root(parse(src).green);
+        let root = parse(src).syntax();
         let model = SemanticModel::build(&root);
         let ctx = RuleContext::new(
             std::path::Path::new("x.tex"),
@@ -339,7 +338,7 @@ mod tests {
     }
 
     fn cross_findings(src: &str, path: &str, resolution: &ResolvedLabels) -> Vec<Diagnostic> {
-        let root = SyntaxNode::new_root(parse(src).green);
+        let root = parse(src).syntax();
         let model = SemanticModel::build(&root);
         let ctx = RuleContext::new(
             std::path::Path::new(path),

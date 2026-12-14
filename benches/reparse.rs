@@ -25,10 +25,10 @@ use std::hint::black_box;
 use std::time::{Duration, Instant};
 
 use badness_parser::declarations::ResolvedDeclarations;
-use badness_parser::parser::{
+use badness_parser::syntax::SyntaxNode;
+use badness_parser::unstable::{
     Edit, ReparseBase, ReparseTier, fingerprint, parse_with_declarations_resolved, reparse,
 };
-use badness_parser::syntax::SyntaxNode;
 use serde::Serialize;
 
 mod sites;
@@ -492,8 +492,8 @@ fn run_case(case: &Case, text: &str, target: Duration) -> (CaseResult, Vec<Strin
     let (base_parse, ctx) = parse_with_declarations_resolved(&prepared, case.config, &declared);
     let base = ReparseBase::from_parts(
         &prepared,
-        &base_parse.green,
-        &base_parse.errors,
+        base_parse.green(),
+        base_parse.errors(),
         &ctx,
         case.config,
         &declared,
@@ -534,7 +534,7 @@ fn run_case(case: &Case, text: &str, target: Duration) -> (CaseResult, Vec<Strin
                 case.id
             ));
         }
-        if result.errors != full.errors {
+        if result.errors != full.errors() {
             problems.push(format!(
                 "{}: spliced errors diverged from a full parse",
                 case.id

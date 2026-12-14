@@ -232,9 +232,7 @@ pub struct DefSite {
     /// The defined name's own span. For a command this is the `\name` control-word
     /// token, backslash included, so it compares equal to the same token found by an
     /// occurrence walk; for an environment it is the name text between the braces of
-    /// `\newenvironment{name}` (the [`environment_name_range`] convention).
-    ///
-    /// [`environment_name_range`]: crate::ast::environment_name_range
+    /// `\newenvironment{name}`.
     pub name_range: TextRange,
     /// The whole definition's span, through the sibling name `COMMAND` in the
     /// unbraced `\newcommand\foo...`/`\def\foo...` forms.

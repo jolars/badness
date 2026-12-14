@@ -17,8 +17,8 @@ pub use crate::SyntaxError;
 /// alongside it. Errors never abort the parse.
 #[derive(Debug, Clone)]
 pub struct Parse {
-    pub green: GreenNode,
-    pub errors: Vec<SyntaxError>,
+    pub(crate) green: GreenNode,
+    pub(crate) errors: Vec<SyntaxError>,
 }
 
 impl Parse {
@@ -26,6 +26,21 @@ impl Parse {
     /// clone of the green node).
     pub fn syntax(&self) -> SyntaxNode {
         SyntaxNode::new_root(self.green.clone())
+    }
+
+    /// The immutable tree backing this parse.
+    pub fn green(&self) -> &GreenNode {
+        &self.green
+    }
+
+    /// The syntax errors found while recovering a lossless tree.
+    pub fn errors(&self) -> &[SyntaxError] {
+        &self.errors
+    }
+
+    /// Take ownership of the tree and its diagnostics.
+    pub fn into_parts(self) -> (GreenNode, Vec<SyntaxError>) {
+        (self.green, self.errors)
     }
 }
 

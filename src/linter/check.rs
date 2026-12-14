@@ -29,11 +29,11 @@ pub fn check_document(
 ) -> Vec<Diagnostic> {
     let parsed = parse_with_declarations(text, config, declared);
     let mut diagnostics: Vec<Diagnostic> = parsed
-        .errors
+        .errors()
         .iter()
         .map(|err| Diagnostic::from_parse(path.to_path_buf(), err))
         .collect();
-    let root = SyntaxNode::new_root(parsed.green);
+    let root = parsed.syntax();
     let model = SemanticModel::build_with_declarations(&root, declared);
     diagnostics.extend(lint_document(path, &root, &model, None, None, None));
     diagnostics
@@ -48,7 +48,7 @@ pub fn check_document_fixable(
     declared: &ResolvedDeclarations,
 ) -> Vec<Diagnostic> {
     let parsed = parse_with_declarations(text, config, declared);
-    let root = SyntaxNode::new_root(parsed.green);
+    let root = parsed.syntax();
     let model = SemanticModel::build_with_declarations(&root, declared);
     lint_with(fixable_registry(), path, &root, &model, None, None, None)
 }
@@ -136,7 +136,7 @@ mod tests {
     use crate::parser::parse;
 
     fn lint(src: &str) -> Vec<Diagnostic> {
-        let root = SyntaxNode::new_root(parse(src).green);
+        let root = parse(src).syntax();
         let model = SemanticModel::build(&root);
         lint_document(Path::new("x.tex"), &root, &model, None, None, None)
     }

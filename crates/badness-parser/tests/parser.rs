@@ -22,10 +22,12 @@ fn tree(input: &str) -> String {
 
     let mut out = String::new();
     render(&parsed.syntax(), 0, &mut out);
-    for err in &parsed.errors {
+    for err in parsed.errors() {
         out.push_str(&format!(
             "error @{}..{}: {}\n",
-            err.start, err.end, err.message
+            err.range().start,
+            err.range().end,
+            err.message()
         ));
     }
     out
@@ -64,7 +66,7 @@ fn control_symbol_line_endings_have_the_same_shape() {
     let token_kinds = |input: &str| {
         let parsed = parse(input);
         assert_eq!(parsed.syntax().to_string(), input, "losslessness");
-        assert!(parsed.errors.is_empty(), "unexpected parse errors");
+        assert!(parsed.errors().is_empty(), "unexpected parse errors");
         parsed
             .syntax()
             .descendants_with_tokens()
@@ -113,7 +115,7 @@ fn malformed_curated_math_arguments_recover_losslessly() {
     for source in [r"\frac{x_i}{n", r"\sqrt[3^n}{x_i}"] {
         let parsed = parse(source);
         assert_eq!(parsed.syntax().to_string(), source);
-        assert!(!parsed.errors.is_empty() || source.contains('['));
+        assert!(!parsed.errors().is_empty() || source.contains('['));
     }
 }
 
@@ -228,7 +230,7 @@ fn unclosed_left_demotes_without_diagnostic() {
         !tree(r"$\left( x $").contains("LEFT_RIGHT"),
         "unclosed `\\left` must not open a LEFT_RIGHT node"
     );
-    let messages: Vec<&str> = parsed.errors.iter().map(|e| e.message.as_str()).collect();
+    let messages: Vec<&str> = parsed.errors().iter().map(|e| e.message()).collect();
     assert!(messages.is_empty(), "unexpected diagnostics: {messages:?}");
 }
 
@@ -246,12 +248,12 @@ fn left_right_pairs_through_nested_environments() {
         "a balanced `\\left…\\right` around nested environments must pair"
     );
     assert!(
-        parsed.errors.is_empty(),
+        parsed.errors().is_empty(),
         "unexpected diagnostics: {:?}",
         parsed
-            .errors
+            .errors()
             .iter()
-            .map(|e| e.message.as_str())
+            .map(|e| e.message())
             .collect::<Vec<_>>()
     );
 }
@@ -272,12 +274,12 @@ fn left_right_pairs_inside_array_cell() {
         "a balanced `\\left…\\right` inside an `array` cell must pair"
     );
     assert!(
-        parsed.errors.is_empty(),
+        parsed.errors().is_empty(),
         "unexpected diagnostics: {:?}",
         parsed
-            .errors
+            .errors()
             .iter()
-            .map(|e| e.message.as_str())
+            .map(|e| e.message())
             .collect::<Vec<_>>()
     );
 }
@@ -301,12 +303,12 @@ fn left_right_pairs_inside_macro_code() {
         "a balanced `\\left…\\right` in a def body must pair"
     );
     assert!(
-        parsed.errors.is_empty(),
+        parsed.errors().is_empty(),
         "unexpected diagnostics: {:?}",
         parsed
-            .errors
+            .errors()
             .iter()
-            .map(|e| e.message.as_str())
+            .map(|e| e.message())
             .collect::<Vec<_>>()
     );
 }
@@ -340,12 +342,12 @@ fn left_right_refuses_across_a_math_closer() {
         "a `\\left` whose `\\right` sits past the math's end must not pair"
     );
     assert!(
-        parsed.errors.is_empty(),
+        parsed.errors().is_empty(),
         "a gated `\\left` draws no diagnostic: {:?}",
         parsed
-            .errors
+            .errors()
             .iter()
-            .map(|e| e.message.as_str())
+            .map(|e| e.message())
             .collect::<Vec<_>>()
     );
 }
@@ -399,12 +401,12 @@ fn left_right_pairs_inside_tikzcd_cell() {
         "a balanced `\\left…\\right` inside a `tikzcd` cell must pair"
     );
     assert!(
-        parsed.errors.is_empty(),
+        parsed.errors().is_empty(),
         "unexpected diagnostics: {:?}",
         parsed
-            .errors
+            .errors()
             .iter()
-            .map(|e| e.message.as_str())
+            .map(|e| e.message())
             .collect::<Vec<_>>()
     );
 }
@@ -415,7 +417,7 @@ fn stray_right_reports() {
     // still lossless.
     let parsed = parse(r"$x \right) y$");
     assert_eq!(parsed.syntax().to_string(), r"$x \right) y$");
-    let messages: Vec<&str> = parsed.errors.iter().map(|e| e.message.as_str()).collect();
+    let messages: Vec<&str> = parsed.errors().iter().map(|e| e.message()).collect();
     assert_eq!(messages, ["`\\right` without matching `\\left`"]);
 }
 
@@ -425,7 +427,7 @@ fn left_missing_delimiter_recovers() {
     // missing delimiter, lossless.
     let parsed = parse(r"$\left \right$");
     assert_eq!(parsed.syntax().to_string(), r"$\left \right$");
-    let messages: Vec<&str> = parsed.errors.iter().map(|e| e.message.as_str()).collect();
+    let messages: Vec<&str> = parsed.errors().iter().map(|e| e.message()).collect();
     assert_eq!(
         messages,
         [
@@ -447,7 +449,7 @@ fn math_script_missing_argument_recovers() {
     // `^` with no argument before the closing `$`: one recovery error, lossless.
     let parsed = parse(r"$x^$");
     assert_eq!(parsed.syntax().to_string(), r"$x^$");
-    let messages: Vec<&str> = parsed.errors.iter().map(|e| e.message.as_str()).collect();
+    let messages: Vec<&str> = parsed.errors().iter().map(|e| e.message()).collect();
     assert_eq!(messages, ["missing argument after `^`/`_`"]);
 }
 
@@ -461,9 +463,9 @@ fn math_script_missing_argument_at_math_end_recovers() {
     assert_eq!(parsed.syntax().to_string(), r"$x^$");
     assert!(
         parsed
-            .errors
+            .errors()
             .iter()
-            .any(|e| e.message == "missing argument after `^`/`_`"),
+            .any(|e| e.message() == "missing argument after `^`/`_`"),
         "missing-argument is reported"
     );
 }
@@ -581,7 +583,7 @@ fn text_unreachable_bracket_stays_plain() {
     // diagnostic, mirroring the `$` shape gate.
     let parsed = parse(r"\cmd[oops");
     assert_eq!(parsed.syntax().to_string(), r"\cmd[oops");
-    assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+    assert!(parsed.errors().is_empty(), "{:?}", parsed.errors());
     insta::assert_snapshot!(tree(r"\cmd[oops"));
 }
 
@@ -593,7 +595,7 @@ fn ifnextchar_bracket_stays_plain() {
     let src = r"\def\marginpar{\begingroup \@ifnextchar [\@xmpar\@ympar}";
     let parsed = parse(src);
     assert_eq!(parsed.syntax().to_string(), src);
-    assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+    assert!(parsed.errors().is_empty(), "{:?}", parsed.errors());
     insta::assert_snapshot!(tree(src));
 }
 
@@ -612,7 +614,7 @@ fn blank_line_in_dollar_math_keeps_the_dollars_plain() {
     let parsed = parse(text);
     assert_eq!(parsed.syntax().to_string(), text);
     assert_eq!(
-        parsed.errors,
+        parsed.errors(),
         [],
         "gated dollars are plain tokens, not errors"
     );
@@ -1080,11 +1082,11 @@ fn nested_environment_mismatch_inside_group_recovers_losslessly() {
     assert_eq!(parsed.syntax().to_string(), source);
     assert!(
         parsed
-            .errors
+            .errors()
             .iter()
-            .any(|error| error.message.contains("unclosed environment `b`")),
+            .any(|error| error.message().contains("unclosed environment `b`")),
         "mismatch recovery should report the unwound inner environment: {:?}",
-        parsed.errors
+        parsed.errors()
     );
 }
 
@@ -1101,8 +1103,8 @@ fn unclosed_environment_at_eof() {
 #[test]
 fn stray_end_at_top_level() {
     let parsed = parse(r"\end{itemize}");
-    assert_eq!(parsed.errors.len(), 1);
-    assert!(parsed.errors[0].message.contains("without matching"));
+    assert_eq!(parsed.errors().len(), 1);
+    assert!(parsed.errors()[0].message().contains("without matching"));
     assert_eq!(parsed.syntax().to_string(), r"\end{itemize}");
 }
 
@@ -1116,7 +1118,7 @@ fn unclosed_dollar_math_in_group_does_not_escape() {
     // argument is captured verbatim.
     let parsed = parse("\\begin{a}\\foo{$ x}\\end{a}");
     assert_eq!(parsed.syntax().to_string(), "\\begin{a}\\foo{$ x}\\end{a}");
-    assert_eq!(parsed.errors, [], "a gated dollar is not an error");
+    assert_eq!(parsed.errors(), [], "a gated dollar is not an error");
 }
 
 #[test]
@@ -1124,9 +1126,9 @@ fn nested_mismatch_unwinds_to_two_errors() {
     // `b` is closed by the mismatch, `a` matches: exactly one "unclosed" error.
     let parsed = parse(r"\begin{a}\begin{b}\end{a}");
     let unclosed = parsed
-        .errors
+        .errors()
         .iter()
-        .filter(|e| e.message.contains("unclosed environment"))
+        .filter(|e| e.message().contains("unclosed environment"))
         .count();
     assert_eq!(unclosed, 1, "only `b` is unclosed; `a` matches");
 }
@@ -1144,13 +1146,13 @@ fn newenvironment_split_begin_end_bodies() {
 #[test]
 fn xparse_environment_split_bodies_parse_clean() {
     let parsed = parse(r"\NewDocumentEnvironment{wrap}{O{x}}{\begin{center}}{\end{center}}");
-    assert_eq!(parsed.errors, vec![]);
+    assert_eq!(parsed.errors(), []);
 }
 
 #[test]
 fn newenvironment_split_bodies_in_optional_default() {
     let parsed = parse(r"\newenvironment{w}[1][\begin{center}]{a}{b}");
-    assert_eq!(parsed.errors, vec![]);
+    assert_eq!(parsed.errors(), []);
 }
 
 #[test]
@@ -1161,7 +1163,7 @@ fn env_def_body_flag_does_not_leak_to_siblings() {
     let parsed = parse(
         "\\newenvironment{w}{\\begin{center}}{\\end{center}}\n\\begin{itemize}x\\end{itemize}",
     );
-    assert_eq!(parsed.errors, vec![]);
+    assert_eq!(parsed.errors(), []);
     let kinds: Vec<SyntaxKind> = parsed.syntax().descendants().map(|n| n.kind()).collect();
     assert!(
         kinds.contains(&SyntaxKind::ENVIRONMENT),
@@ -1177,7 +1179,7 @@ fn hook_bodies_split_begin_end() {
     // the code arguments run at different points in the document, so
     // `\begin`/`\end` need not balance within either group.
     let parsed = parse("\\AtBeginDocument{\\begin{page}}\n\\AtEndDocument{\\end{page}}");
-    assert_eq!(parsed.errors, vec![]);
+    assert_eq!(parsed.errors(), []);
 }
 
 #[test]
@@ -1195,7 +1197,7 @@ fn environment_does_not_escape_its_enclosing_group() {
     // its `\end` in another, so neither is document structure. Each `}` closes
     // the group it belongs to and nothing cascades into unmatched-brace noise.
     let parsed = parse(r"\newcolumntype{w}[2]{>{\begin{lrbox}\b}c<{\end{lrbox}}}");
-    assert_eq!(parsed.errors, vec![]);
+    assert_eq!(parsed.errors(), []);
 }
 
 #[test]
@@ -1203,7 +1205,7 @@ fn begin_in_a_message_argument_is_a_plain_command() {
     // amstex.sty: `\begin{split}` is prose inside an error message, never
     // executed as structure, and its group closes before any `\end`.
     let parsed = parse(r"\def\s{\PackageError{a}{\begin{split} is not allowed}}");
-    assert_eq!(parsed.errors, vec![]);
+    assert_eq!(parsed.errors(), []);
 }
 
 #[test]
@@ -1211,7 +1213,7 @@ fn end_inside_a_group_is_not_stray() {
     // ltxdoc's `\StopEventually{\end{document}}`: this `\end`'s `\begin` is
     // outside the group, so it is macro code, not a stray.
     let parsed = parse(r"\StopEventually{\end{document}}");
-    assert_eq!(parsed.errors, vec![]);
+    assert_eq!(parsed.errors(), []);
 }
 
 #[test]
@@ -1221,7 +1223,7 @@ fn unbraced_definee_body_still_gets_the_group_gate() {
     // `\newcommand` (the definee is a bare control word), so the definition-body
     // flag never reaches it and only the group gate keeps the parse clean.
     let parsed = parse(r"\newcommand\BeginExample{\begin{VerbatimOut}}");
-    assert_eq!(parsed.errors, vec![]);
+    assert_eq!(parsed.errors(), []);
 }
 
 #[test]
@@ -1229,7 +1231,7 @@ fn def_body_begin_is_a_plain_command() {
     // The `\def` family is not in `is_definition_body_command`, so before the
     // group gate this swallowed the closing brace.
     let parsed = parse(r"\def\x{\begin{y}}");
-    assert_eq!(parsed.errors, vec![]);
+    assert_eq!(parsed.errors(), []);
 }
 
 #[test]
@@ -1246,7 +1248,7 @@ fn an_end_orphaned_by_the_gate_is_demoted_in_step() {
         "\n",
         r"\end{document}",
     ));
-    assert_eq!(parsed.errors, vec![]);
+    assert_eq!(parsed.errors(), []);
 }
 
 #[test]
@@ -1254,7 +1256,7 @@ fn an_end_the_gate_never_touched_is_still_stray() {
     // The mirror is scoped to names the gate actually demoted: a plain typo has
     // no demoted partner, so it still reports.
     let parsed = parse(r"egin{itemize}\item a\end{itemiz}");
-    assert!(!parsed.errors.is_empty());
+    assert!(!parsed.errors().is_empty());
 }
 
 #[test]
@@ -1263,7 +1265,7 @@ fn a_reachable_end_inside_a_group_still_nests() {
     // `}`: a properly paired environment inside a group still builds a real
     // ENVIRONMENT node.
     let parsed = parse(r"{\begin{center}hi\end{center}}");
-    assert_eq!(parsed.errors, vec![]);
+    assert_eq!(parsed.errors(), []);
     let kinds: Vec<SyntaxKind> = parsed.syntax().descendants().map(|n| n.kind()).collect();
     assert!(
         kinds.contains(&SyntaxKind::ENVIRONMENT),
@@ -1277,8 +1279,12 @@ fn unclosed_environment_outside_a_group_still_diagnoses() {
     // of file has no competing brace, so a genuinely forgotten `\end` in prose
     // keeps its diagnostic.
     let parsed = parse(r"\begin{itemize}\item x");
-    assert_eq!(parsed.errors.len(), 1);
-    assert!(parsed.errors[0].message.contains("unclosed environment"));
+    assert_eq!(parsed.errors().len(), 1);
+    assert!(
+        parsed.errors()[0]
+            .message()
+            .contains("unclosed environment")
+    );
 }
 
 // --- conditionals pair only when their `\fi` is reachable --------------------
@@ -1332,7 +1338,7 @@ fn a_conditional_with_no_reachable_fi_is_a_plain_command() {
     // `\expandafter\fi`). Running out of file demotes silently -- unlike the
     // environment gate, there is no diagnostic here to preserve.
     assert_eq!(conditionals(r"\ifnum1<2 b"), []);
-    assert_eq!(parse(r"\ifnum1<2 b").errors, vec![]);
+    assert_eq!(parse(r"\ifnum1<2 b").errors(), []);
 }
 
 #[test]
@@ -1341,7 +1347,7 @@ fn a_conditional_does_not_escape_its_enclosing_group() {
     // catcode structure, `\if`/`\fi` are only macros. `\def\stopit{\fi}` is the
     // idiom this protects.
     assert_eq!(conditionals(r"\def\x{\ifnum1<2 }\fi"), []);
-    assert_eq!(parse(r"\def\x{\ifnum1<2 }\fi").errors, vec![]);
+    assert_eq!(parse(r"\def\x{\ifnum1<2 }\fi").errors(), []);
 }
 
 #[test]
@@ -1572,7 +1578,7 @@ fn math_bracket_with_own_closer_still_attaches_past_interval() {
     // A `[` not abutting a command (the interval `[0, 1)`) claims no `]`, so
     // the outer bracket still reads as an argument and attaches.
     let parsed = parse(r"$\E[[0, 1) \cap A]$");
-    assert_eq!(parsed.errors, vec![]);
+    assert_eq!(parsed.errors(), []);
     let kinds: Vec<SyntaxKind> = parsed.syntax().descendants().map(|n| n.kind()).collect();
     assert!(
         kinds.contains(&SyntaxKind::OPTIONAL),
@@ -1612,7 +1618,7 @@ fn a_long_mixed_optional_attaches_by_shape() {
     let src = "\\begin{sample}{first}[First option.\n\nSecond option.]{tail}\nBody.\n\\end{sample}";
     let parsed = parse(src);
     assert_eq!(parsed.syntax().to_string(), src, "losslessness");
-    assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+    assert!(parsed.errors().is_empty(), "{:?}", parsed.errors());
 
     let begin = parsed
         .syntax()
@@ -1810,7 +1816,7 @@ fn inline_list_environments_stay_in_paragraphs() {
     for name in ["enumerate*", "itemize*", "description*"] {
         let input = format!("\\begin{{{name}}}\\item one\\item two\\end{{{name}}}");
         assert_eq!(root_node_kinds(&input), [SyntaxKind::PARAGRAPH]);
-        assert!(parse(&input).errors.is_empty(), "{name} should parse");
+        assert!(parse(&input).errors().is_empty(), "{name} should parse");
     }
 }
 
@@ -1922,7 +1928,7 @@ fn empty_option_math_has_a_complete_bracket_and_value() {
     ] {
         let parsed = parse(input);
         assert_eq!(parsed.syntax().to_string(), input, "losslessness");
-        assert!(parsed.errors.is_empty(), "{input}: {:?}", parsed.errors);
+        assert!(parsed.errors().is_empty(), "{input}: {:?}", parsed.errors());
         let regions: Vec<_> = parsed
             .syntax()
             .descendants()
@@ -2147,7 +2153,7 @@ fn environments(input: &str) -> (usize, bool) {
         .descendants()
         .filter(|n| n.kind() == SyntaxKind::ENVIRONMENT)
         .count();
-    (count, parsed.errors.is_empty())
+    (count, parsed.errors().is_empty())
 }
 
 #[test]
@@ -2520,10 +2526,12 @@ fn declared_tree(input: &str, json: &str) -> String {
     );
     let mut out = String::new();
     render(&parsed.syntax(), 0, &mut out);
-    for err in &parsed.errors {
+    for err in parsed.errors() {
         out.push_str(&format!(
             "error @{}..{}: {}\n",
-            err.start, err.end, err.message
+            err.range().start,
+            err.range().end,
+            err.message()
         ));
     }
     out
@@ -2542,7 +2550,7 @@ fn declared_environments(input: &str, json: &str) -> (usize, bool) {
         .descendants()
         .filter(|n| n.kind() == SyntaxKind::ENVIRONMENT)
         .count();
-    (count, parsed.errors.is_empty())
+    (count, parsed.errors().is_empty())
 }
 
 /// The complex case the inferred scan cannot reach: the pair is defined
@@ -2598,7 +2606,7 @@ fn declaring_nothing_parses_exactly_as_before() {
         &ResolvedDeclarations::default(),
     );
     assert_eq!(plain.syntax().to_string(), empty.syntax().to_string());
-    assert_eq!(plain.errors.len(), empty.errors.len());
+    assert_eq!(plain.errors().len(), empty.errors().len());
 }
 
 // The safety property that makes config admissible at all: a declaration names a
@@ -2819,7 +2827,7 @@ fn statements(input: &str) -> Vec<String> {
         input,
         "losslessness violated for {input:?}"
     );
-    assert_eq!(parsed.errors, vec![], "unexpected errors for {input:?}");
+    assert_eq!(parsed.errors(), [], "unexpected errors for {input:?}");
     parsed
         .syntax()
         .descendants()
@@ -3026,9 +3034,9 @@ fn expl3_commands(input: &str) -> Vec<String> {
     let parsed = parse(input);
     assert_eq!(parsed.syntax().to_string(), input);
     assert!(
-        parsed.errors.is_empty(),
+        parsed.errors().is_empty(),
         "expected a clean parse: {:?}",
-        parsed.errors
+        parsed.errors()
     );
     parsed
         .syntax()
@@ -3109,7 +3117,7 @@ fn expl3_arity_corpus_file_roundtrips_cleanly() {
     let text = std::fs::read_to_string(&path).expect("corpus file");
     let parsed = parse_with_flavor(&text, LatexFlavor::Document);
     assert_eq!(parsed.syntax().to_string(), text, "losslessness violated");
-    assert!(parsed.errors.is_empty(), "clean: {:?}", parsed.errors);
+    assert!(parsed.errors().is_empty(), "clean: {:?}", parsed.errors());
 }
 
 #[test]

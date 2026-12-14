@@ -140,18 +140,17 @@ fn build_style(
 
 fn check_impl(input: &str, file_type: &str) -> Result<Vec<Diagnostic>, String> {
     let file_type = parse_file_type(file_type)?;
-    let errors: Vec<(String, usize, usize)> = match file_type {
-        FileType::Bib => badness_parser::bib::parse(input)
-            .errors
-            .into_iter()
-            .map(|e| (e.message, e.start, e.end))
-            .collect(),
-        _ => badness_parser::parser::parse_with_flavor(input, lex_config(file_type))
-            .errors
-            .into_iter()
-            .map(|e| (e.message, e.start, e.end))
-            .collect(),
+    let (_, errors) = match file_type {
+        FileType::Bib => badness_parser::bib::parse(input).into_parts(),
+        _ => badness_parser::parser::parse_with_flavor(input, lex_config(file_type)).into_parts(),
     };
+    let errors = errors
+        .into_iter()
+        .map(|error| {
+            let (message, range) = error.into_parts();
+            (message, range.start, range.end)
+        })
+        .collect();
     Ok(to_diagnostics(input, errors))
 }
 

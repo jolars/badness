@@ -21,9 +21,9 @@ use crate::semantic::expl3::{
 };
 use crate::semantic::signature::{
     CommandCompletionKind, SignatureDb, builtin, command_completion_kind, command_completion_names,
-    cwl,
 };
 use crate::syntax::{SyntaxKind, SyntaxNode, SyntaxToken};
+use badness_parser::unstable::cwl;
 
 /// What the cursor at a given offset is positioned to complete.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -770,7 +770,7 @@ mod tests {
     use crate::semantic::scan_definitions;
 
     fn root(src: &str) -> SyntaxNode {
-        SyntaxNode::new_root(parse(src).green)
+        parse(src).syntax()
     }
 
     fn declared(toml_src: &str) -> ResolvedDeclarations {

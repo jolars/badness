@@ -11,7 +11,7 @@ use std::fs;
 use std::path::Path;
 
 use badness_parser::declarations::ResolvedDeclarations;
-use badness_parser::parser::{
+use badness_parser::unstable::{
     Edit, ReparseBase, ReparseTier, Reparsed, parse_with_declarations_resolved, reparse,
 };
 
@@ -330,8 +330,8 @@ fn the_harness_reaches_the_reparse_entry_point() {
     let (base_parse, ctx) = parse_with_declarations_resolved(text, config(), &declared);
     let base = ReparseBase::from_parts(
         text,
-        &base_parse.green,
-        &base_parse.errors,
+        base_parse.green(),
+        base_parse.errors(),
         &ctx,
         config(),
         &declared,
@@ -349,8 +349,14 @@ fn the_harness_reaches_the_reparse_entry_point() {
 fn reparse_once(text: &str, edit: &Edit) -> Option<Reparsed> {
     let declared = ResolvedDeclarations::default();
     let (parse, ctx) = parse_with_declarations_resolved(text, config(), &declared);
-    let base =
-        ReparseBase::from_parts(text, &parse.green, &parse.errors, &ctx, config(), &declared);
+    let base = ReparseBase::from_parts(
+        text,
+        parse.green(),
+        parse.errors(),
+        &ctx,
+        config(),
+        &declared,
+    );
     reparse(&base, edit, &edit.apply(text))
 }
 
@@ -515,9 +521,10 @@ fn xymatrix_setup_edits_recheck_attachment_across_a_newline() {
 fn the_harness_rejects_a_wrong_tree() {
     let declared = ResolvedDeclarations::default();
     let wrong = parse_with_declarations_resolved("\\section{Ho}\n", config(), &declared).0;
+    let (green, errors) = wrong.into_parts();
     let result = Reparsed {
-        green: wrong.green,
-        errors: wrong.errors,
+        green,
+        errors,
         tier: ReparseTier::Token,
     };
     assert_result_matches(
@@ -542,12 +549,8 @@ fn the_harness_rejects_a_perturbed_error_vector() {
     let text = "\\section{Hi}\n";
     let parse = parse_with_declarations_resolved(text, config(), &declared).0;
     let result = Reparsed {
-        green: parse.green,
-        errors: vec![badness_parser::parser::SyntaxError {
-            message: "invented".to_string(),
-            start: 0,
-            end: 1,
-        }],
+        green: parse.green().clone(),
+        errors: badness_parser::parser::parse("{").errors().to_vec(),
         tier: ReparseTier::Token,
     };
     assert_result_matches(
@@ -588,14 +591,14 @@ fn parse_errors_are_ordered_by_offset() {
         let parse = parse_with_declarations_resolved(&text, config(), &declared).0;
 
         let mut previous = 0usize;
-        for error in &parse.errors {
+        for error in parse.errors() {
             assert!(
-                error.start >= previous,
+                error.range().start >= previous,
                 "errors out of order in {}: {} after {previous}\n  {error:?}",
                 path.display(),
-                error.start,
+                error.range().start,
             );
-            previous = error.start;
+            previous = error.range().start;
         }
         checked += 1;
     }

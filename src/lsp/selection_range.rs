@@ -93,7 +93,7 @@ mod tests {
     /// The expand-selection chain at `(line, character)`, flattened innermost ->
     /// outermost as `(start, end)` LSP position pairs for terse assertions.
     fn chain(src: &str, line: u32, character: u32) -> Vec<Pair> {
-        let root = SyntaxNode::new_root(parse(src).green);
+        let root = parse(src).syntax();
         let idx = LineIndex::new(src);
         let sr = selection_range_at(&root, &idx, Position::new(line, character));
         let mut out = Vec::new();
@@ -219,7 +219,7 @@ mod tests {
     #[test]
     fn multiple_positions_map_one_to_one() {
         let src = "\\section{A}\n\\section{B}\n";
-        let root = SyntaxNode::new_root(parse(src).green);
+        let root = parse(src).syntax();
         let idx = LineIndex::new(src);
         let out = selection_ranges(&root, &idx, &[Position::new(0, 9), Position::new(1, 9)]);
         assert_eq!(out.len(), 2, "one chain per input position");

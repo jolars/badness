@@ -6,8 +6,9 @@ use std::path::Path;
 
 use badness_formatter::bib::semantic::Model;
 use badness_formatter::bib::syntax::SyntaxKind;
-use badness_formatter::bib::{ast, format, format_with_style, parse, reconstruct};
+use badness_formatter::bib::{format, format_with_style, parse, reconstruct};
 use badness_formatter::formatter::{FormatStyle, LineEnding};
+use badness_parser::unstable::bib_ast as ast;
 
 /// Compare entry types and citation keys in source order. Compare string macro
 /// bindings without byte ranges or use order since fields can move.
@@ -96,7 +97,7 @@ fn assert_bib_format_invariants(input: &str) {
 
     // The formatted output is itself a clean, lossless document.
     assert!(
-        parse(&formatted).errors.is_empty(),
+        parse(&formatted).errors().is_empty(),
         "formatted output should parse without diagnostics for {input:?}"
     );
     assert_eq!(
@@ -165,7 +166,7 @@ fn format_invariants_corpus() {
         let text = fs::read_to_string(&path).expect("read bib corpus file");
         // The corpus exercises recovery too; only clean-parsing files are in scope
         // for the formatter (it refuses inputs the parser flags).
-        if parse(&text).errors.is_empty() {
+        if parse(&text).errors().is_empty() {
             assert_bib_format_invariants(&text);
             count += 1;
         }
@@ -178,7 +179,10 @@ fn format_refuses_unparseable_input() {
     // An unterminated brace is a parse error; the formatter refuses the document
     // rather than reshaping around the parser's recovery (AGENTS.md tenet 3).
     let input = "@misc{k, title = {unterminated";
-    assert!(!parse(input).errors.is_empty(), "test input must be dirty");
+    assert!(
+        !parse(input).errors().is_empty(),
+        "test input must be dirty"
+    );
     assert!(format(input).is_err());
 }
 
@@ -200,7 +204,7 @@ fn unlimited_line_width_preserves_entry_structure() {
     assert_eq!(format_with_style(&actual, style).unwrap(), actual);
     assert_eq!(meaning(input), meaning(&actual));
     assert_eq!(field_values(input), field_values(&actual));
-    assert!(parse(&actual).errors.is_empty());
+    assert!(parse(&actual).errors().is_empty());
     assert_eq!(reconstruct(&actual), actual);
 }
 

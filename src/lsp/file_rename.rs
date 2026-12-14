@@ -426,9 +426,8 @@ fn tree(
         {
             snapshot.parsed_tree(file)
         }
-        _ => SyntaxNode::new_root(
-            parse_with_declarations(text, file_kind_or_tex(path).lex_config(), declarations).green,
-        ),
+        _ => parse_with_declarations(text, file_kind_or_tex(path).lex_config(), declarations)
+            .syntax(),
     }
 }
 

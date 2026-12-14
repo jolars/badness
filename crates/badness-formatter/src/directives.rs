@@ -1,4 +1,3 @@
-//! Formatting and linting share the parser's directive scanner so they agree
-//! on the scope of suppression comments.
+//! Formatting and linting share the parser's directive scanner.
 
-pub use badness_parser::directives::*;
+pub(crate) use badness_parser::directives::{Suppressions, Verb, parse_directive};

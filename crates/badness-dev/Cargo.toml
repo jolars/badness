@@ -16,7 +16,7 @@ doctest = false
 [dependencies]
 annotate-snippets.workspace = true
 badness-formatter = { path = "../badness-formatter" }
-badness-parser = { path = "../badness-parser", features = ["schema"] }
+badness-parser = { path = "../badness-parser", features = ["schema", "unstable"] }
 crossbeam-channel.workspace = true
 dirs.workspace = true
 ignore.workspace = true

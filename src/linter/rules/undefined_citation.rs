@@ -82,7 +82,6 @@ mod tests {
     use crate::project::graph::{FileFacts, IncludeGraph};
     use crate::project::include::BibTarget;
     use crate::semantic::SemanticModel;
-    use crate::syntax::SyntaxNode;
     use smol_str::SmolStr;
     use std::collections::HashMap;
     use std::path::PathBuf;
@@ -118,7 +117,7 @@ mod tests {
         src: &str,
         citations: Option<&dyn crate::project::CitationResolution>,
     ) -> Vec<Diagnostic> {
-        let root = SyntaxNode::new_root(parse(src).green);
+        let root = parse(src).syntax();
         let model = SemanticModel::build(&root);
         let ctx = RuleContext::new(
             std::path::Path::new(DOC),

@@ -99,11 +99,9 @@ pub struct ParseCtx {
     declared_environments: HashMap<SmolStr, EnvironmentSig>,
 }
 
-/// Backward-compatible alias for [`ParseCtx`].
-pub type VerbCtx = ParseCtx;
-
 impl ParseCtx {
     /// Returns whether the context contains no discovered or declared facts.
+    #[cfg(feature = "unstable")]
     pub fn is_empty(&self) -> bool {
         self.commands.is_empty()
             && self.environments.is_empty()
@@ -320,6 +318,7 @@ pub fn lex_with(input: &str, ctx: &ParseCtx, config: LexConfig) -> Vec<Token> {
     Lexer::new(input, ctx, config, None).run()
 }
 
+#[cfg(any(feature = "unstable", test))]
 pub(crate) fn lex_with_implicit_expl(
     input: &str,
     ctx: &ParseCtx,
@@ -688,6 +687,7 @@ impl<'a> Lexer<'a> {
     }
 }
 
+#[cfg(any(feature = "unstable", test))]
 pub(crate) fn reads_following_text(text: &str) -> bool {
     matches!(
         text,

@@ -108,7 +108,7 @@ fn check_format_invariants_with(
     }
 
     // The formatted output is itself a clean, lossless document.
-    if !parse_with_flavor(&formatted, config).errors.is_empty() {
+    if !parse_with_flavor(&formatted, config).errors().is_empty() {
         return Err("formatted output does not parse without diagnostics".to_string());
     }
     let roundtrip = parse_with_flavor(&formatted, config).syntax().to_string();
@@ -236,7 +236,7 @@ fn format_invariants_units() {
     for case in CLEAN_CASES {
         // Guard: every listed case must parse cleanly, else it does not belong.
         assert!(
-            parse(case).errors.is_empty(),
+            parse(case).errors().is_empty(),
             "CLEAN_CASES must parse without diagnostics: {case:?}"
         );
         assert_format_invariants(case);
@@ -453,7 +453,7 @@ fn format_invariants_corpus() {
         let text = fs::read_to_string(&path).expect("read corpus file");
         // The corpus may contain inputs that exercise recovery; only the
         // clean-parsing ones are in scope for the formatter.
-        if parse(&text).errors.is_empty() {
+        if parse(&text).errors().is_empty() {
             let name = path.file_name().unwrap().to_str().unwrap().to_string();
             sweep_corpus_file(&name, &text, LatexFlavor::Document.into());
             count += 1;
@@ -477,7 +477,7 @@ fn format_invariants_dtx_corpus() {
             continue;
         }
         let text = fs::read_to_string(&path).expect("read corpus file");
-        if parse_with_flavor(&text, config).errors.is_empty() {
+        if parse_with_flavor(&text, config).errors().is_empty() {
             let name = path.file_name().unwrap().to_str().unwrap().to_string();
             sweep_corpus_file(&name, &text, config);
             count += 1;
@@ -1587,7 +1587,7 @@ fn package_fixtures_match_expected() {
         // spurious diagnostics from `@`-bearing control words mis-lexing).
         assert!(
             parse_with_flavor(&input, LatexFlavor::Package)
-                .errors
+                .errors()
                 .is_empty(),
             "fixture {name} input must parse cleanly under the package flavor"
         );
@@ -1732,7 +1732,7 @@ fn dtx_fixtures_match_expected() {
 
         // Under the docstrip config the input must parse cleanly.
         assert!(
-            parse_with_flavor(&input, dtx_config()).errors.is_empty(),
+            parse_with_flavor(&input, dtx_config()).errors().is_empty(),
             "fixture {name} input must parse cleanly under the dtx config"
         );
 
@@ -1759,7 +1759,7 @@ fn dtx_fixtures_match_expected() {
         );
         let reparsed = parse_with_flavor(&formatted, dtx_config());
         assert!(
-            reparsed.errors.is_empty(),
+            reparsed.errors().is_empty(),
             "fixture {name} formatted output must parse cleanly"
         );
         assert_eq!(
@@ -1884,7 +1884,7 @@ fn dtx_reflow_fixtures_match_expected() {
 
         // Under the docstrip config the input must parse cleanly.
         assert!(
-            parse_with_flavor(&input, dtx_config()).errors.is_empty(),
+            parse_with_flavor(&input, dtx_config()).errors().is_empty(),
             "fixture {name} input must parse cleanly under the dtx config"
         );
 
@@ -1916,7 +1916,7 @@ fn dtx_reflow_fixtures_match_expected() {
         );
         let reparsed = parse_with_flavor(&formatted, dtx_config());
         assert!(
-            reparsed.errors.is_empty(),
+            reparsed.errors().is_empty(),
             "fixture {name} formatted output must parse cleanly"
         );
         assert_eq!(
@@ -1952,7 +1952,7 @@ fn ins_fixtures_match_expected() {
             .unwrap_or_else(|e| panic!("read {name}/expected.ins: {e}"));
 
         assert!(
-            parse_with_flavor(&input, ins_config()).errors.is_empty(),
+            parse_with_flavor(&input, ins_config()).errors().is_empty(),
             "fixture {name} input must parse cleanly under the ins config"
         );
 
@@ -1968,7 +1968,7 @@ fn ins_fixtures_match_expected() {
         );
         let reparsed = parse_with_flavor(&formatted, ins_config());
         assert!(
-            reparsed.errors.is_empty(),
+            reparsed.errors().is_empty(),
             "fixture {name} formatted output must parse cleanly"
         );
         assert_eq!(
@@ -3158,7 +3158,7 @@ fn assert_fixture(name: &str, style: FormatStyle) {
 
     // The input must parse cleanly (the formatter only handles clean parses).
     assert!(
-        parse(&input).errors.is_empty(),
+        parse(&input).errors().is_empty(),
         "fixture {name} input must parse without diagnostics"
     );
 
@@ -3174,7 +3174,7 @@ fn assert_fixture(name: &str, style: FormatStyle) {
         "fixture {name} is not idempotent"
     );
     assert!(
-        parse(&formatted).errors.is_empty(),
+        parse(&formatted).errors().is_empty(),
         "fixture {name} formatted output must parse cleanly"
     );
     assert_eq!(
@@ -4244,7 +4244,7 @@ fn stable_wrapping_is_idempotent_over_random_prose() {
 
             // The output is a clean, lossless document.
             assert!(
-                parse(&once).errors.is_empty(),
+                parse(&once).errors().is_empty(),
                 "stable output should parse cleanly (case {case} @ {line_width}): {once:?}"
             );
             assert_eq!(
@@ -4283,7 +4283,7 @@ fn stable_wraps_dtx_doc_prose_within_the_margin() {
     // Clean, lossless round-trip under the docstrip config.
     let reparsed = parse_with_flavor(&formatted, dtx_config());
     assert!(
-        reparsed.errors.is_empty(),
+        reparsed.errors().is_empty(),
         "stable dtx output must parse cleanly: {formatted:?}"
     );
     assert_eq!(
@@ -4574,7 +4574,7 @@ fn format_rejects_unparseable_input() {
     // A stray closing brace yields a parser diagnostic; the formatter refuses it
     // rather than reshaping around an error.
     let input = "}";
-    assert!(!parse(input).errors.is_empty(), "expected a parse error");
+    assert!(!parse(input).errors().is_empty(), "expected a parse error");
     assert!(
         format(input).is_err(),
         "formatter should refuse error input"
@@ -5232,7 +5232,7 @@ fn latex_format_options_combine_sentence_settings_declarations_and_signatures() 
     assert_eq!(format_with_options(expected, options).unwrap(), expected);
 
     let parsed = parse_with_declarations(input, options.lex_config, &declarations);
-    assert!(parsed.errors.is_empty());
+    assert!(parsed.errors().is_empty());
     let root = parsed.syntax();
     assert_eq!(format_node_with_options(&root, options).unwrap(), expected);
 

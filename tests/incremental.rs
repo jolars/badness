@@ -680,8 +680,8 @@ fn an_unread_edit_chain_stays_bounded() {
 #[test]
 fn the_language_server_write_phase_stages_the_transform_out_of_the_base() {
     use badness_dev::lsp::apply_content_changes;
-    use badness_dev::parser::apply_edits;
     use badness_dev::text::{PositionEncoding, TextBuffer};
+    use badness_parser::unstable::apply_edits;
     use lsp_types::{Position, Range, TextDocumentContentChangeEvent};
 
     let source = "\\section{Hi}\n\nbody $x^2$\n";

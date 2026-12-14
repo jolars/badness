@@ -851,7 +851,7 @@ mod tests {
     fn apply_bib_sort_action(src: &str) -> Option<(CodeAction, String)> {
         let uri: Uri = "file:///refs.bib".parse().unwrap();
         let parsed = crate::bib::parse(src);
-        assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+        assert!(parsed.errors().is_empty(), "{:?}", parsed.errors());
         let buffer = buf(src);
         let CodeActionOrCommand::CodeAction(action) =
             sort_bib_entries_action(&parsed.syntax(), &buffer, &uri)?
@@ -866,7 +866,7 @@ mod tests {
             let end = idx.offset_at(edit.range.end.line, edit.range.end.character);
             output.replace_range(start..end, &edit.new_text);
         }
-        assert!(crate::bib::parse(&output).errors.is_empty(), "{output}");
+        assert!(crate::bib::parse(&output).errors().is_empty(), "{output}");
         Some((action, output))
     }
 
@@ -934,7 +934,7 @@ mod tests {
     }
 
     fn apply_table_action(src: &str, line: u32, character: u32) -> Option<(CodeAction, String)> {
-        let root = SyntaxNode::new_root(crate::parser::parse(src).green);
+        let root = crate::parser::parse(src).syntax();
         let buffer = buf(src);
         let cursor = Range::new(
             Position::new(line, character),

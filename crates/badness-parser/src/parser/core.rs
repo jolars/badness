@@ -11,7 +11,9 @@ use smol_str::SmolStr;
 
 use crate::declarations::ResolvedDeclarations;
 use crate::parser::grammar;
-use crate::parser::lexer::{LatexFlavor, LexConfig, ParseCtx, lex_with, lex_with_implicit_expl};
+#[cfg(any(feature = "unstable", test))]
+use crate::parser::lexer::lex_with_implicit_expl;
+use crate::parser::lexer::{LatexFlavor, LexConfig, ParseCtx, lex_with};
 use crate::parser::tree_builder::build_tree;
 use crate::semantic::define::scan_definitions;
 use crate::semantic::signature::builtin;
@@ -22,14 +24,29 @@ pub use crate::SyntaxError;
 /// A green tree and the syntax errors gathered while parsing it.
 #[derive(Debug, Clone)]
 pub struct Parse {
-    pub green: GreenNode,
-    pub errors: Vec<SyntaxError>,
+    pub(crate) green: GreenNode,
+    pub(crate) errors: Vec<SyntaxError>,
 }
 
 impl Parse {
     /// Returns a red-tree cursor over the parsed document.
     pub fn syntax(&self) -> SyntaxNode {
         SyntaxNode::new_root(self.green.clone())
+    }
+
+    /// The immutable tree backing this parse.
+    pub fn green(&self) -> &GreenNode {
+        &self.green
+    }
+
+    /// The syntax errors found while recovering a lossless tree.
+    pub fn errors(&self) -> &[SyntaxError] {
+        &self.errors
+    }
+
+    /// Take ownership of the tree and its diagnostics.
+    pub fn into_parts(self) -> (GreenNode, Vec<SyntaxError>) {
+        (self.green, self.errors)
     }
 }
 
@@ -101,6 +118,7 @@ fn parse_with(input: &str, ctx: &ParseCtx, config: LexConfig) -> Parse {
 /// Unlike [`parse_with_declarations_resolved`], this does not rescan definitions
 /// from the fragment. Incremental tiers need the full file's context to remain the
 /// authority, including the full file's one-shot `.dtx` implicit-expl signal.
+#[cfg(any(feature = "unstable", test))]
 pub(crate) fn parse_fragment_with_ctx(
     input: &str,
     ctx: &ParseCtx,

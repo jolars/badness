@@ -182,9 +182,9 @@ impl Diagnostic {
             rule: "parse",
             severity: Severity::Error,
             path,
-            start: error.start,
-            end: error.end,
-            message: error.message.clone(),
+            start: error.range().start,
+            end: error.range().end,
+            message: error.message().to_owned(),
             fix: None,
             related: Vec::new(),
         }

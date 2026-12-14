@@ -7,6 +7,25 @@
 //! (arity, verbatim-ness, sectioning) are layered on top in [`semantic`],
 //! never inside the grammar.
 //!
+//! Use [`parser::parse`] for LaTeX and [`bib::parse`] for BibTeX. Both results
+//! expose a lossless tree and separate diagnostics with UTF-8 byte ranges.
+//! Choose the typed wrappers in [`ast`] or [`bib::ast`] for common syntax queries.
+//! Exact tree shape, raw kind numbers, and diagnostic wording may evolve.
+//! Import [`rowan`] here to use the same types as the parser and formatter.
+//! An incompatible Rowan upgrade requires a breaking engine release.
+//!
+//! ```
+//! let source = "Résumé {";
+//! let parsed = badness_parser::parser::parse(source);
+//! assert_eq!(parsed.syntax().to_string(), source);
+//! let error = &parsed.errors()[0];
+//! assert_eq!(&source[error.range()], "{");
+//! assert!(!error.message().is_empty());
+//! ```
+//!
+//! The optional `unstable` feature exposes internal interfaces that can change
+//! in any release.
+//!
 //! The optional `schema` feature derives `schemars::JsonSchema` for the
 //! project-declaration wire types used by configuration front ends.
 
@@ -55,6 +74,8 @@ mod error;
 pub mod parser;
 pub mod semantic;
 pub mod syntax;
+#[cfg(feature = "unstable")]
+pub mod unstable;
 
 pub use error::SyntaxError;
 

@@ -23,7 +23,6 @@ use crate::project::{
     package_option_facts,
 };
 use crate::semantic::SemanticModel;
-use crate::syntax::SyntaxNode;
 
 /// The synthetic path used when linting an example snippet. The same value keys
 /// both [`lint_document`] and the `render_findings` source lookup: the driver
@@ -55,8 +54,7 @@ pub fn demo_diagnostics_with(
     companions: &[(&str, &str)],
 ) -> Vec<Diagnostic> {
     let path = path.to_path_buf();
-    let root =
-        SyntaxNode::new_root(parse_with_flavor(source, file_kind_or_tex(&path).lex_config()).green);
+    let root = parse_with_flavor(source, file_kind_or_tex(&path).lex_config()).syntax();
     let model = SemanticModel::build(&root);
 
     let mut option_facts: Vec<PackageOptionFacts> = package_option_facts(&path, &root, &model)
@@ -68,7 +66,7 @@ pub fn demo_diagnostics_with(
             companion_source,
             file_kind_or_tex(companion_path).lex_config(),
         );
-        let companion_root = SyntaxNode::new_root(parsed.green);
+        let companion_root = parsed.syntax();
         let companion_model = SemanticModel::build(&companion_root);
         option_facts.extend(package_option_facts(
             companion_path,

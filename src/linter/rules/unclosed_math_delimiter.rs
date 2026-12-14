@@ -205,7 +205,7 @@ fn push(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::parser::lexer::{LatexFlavor, LexConfig};
+    use crate::parser::{LatexFlavor, LexConfig};
     use crate::parser::{parse, parse_with_flavor};
     use crate::semantic::SemanticModel;
 
@@ -229,13 +229,13 @@ mod tests {
     }
 
     fn findings(src: &str) -> Vec<Diagnostic> {
-        let root = SyntaxNode::new_root(parse(src).green);
+        let root = parse(src).syntax();
         findings_of(&root)
     }
 
     fn findings_dtx(src: &str) -> Vec<Diagnostic> {
         let cfg = LexConfig::from(LatexFlavor::Package).with_dtx(true);
-        let root = SyntaxNode::new_root(parse_with_flavor(src, cfg).green);
+        let root = parse_with_flavor(src, cfg).syntax();
         findings_of(&root)
     }
 

@@ -77,10 +77,9 @@ mod tests {
     use crate::linter::fix::apply_fixes;
     use crate::parser::{LatexFlavor, LexConfig, parse_with_flavor};
     use crate::semantic::SemanticModel;
-    use crate::syntax::SyntaxNode;
 
     fn findings_with(src: &str, config: LexConfig) -> Vec<Diagnostic> {
-        let root = SyntaxNode::new_root(parse_with_flavor(src, config).green);
+        let root = parse_with_flavor(src, config).syntax();
         let model = SemanticModel::build(&root);
         let ctx = RuleContext::new(
             std::path::Path::new("x.tex"),

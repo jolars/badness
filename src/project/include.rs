@@ -407,7 +407,7 @@ mod tests {
     use crate::parser::parse;
 
     fn edges(src: &str, base_dir: Option<&Path>) -> Vec<IncludeEdge> {
-        let root = SyntaxNode::new_root(parse(src).green);
+        let root = parse(src).syntax();
         collect_include_edges(&root, base_dir)
     }
 
@@ -630,7 +630,7 @@ mod tests {
     }
 
     fn bib_targets(src: &str, base_dir: Option<&Path>) -> Vec<BibTarget> {
-        let root = SyntaxNode::new_root(parse(src).green);
+        let root = parse(src).syntax();
         collect_bib_resource_targets(&root, base_dir)
     }
 

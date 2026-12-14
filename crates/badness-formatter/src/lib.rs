@@ -11,7 +11,7 @@
 pub mod ast;
 pub mod bib;
 pub mod declarations;
-pub mod directives;
+mod directives;
 pub mod formatter;
 pub mod parser;
 pub mod semantic;
@@ -24,4 +24,4 @@ pub use formatter::{
 
 // Re-export rowan so embedders can name the exact tree types this crate is
 // built against without pinning a matching rowan version themselves.
-pub use rowan;
+pub use badness_parser::rowan;

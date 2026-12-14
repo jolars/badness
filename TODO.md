@@ -43,12 +43,11 @@ Status: `[ ]` todo · `[~]` in progress · `[x]` done
   `FormatError` enums. Preserve serde spellings and check dprint's migration
   away from struct literals. Provide a formatter options type that can grow to
   cover declarations, sentence settings, and signature scope.
-- [ ] **Define the supported parser API.** Make both `SyntaxKind` enums
-  non-exhaustive if the raw CST is part of the stable API. Allow raw kind
-  numbers and exact tree shapes to evolve. Give parse results and diagnostics
-  accessors. Keep reparse tiers, `ReparseBase` internals, generated signature
-  tables, and AST compatibility shims out of the stable interface where
-  possible. Decide whether Rowan type identity is part of the embedding API.
+- [x] **Define the supported parser API.** Support the lossless CST and shared
+  Rowan types, with non-exhaustive syntax kinds and accessors for parse results
+  and diagnostics. Let raw kind numbers and exact tree shapes evolve. Keep
+  incremental reparse, generated signature catalog access, and compatibility
+  shims behind the parser's `unstable` feature.
 - [x] **Return the replacement span and text from range formatting.** Let the
   formatter expand the selection. Move the LSP and dprint to the shared entry
   point so they apply the formatter's replacement span consistently.

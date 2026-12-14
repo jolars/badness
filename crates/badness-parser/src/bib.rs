@@ -13,10 +13,10 @@
 //! `badness` crate.
 
 pub mod ast;
-pub mod core;
+pub(crate) mod core;
 pub(crate) mod events;
 pub(crate) mod grammar;
-pub mod lexer;
+pub(crate) mod lexer;
 pub mod semantic;
 pub mod syntax;
 pub(crate) mod tree_builder;

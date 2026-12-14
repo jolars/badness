@@ -332,7 +332,7 @@ mod tests {
     use crate::parser::parse;
 
     fn edges(src: &str, base_dir: Option<&Path>) -> Vec<PackageEdge> {
-        let root = SyntaxNode::new_root(parse(src).green);
+        let root = parse(src).syntax();
         collect_package_edges(&root, base_dir)
     }
 
@@ -494,7 +494,7 @@ mod tests {
     }
 
     fn option_args(src: &str) -> Option<Vec<OptionArg>> {
-        let root = SyntaxNode::new_root(parse(src).green);
+        let root = parse(src).syntax();
         let command = root
             .descendants()
             .find(|n| n.kind() == SyntaxKind::COMMAND)

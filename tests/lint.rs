@@ -19,7 +19,7 @@ use badness_dev::syntax::SyntaxNode;
 
 /// Lint `src` through the public driver, as the CLI does.
 fn lint(src: &str) -> Vec<(&'static str, Severity)> {
-    let root = SyntaxNode::new_root(parse(src).green);
+    let root = parse(src).syntax();
     let model = SemanticModel::build(&root);
     lint_document(Path::new("doc.tex"), &root, &model, None, None, None)
         .into_iter()
@@ -88,7 +88,7 @@ fn extra_math_linebreak_runs_through_the_public_driver() {
 #[test]
 fn extra_math_linebreak_fixes_require_opt_in_and_preserve_trivia() {
     let src = "\\begin{align}\r\n  α &= b \\\\ % first\r\n  \\intertext{hello}\\\\ % extra\r\n  c &= d \\\\ % final\r\n\\end{align}\r\n";
-    let root = SyntaxNode::new_root(parse(src).green);
+    let root = parse(src).syntax();
     let model = SemanticModel::build(&root);
     let fixes: Vec<_> = lint_document(Path::new("doc.tex"), &root, &model, None, None, None)
         .into_iter()
@@ -104,7 +104,7 @@ fn extra_math_linebreak_fixes_require_opt_in_and_preserve_trivia() {
     let expected = "\\begin{align}\r\n  α &= b \\\\ % first\r\n  \\intertext{hello} % extra\r\n  c &= d  % final\r\n\\end{align}\r\n";
     let fixed = apply_fixes(src, &fixes, true).output;
     assert_eq!(fixed, expected);
-    assert!(parse(&fixed).errors.is_empty());
+    assert!(parse(&fixed).errors().is_empty());
     assert_eq!(reconstruct(&fixed), fixed);
     assert!(
         !lint(&fixed)
@@ -168,7 +168,7 @@ fn lint_project(files: &[(&str, &str)]) -> Vec<(String, &'static str, String)> {
         .iter()
         .map(|(path, src)| {
             let kind = file_kind_or_tex(Path::new(path));
-            let root = SyntaxNode::new_root(parse_with_flavor(src, kind.lex_config()).green);
+            let root = parse_with_flavor(src, kind.lex_config()).syntax();
             let model = SemanticModel::build(&root);
             (PathBuf::from(path), root, model)
         })
@@ -227,7 +227,7 @@ fn lint_project_full(files: &[(&str, &str)]) -> Vec<(String, badness_dev::linter
         .iter()
         .map(|(path, src)| {
             let kind = file_kind_or_tex(Path::new(path));
-            let root = SyntaxNode::new_root(parse_with_flavor(src, kind.lex_config()).green);
+            let root = parse_with_flavor(src, kind.lex_config()).syntax();
             let model = SemanticModel::build(&root);
             (PathBuf::from(path), root, model)
         })
@@ -279,7 +279,7 @@ fn lint_with_bib(tex: &str, bibs: &[(&str, &str)]) -> Vec<&'static str> {
     use std::collections::HashMap;
 
     let tex_path = PathBuf::from("doc.tex");
-    let root = SyntaxNode::new_root(parse(tex).green);
+    let root = parse(tex).syntax();
     let model = SemanticModel::build(&root);
 
     let bib_keys: HashMap<PathBuf, Vec<SmolStr>> = bibs
@@ -1354,7 +1354,7 @@ fn assert_fix_is_correct(input: &str) {
     let fixed = fix_to_fixpoint(&clean);
 
     assert!(
-        parse(&fixed).errors.is_empty(),
+        parse(&fixed).errors().is_empty(),
         "fixed output must parse cleanly:\n{fixed:?}"
     );
     assert_eq!(
@@ -1609,7 +1609,7 @@ fn missing_required_argument_accepts_exam_question_parts() {
 \end{questions}
 \end{document}
 ";
-    assert!(parse(src).errors.is_empty());
+    assert!(parse(src).errors().is_empty());
     assert!(
         lint(src)
             .iter()
@@ -1638,7 +1638,7 @@ fn sectioning_level_jump_flags_skipped_level() {
 /// the public driver, returning just the rule ids.
 fn lint_at(path: &str, src: &str) -> Vec<&'static str> {
     let kind = file_kind_or_tex(Path::new(path));
-    let root = SyntaxNode::new_root(parse_with_flavor(src, kind.lex_config()).green);
+    let root = parse_with_flavor(src, kind.lex_config()).syntax();
     let model = SemanticModel::build(&root);
     lint_document(Path::new(path), &root, &model, None, None, None)
         .into_iter()
@@ -1651,7 +1651,7 @@ fn invalid_macrocode_frame_fixes_dtx_closer_end_to_end() {
     let path = Path::new("pkg.dtx");
     let src = "%    \\begin{macrocode}\n\\def\\foo{bar}\n%   \\end{macrocode}\n";
     let kind = file_kind_or_tex(path);
-    let root = SyntaxNode::new_root(parse_with_flavor(src, kind.lex_config()).green);
+    let root = parse_with_flavor(src, kind.lex_config()).syntax();
     let model = SemanticModel::build(&root);
     let findings: Vec<_> = lint_document(path, &root, &model, None, None, None)
         .into_iter()
@@ -1672,8 +1672,8 @@ fn invalid_macrocode_frame_fixes_dtx_closer_end_to_end() {
     );
 
     let reparsed = parse_with_flavor(&fixed, kind.lex_config());
-    assert!(reparsed.errors.is_empty(), "{:#?}", reparsed.errors);
-    let root = SyntaxNode::new_root(reparsed.green);
+    assert!(reparsed.errors().is_empty(), "{:#?}", reparsed.errors());
+    let root = reparsed.syntax();
     assert_eq!(root.to_string(), fixed);
     let model = SemanticModel::build(&root);
     assert!(
@@ -1710,8 +1710,8 @@ fn duplicate_rules_require_a_guaranteed_prior_in_conditional_code() {
         "\\label{repeated}\n\\label{repeated}\n",
     );
     let parsed = parse(src);
-    assert!(parsed.errors.is_empty());
-    assert_eq!(SyntaxNode::new_root(parsed.green).to_string(), src);
+    assert!(parsed.errors().is_empty());
+    assert_eq!(parsed.syntax().to_string(), src);
     let out = lint(src);
     for rule in ["duplicate-package", "duplicate-label"] {
         assert_eq!(

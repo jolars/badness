@@ -62,7 +62,7 @@ fn bib_parse_compat_report() {
             continue;
         };
 
-        if !badness_parser::bib::parse(&text).errors.is_empty() {
+        if !badness_parser::bib::parse(&text).errors().is_empty() {
             reports.push(FileReport {
                 key: key.clone(),
                 outcome: Outcome::SkippedBadness,

@@ -18,9 +18,9 @@ fn model_of_corpus_file(name: &str) -> Model {
     let text = fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {path:?}: {e}"));
     let parsed = parse(&text);
     assert!(
-        parsed.errors.is_empty(),
+        parsed.errors().is_empty(),
         "{name} should parse cleanly, got {} errors",
-        parsed.errors.len()
+        parsed.errors().len()
     );
     Model::build(&parsed.syntax())
 }

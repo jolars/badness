@@ -13,8 +13,6 @@ use super::colspec::{self, ColAlign};
 use crate::ast::{AstNode, Begin, Command, Environment, Group, Optional, command_name};
 use crate::declarations::ResolvedDeclarations;
 use crate::directives;
-use crate::parser::is_def_prefix_command;
-use crate::parser::lexer::{ExplToggle, expl_toggle};
 use crate::parser::{LexConfig, parse_with_declarations, parse_with_flavor};
 use crate::semantic::expl3::{StatementMap, segment_expl_statements};
 use crate::semantic::signature::document_class_signatures;
@@ -30,6 +28,7 @@ use crate::syntax::{
     BadnessLang, SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken, is_collapsible_trivia,
     is_param_digit, is_trivia,
 };
+use badness_parser::unstable::{ExplToggle, expl_toggle, is_def_prefix_command};
 
 use super::ir::Ir;
 use super::options::LatexFormatOptions;
@@ -99,9 +98,9 @@ pub fn format_with_options(
         Some(declared) => parse_with_declarations(input, options.lex_config, declared),
         None => parse_with_flavor(input, options.lex_config),
     };
-    if !parsed.errors.is_empty() {
+    if !parsed.errors().is_empty() {
         return Err(FormatError::ParseErrors {
-            count: parsed.errors.len(),
+            count: parsed.errors().len(),
         });
     }
     format_node_with_options(&parsed.syntax(), options)
@@ -12932,7 +12931,10 @@ mod expl3_region_tests {
     /// descendant of `input` whose text contains `marker`.
     fn grouped_sibling_walk(input: &str, marker: &str) -> bool {
         let parsed = parse(input);
-        assert!(parsed.errors.is_empty(), "test input should parse cleanly");
+        assert!(
+            parsed.errors().is_empty(),
+            "test input should parse cleanly"
+        );
         let root = parsed.syntax();
         // Preorder puts an enclosing group before a nested one, so the last
         // match is the innermost.
@@ -12990,7 +12992,10 @@ mod expl3_region_tests {
     /// The expl3 regions of `input`, as `(start, end)` byte pairs.
     fn regions(input: &str) -> Vec<(usize, usize)> {
         let parsed = parse(input);
-        assert!(parsed.errors.is_empty(), "test input should parse cleanly");
+        assert!(
+            parsed.errors().is_empty(),
+            "test input should parse cleanly"
+        );
         expl3_regions(&parsed.syntax())
             .into_iter()
             .map(|r| (r.start().into(), r.end().into()))
@@ -13080,7 +13085,10 @@ mod expl3_region_tests {
     fn regions_dtx(input: &str) -> Vec<(usize, usize)> {
         let config = LexConfig::default().with_dtx(true);
         let parsed = parse_with_flavor(input, config);
-        assert!(parsed.errors.is_empty(), "test input should parse cleanly");
+        assert!(
+            parsed.errors().is_empty(),
+            "test input should parse cleanly"
+        );
         expl3_regions(&parsed.syntax())
             .into_iter()
             .map(|r| (r.start().into(), r.end().into()))
@@ -13126,7 +13134,10 @@ mod gap_tests {
     /// answers first.
     fn first_gap(input: &str) -> Gap {
         let parsed = parse(input);
-        assert!(parsed.errors.is_empty(), "test input should parse cleanly");
+        assert!(
+            parsed.errors().is_empty(),
+            "test input should parse cleanly"
+        );
         for node in parsed.syntax().descendants() {
             let mut iter = node.children_with_tokens().peekable();
             while let Some(element) = iter.next() {

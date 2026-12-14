@@ -20,12 +20,28 @@ in this layer.
 
 The crate builds for `wasm32-unknown-unknown`.
 
-Entry points: `parser::parse` / `parser::parse_with_flavor`, `bib::parse`,
-`semantic::SemanticModel::build`, and the typed wrappers in `ast`.
+## Embedding API
 
-Use `LexConfig::default().with_dtx(true)` with `parse_with_flavor` for docstrip
-sources. For ordinary package or class sources, pass `LatexFlavor::Package` to
-start with `@` as a letter.
+Use `parser::parse`, `parser::parse_with_flavor`, or
+`parser::parse_with_declarations` for LaTeX, and `bib::parse` for BibTeX.
+`LexConfig::default().with_dtx(true)` enables docstrip mode. For ordinary
+package or class sources, pass `LatexFlavor::Package` to start with `@` as a
+letter.
+
+Both parsers return a lossless tree through `syntax()`, even when `errors()`
+contains diagnostics. Each diagnostic has a human-readable `message()` and a
+half-open `range()` in UTF-8 bytes. Diagnostic wording, recovery, token
+boundaries, node nesting, and raw kind numbers may evolve. Match both
+`SyntaxKind` enums with a fallback arm and use the typed wrappers in `ast` and
+`bib::ast` for common syntax queries. The single-file semantic entry points are
+`semantic::SemanticModel::build` and `bib::semantic::Model::build`.
+
+Import Rowan types through `badness_parser::rowan` to share the same type
+identity as the parser and formatter. A semver-incompatible Rowan upgrade
+requires a breaking release of the engine crates. The `unstable` Cargo feature
+exposes lower-level interfaces for workspace clients, including incremental
+reparse and access to the generated signature catalog. Those interfaces may
+change in any release.
 
 See the [architecture
 documentation](https://badness.dev/development/architecture.html#the-parser) for

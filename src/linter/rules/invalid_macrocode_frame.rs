@@ -133,10 +133,9 @@ mod tests {
     use crate::linter::fix::apply_fixes;
     use crate::parser::parse_with_flavor;
     use crate::semantic::SemanticModel;
-    use crate::syntax::SyntaxNode;
 
     fn findings(src: &str, path: &str) -> Vec<Diagnostic> {
-        let root = SyntaxNode::new_root(parse_with_flavor(src, FileKind::Dtx.lex_config()).green);
+        let root = parse_with_flavor(src, FileKind::Dtx.lex_config()).syntax();
         let model = SemanticModel::build(&root);
         let ctx = RuleContext::new(std::path::Path::new(path), &root, &model, None, None, None);
         let mut out = Vec::new();

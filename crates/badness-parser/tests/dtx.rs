@@ -366,7 +366,7 @@ fn parse_dtx_with_errors(input: &str) -> (SyntaxNode, usize) {
         input,
         "losslessness violated for {input:?}"
     );
-    (root, parsed.errors.len())
+    (root, parsed.errors().len())
 }
 
 #[test]

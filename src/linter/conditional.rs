@@ -13,7 +13,7 @@
 
 use std::collections::HashMap;
 
-use badness_parser::parser::conditional::{FlowWord, OpenerScan, Word};
+use badness_parser::unstable::conditional::{FlowWord, OpenerScan, Word};
 use rowan::{TextRange, TextSize, WalkEvent};
 
 use crate::ast::{AstNode, Command, Group};
@@ -280,7 +280,7 @@ mod tests {
     use crate::parser::parse;
 
     fn index(src: &str) -> ConditionalIndex {
-        let root = SyntaxNode::new_root(parse(src).green);
+        let root = parse(src).syntax();
         ConditionalIndex::compute(&root)
     }
 

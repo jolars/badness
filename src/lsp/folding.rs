@@ -106,7 +106,7 @@ mod tests {
     use crate::parser::parse;
 
     fn folds(src: &str) -> Vec<FoldingRange> {
-        let root = SyntaxNode::new_root(parse(src).green);
+        let root = parse(src).syntax();
         let idx = LineIndex::new(src);
         folding_ranges(&root, &idx)
     }

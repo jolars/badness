@@ -16,7 +16,7 @@ use super::suppression::BibSuppressionMap;
 pub fn check_document(path: &Path, text: &str) -> Vec<Diagnostic> {
     let parsed = parse(text);
     let mut diagnostics: Vec<Diagnostic> = parsed
-        .errors
+        .errors()
         .iter()
         .map(|err| Diagnostic::from_parse(path.to_path_buf(), err))
         .collect();

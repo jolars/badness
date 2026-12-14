@@ -173,7 +173,7 @@ fn report_signature_db_init() {
     black_box(badness_dev::semantic::signature::builtin());
     let builtin = start.elapsed();
     let start = Instant::now();
-    black_box(badness_dev::semantic::signature::cwl());
+    black_box(badness_parser::unstable::cwl());
     let cwl = start.elapsed();
     println!(
         "\none-time signature-DB init (startup floor, paid once per process):\n  \

@@ -174,7 +174,7 @@ mod tests {
     use crate::semantic::scan_definition_sites;
 
     fn root_of(src: &str) -> SyntaxNode {
-        SyntaxNode::new_root(parse(src).green)
+        parse(src).syntax()
     }
 
     fn target_at(src: &str, offset: usize) -> Option<NameTarget> {

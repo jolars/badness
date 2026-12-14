@@ -11,11 +11,12 @@
 #![allow(dead_code)] // each test binary uses only part of this module.
 
 use badness_parser::declarations::ResolvedDeclarations;
-use badness_parser::parser::{
-    Edit, LatexFlavor, LexConfig, Parse, ParseCtx, ReparseBase, ReparseTier, Reparsed, fingerprint,
+use badness_parser::parser::{LatexFlavor, LexConfig, Parse};
+use badness_parser::syntax::SyntaxNode;
+use badness_parser::unstable::{
+    Edit, ParseCtx, ReparseBase, ReparseTier, Reparsed, fingerprint,
     parse_with_declarations_resolved, reparse, reparse_edits,
 };
-use badness_parser::syntax::SyntaxNode;
 
 /// A seeded linear congruential generator (MMIX constants).
 ///
@@ -240,8 +241,8 @@ impl Base {
     fn view(&self) -> ReparseBase<'_> {
         ReparseBase::from_parts(
             &self.text,
-            &self.parse.green,
-            &self.parse.errors,
+            self.parse.green(),
+            self.parse.errors(),
             &self.ctx,
             self.config,
             &self.declared,
@@ -320,7 +321,8 @@ pub fn assert_result_matches(
         result.tier,
     );
     assert_eq!(
-        result.errors, full.errors,
+        result.errors,
+        full.errors(),
         "errors diverged\n  case: {label}\n  seed: {seed}\n  tier: {:?}\n  edit: {edit:?}\n  text: {new_text:?}",
         result.tier,
     );

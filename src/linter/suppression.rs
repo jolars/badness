@@ -56,7 +56,7 @@ mod tests {
     use crate::parser::parse;
 
     fn map_of(src: &str) -> SuppressionMap {
-        SuppressionMap::build(&SyntaxNode::new_root(parse(src).green))
+        SuppressionMap::build(&parse(src).syntax())
     }
 
     #[test]

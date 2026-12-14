@@ -30,6 +30,11 @@ let formatted = format_with_options(r"\newcommand{\my@macro}{value}", options)
     .expect("format succeeds");
 ```
 
+Use `formatter::format_node_with_options` to format a tree from
+`badness-parser`. The two crates share Rowan types. For a selection, use
+`formatter::format_node_selection_with_options` and apply its returned text to
+its returned byte range.
+
 For BibTeX, use `bib::format` or pass a `FormatStyle` to
 `bib::format_with_style`.
 

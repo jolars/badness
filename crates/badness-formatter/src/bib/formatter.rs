@@ -1,7 +1,9 @@
 //! The BibTeX and BibLaTeX formatter. [`core`] lowers the CST to the
 //! layout IR shared with the LaTeX formatter.
 
-use crate::bib::{comment_directive, syntax::SyntaxNode};
+use badness_parser::bib::comment_directive;
+
+use crate::bib::syntax::SyntaxNode;
 use crate::directives::Verb;
 
 pub mod core;

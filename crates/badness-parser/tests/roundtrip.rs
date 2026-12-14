@@ -177,9 +177,9 @@ fn roundtrip_declared_corpus_file() {
     let parsed = parse_with_declarations(&text, LatexFlavor::Document, &declared);
     assert_eq!(parsed.syntax().to_string(), text, "declared losslessness");
     assert!(
-        parsed.errors.is_empty(),
+        parsed.errors().is_empty(),
         "the declared reading must parse cleanly: {:?}",
-        parsed.errors
+        parsed.errors()
     );
     // The two readings really are different trees, so the assertion above is not
     // the blind one restated: the declaration pairs the two `\\bea ... \\eea`

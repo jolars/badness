@@ -159,7 +159,7 @@ mod tests {
     }
 
     fn scope(doc: &str, base: &str, files: &[(&str, &str)]) -> SignatureDb {
-        let root = SyntaxNode::new_root(parse(doc).green);
+        let root = parse(doc).syntax();
         collect_package_signatures(
             &root,
             Some(Path::new(base)),
@@ -281,7 +281,7 @@ mod tests {
         assert!(index.resolve("amsmath", &["sty"]).is_some());
 
         // ...yet the formatter's local-only scope sees nothing from it.
-        let root = SyntaxNode::new_root(parse("\\usepackage{amsmath}\n").green);
+        let root = parse("\\usepackage{amsmath}\n").syntax();
         let db = disk_scope_signatures(&root, &main, &ResolvedDeclarations::default());
         assert!(
             db.command("texmfonly").is_none(),

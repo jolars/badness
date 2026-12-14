@@ -182,6 +182,7 @@ dependencies = [
 name = "badness-parser"
 version = "0.15.0"
 dependencies = [
+ "badness-parser",
  "insta",
  "parser",
  "phf",

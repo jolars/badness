@@ -75,7 +75,6 @@ mod tests {
     use crate::project::ResolvedLabels;
     use crate::project::graph::{FileFacts, IncludeGraph};
     use crate::semantic::SemanticModel;
-    use crate::syntax::SyntaxNode;
     use smol_str::SmolStr;
 
     const DOC: &str = "doc.tex";
@@ -104,7 +103,7 @@ mod tests {
         src: &str,
         resolution: Option<&dyn crate::project::LabelResolution>,
     ) -> Vec<Diagnostic> {
-        let root = SyntaxNode::new_root(parse(src).green);
+        let root = parse(src).syntax();
         let model = SemanticModel::build(&root);
         let ctx = RuleContext::new(
             std::path::Path::new(DOC),

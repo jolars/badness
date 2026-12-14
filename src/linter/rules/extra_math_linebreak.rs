@@ -177,10 +177,9 @@ mod tests {
     use crate::linter::fix::apply_fixes;
     use crate::parser::{parse, reconstruct};
     use crate::semantic::SemanticModel;
-    use crate::syntax::SyntaxNode;
 
     fn findings(src: &str) -> Vec<Diagnostic> {
-        let root = SyntaxNode::new_root(parse(src).green);
+        let root = parse(src).syntax();
         let model = SemanticModel::build(&root);
         let ctx = RuleContext::new(
             std::path::Path::new("x.tex"),
@@ -269,7 +268,7 @@ mod tests {
                 fixed,
                 format!("{}{}", &src[..finding.start], &src[finding.end..])
             );
-            assert!(parse(&fixed).errors.is_empty());
+            assert!(parse(&fixed).errors().is_empty());
             assert_eq!(reconstruct(&fixed), fixed);
             assert!(findings(&fixed).is_empty());
         }

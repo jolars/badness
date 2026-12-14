@@ -3937,12 +3937,12 @@ fn fallback_diagnostics(
         | FileKind::Dtx
         | FileKind::Ins => {
             let parsed = parse_with_declarations(text, kind.lex_config(), declared);
-            for err in &parsed.errors {
+            for err in parsed.errors() {
                 diags.push(Diagnostic {
-                    range: byte_range_to_lsp(&idx, err.start, err.end),
+                    range: byte_range_to_lsp(&idx, err.range().start, err.range().end),
                     severity: Some(DiagnosticSeverity::ERROR),
                     source: Some("badness".to_owned()),
-                    message: err.message.clone(),
+                    message: err.message().to_owned(),
                     ..Default::default()
                 });
             }
@@ -3956,12 +3956,12 @@ fn fallback_diagnostics(
         }
         FileKind::Bib => {
             let parsed = bib_parse(text);
-            for err in &parsed.errors {
+            for err in parsed.errors() {
                 diags.push(Diagnostic {
-                    range: byte_range_to_lsp(&idx, err.start, err.end),
+                    range: byte_range_to_lsp(&idx, err.range().start, err.range().end),
                     severity: Some(DiagnosticSeverity::ERROR),
                     source: Some("badness".to_owned()),
-                    message: err.message.clone(),
+                    message: err.message().to_owned(),
                     ..Default::default()
                 });
             }
@@ -4016,7 +4016,7 @@ fn run_code_action(
     } else {
         let parsed =
             parse_with_declarations(text, kind.lex_config(), snapshot.buffer_declarations(path));
-        let root = SyntaxNode::new_root(parsed.green);
+        let root = parsed.syntax();
         actions.extend(code_action::table_column_actions(&root, text, uri, range));
         if code_action_kind_requested(&CodeActionKind::REFACTOR_INLINE, only)
             && snapshot
@@ -4074,7 +4074,7 @@ fn bib_code_action_tree(
         Ok(Some(root)) => root,
         Ok(None) | Err(_) => {
             let parsed = bib_parse(text);
-            parsed.errors.is_empty().then(|| parsed.syntax())
+            parsed.errors().is_empty().then(|| parsed.syntax())
         }
     }
 }
@@ -4175,14 +4175,12 @@ fn fallback_lint_findings(
 }
 
 fn fallback_tex_root(snapshot: &Analysis, path: &Path, text: &str) -> SyntaxNode {
-    SyntaxNode::new_root(
-        parse_with_declarations(
-            text,
-            file_kind_for(path).lex_config(),
-            snapshot.buffer_declarations(path),
-        )
-        .green,
+    parse_with_declarations(
+        text,
+        file_kind_for(path).lex_config(),
+        snapshot.buffer_declarations(path),
     )
+    .syntax()
 }
 
 /// Parse and analyze a captured LaTeX buffer under its own declarations.
@@ -4393,7 +4391,7 @@ fn compute_range_format(
         Ok(None) | Err(_) => {
             let declared = snapshot.buffer_declarations(path);
             let parsed = parse_with_declarations(text, options.lex_config, declared);
-            if !parsed.errors.is_empty() {
+            if !parsed.errors().is_empty() {
                 return None;
             }
             let mut options = options;
@@ -4508,7 +4506,7 @@ fn compute_on_type_format(
         Ok(None) | Err(_) => {
             let declared = snapshot.buffer_declarations(path);
             let parsed = parse_with_declarations(text, options.lex_config, declared);
-            if !parsed.errors.is_empty() {
+            if !parsed.errors().is_empty() {
                 return None;
             }
             let root = parsed.syntax();
@@ -4604,10 +4602,10 @@ fn compute_symbols(
         // Cache miss, stale snapshot, or a cancelled read: reparse the buffer. Flavor
         // by file kind so a `.dtx`'s docstrip vocabulary (and thus its documented
         // macros) still surfaces off the fallback path.
-        Ok(None) | Err(_) => outline(&SyntaxNode::new_root(
-            parse_with_declarations(text, kind.lex_config(), snapshot.buffer_declarations(path))
-                .green,
-        )),
+        Ok(None) | Err(_) => outline(
+            &parse_with_declarations(text, kind.lex_config(), snapshot.buffer_declarations(path))
+                .syntax(),
+        ),
     };
     let aux = salsa::Cancelled::catch(AssertUnwindSafe(|| {
         document_aux(snapshot, snapshot.document_scopes(), path, build)
@@ -5351,9 +5349,8 @@ fn reparse_tex_completion(
     texmf: &TexmfConfig,
     declared: &ResolvedDeclarations,
 ) -> TexCompletion {
-    let root = SyntaxNode::new_root(
-        parse_with_declarations(text, file_kind_or_tex(path).lex_config(), declared).green,
-    );
+    let root =
+        parse_with_declarations(text, file_kind_or_tex(path).lex_config(), declared).syntax();
     let modes = crate::semantic::expl3::mode::ModeIndex::build(
         &root,
         file_kind_or_tex(path).lex_config().dtx,
@@ -8843,7 +8840,7 @@ mod tests {
     #[test]
     fn reference_under_cursor_finds_ref_and_cite() {
         let text = "\\label{a}\n\\ref{a}\n\\cite{k}\n";
-        let model = SemanticModel::build(&SyntaxNode::new_root(parse(text).green));
+        let model = SemanticModel::build(&parse(text).syntax());
 
         // Inside `\ref{a}` -> the label key `a`.
         let at_ref = offset_of(text, "\\ref{a}") + 5; // on the `a`
@@ -9080,7 +9077,7 @@ mod tests {
     #[test]
     fn reference_under_cursor_splits_cref_list() {
         let text = "\\cref{a,b,c}\n";
-        let model = SemanticModel::build(&SyntaxNode::new_root(parse(text).green));
+        let model = SemanticModel::build(&parse(text).syntax());
         // The whole command shares one range, so every key is returned (per-key
         // sub-ranges are deferred).
         let at = offset_of(text, "\\cref") + 2;
@@ -9116,7 +9113,7 @@ mod tests {
         let texmf = TexmfIndex::build_from_roots(&[tree.path().to_path_buf()]);
 
         let sigs = SignatureDb::default();
-        let root = SyntaxNode::new_root(parse("").green);
+        let root = parse("").syntax();
         let model = SemanticModel::build(&root);
         let doc = uri("file:///proj/main.tex");
 

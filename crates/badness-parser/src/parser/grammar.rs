@@ -42,6 +42,7 @@ pub use facts::is_def_prefix_command;
 
 /// Re-exported for [`crate::parser::reparse`]'s token tier, whose guard has to
 /// name the same predicate the walk does rather than drift into a copy of it.
+#[cfg(any(feature = "unstable", test))]
 pub(crate) use facts::is_definition_body_command as reads_definition_body;
 
 pub(crate) const XYMATRIX_CMD: &str = r"\xymatrix";

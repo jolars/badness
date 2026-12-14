@@ -16,8 +16,9 @@ mod reparse_harness;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use badness_parser::parser::{Edit, LatexFlavor, LexConfig};
+use badness_parser::parser::{LatexFlavor, LexConfig};
 use badness_parser::syntax::{SyntaxKind, SyntaxToken};
+use badness_parser::unstable::Edit;
 use rayon::prelude::*;
 use rowan::{TextRange, TextSize};
 

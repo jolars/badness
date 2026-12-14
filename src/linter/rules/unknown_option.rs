@@ -125,14 +125,13 @@ mod tests {
     use crate::parser::{parse, parse_with_flavor};
     use crate::project::{ResolvedPackageOptions, package_option_facts};
     use crate::semantic::SemanticModel;
-    use crate::syntax::SyntaxNode;
 
     /// Build a `ResolvedPackageOptions` from sibling `.sty` sources, then lint
     /// `src` (as `/p/main.tex`) against it.
     fn findings_with(src: &str, stys: &[(&str, &str)]) -> Vec<Diagnostic> {
         let facts = stys.iter().filter_map(|(path, sty_src)| {
             let kind = crate::file_discovery::file_kind_or_tex(Path::new(path));
-            let root = SyntaxNode::new_root(parse_with_flavor(sty_src, kind.lex_config()).green);
+            let root = parse_with_flavor(sty_src, kind.lex_config()).syntax();
             let model = SemanticModel::build(&root);
             package_option_facts(Path::new(path), &root, &model)
         });
@@ -141,7 +140,7 @@ mod tests {
     }
 
     fn findings_against(src: &str, packages: Option<&ResolvedPackageOptions>) -> Vec<Diagnostic> {
-        let root = SyntaxNode::new_root(parse(src).green);
+        let root = parse(src).syntax();
         let model = SemanticModel::build(&root);
         let ctx = RuleContext::new(
             Path::new("/p/main.tex"),

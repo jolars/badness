@@ -8,8 +8,8 @@
 
 use std::path::PathBuf;
 
-use crate::parser::lexer::is_word_char;
 use crate::syntax::{SyntaxElement, SyntaxKind, SyntaxNode};
+use badness_parser::unstable::is_word_char;
 
 use crate::linter::diagnostic::{Diagnostic, Edit, Fix, Severity};
 
@@ -188,7 +188,7 @@ mod tests {
     use crate::semantic::SemanticModel;
 
     fn findings(src: &str) -> Vec<Diagnostic> {
-        let root = SyntaxNode::new_root(parse(src).green);
+        let root = parse(src).syntax();
         let model = SemanticModel::build(&root);
         let ctx = RuleContext::new(
             std::path::Path::new("x.tex"),

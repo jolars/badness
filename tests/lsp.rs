@@ -429,20 +429,13 @@ fn did_open(client: &Connection, uri: &Uri, version: i32, text: &str) {
 
 fn shutdown(client: &Connection, server_thread: std::thread::JoinHandle<()>) {
     send_request(client, 99, "shutdown", serde_json::Value::Null);
-    // A project re-lint can send diagnostics or a refresh request before shutdown completes.
     let resp = loop {
         match recv(client) {
             Message::Response(resp) => break resp,
             Message::Notification(_) => continue,
-            Message::Request(req) if req.method == "workspace/diagnostic/refresh" => {
-                client
-                    .sender
-                    .send(Message::Response(Response::new_ok(
-                        req.id,
-                        serde_json::Value::Null,
-                    )))
-                    .unwrap();
-            }
+            // A refresh can already be in flight when the client sends shutdown.
+            // The server is waiting for exit, so discard that refresh.
+            Message::Request(req) if req.method == "workspace/diagnostic/refresh" => continue,
             other => panic!("expected the shutdown response, got {other:?}"),
         }
     };

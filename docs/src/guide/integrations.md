@@ -126,11 +126,11 @@ installation is needed.
 dprint config add jolars/badness
 ```
 
-Commit the versioned, checksummed plugin URL that the command adds to
-`dprint.json`. Run `dprint fmt` to format files in place or `dprint check` to
-check without changing files. The check fails when files need formatting. Both
-commands run all configured plugins; Badness handles `.tex`, `.sty`, `.cls`,
-`.dtx`, `.ins`, and `.bib` files.
+Commit the versioned plugin URL that the command adds to `dprint.json`. Run
+`dprint fmt` to format files in place or `dprint check` to check without
+changing files. The check fails when files need formatting. Both commands run
+all configured plugins; Badness handles `.tex`, `.sty`, `.cls`, `.dtx`, `.ins`,
+and `.bib` files.
 
 Add settings under `badness`, keeping the `plugins` array created above:
 

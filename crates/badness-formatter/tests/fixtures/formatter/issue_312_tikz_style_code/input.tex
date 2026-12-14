@@ -1,0 +1,37 @@
+\tikzset{
+  a/.style={
+    code={
+      \ifnum#1=1
+        \draw (0,0) -- (2,0);%
+      \fi
+    }
+  },
+}
+
+\tikzset{
+  b/.style={
+    code={
+      \ifnum#1=1
+      \draw (0,0) -- (2,0);
+      \fi
+    },
+    other code={
+      \ifnum#1=1
+      \draw (0,0) -- (2,0);%
+      \fi
+    },
+  },
+}
+
+\tikzset{a/.pic={  \iftrue
+\draw (0,0) -- (1,1);%
+\fi}}
+
+\tikzset{pics/a/.style={code={  \iftrue
+\draw (0,0) -- (1,1);%
+\fi}}}
+
+\tikzset{b/.pic={
+\iftrue
+\draw (0,0) -- (1,1);%
+\fi  }}

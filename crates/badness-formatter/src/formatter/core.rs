@@ -9325,7 +9325,7 @@ fn lower_keyval_child(child: &SyntaxNode, cx: LowerCtx<'_>) -> Ir {
         let trail = peel_padding(&mut parts, Edge::Trailing);
         Some(fill_comma_spaced_group(open, parts, close, lead, trail))
     }
-    if is_tikz_pic_definition(child, cx)
+    if (is_tikz_pic_definition(child, cx) || is_pgf_style_code_value(child, cx))
         && let Some(ir) = lower_tikz_path_group(child, cx)
     {
         return ir;
@@ -9817,11 +9817,11 @@ fn is_tikz_pic_definition(group: &SyntaxNode, cx: LowerCtx<'_>) -> bool {
         return false;
     }
 
-    is_pgf_handler_value(group, "/.pic=")
+    is_pgf_key_value(group, "/.pic=", false)
 }
 
 fn is_pgf_style_definition(group: &SyntaxNode, cx: LowerCtx<'_>) -> bool {
-    if group.kind() != SyntaxKind::GROUP || !is_pgf_handler_value(group, "/.style=") {
+    if group.kind() != SyntaxKind::GROUP || !is_pgf_key_value(group, "/.style=", false) {
         return false;
     }
 
@@ -9839,7 +9839,7 @@ fn is_pgf_style_definition(group: &SyntaxNode, cx: LowerCtx<'_>) -> bool {
                 if matches!(command_name(&head).as_deref(), Some("tikzset" | "pgfkeys")) {
                     return !cx.signatures.overrides_command(&head);
                 }
-                if !is_pgf_handler_value(&list, "/.style=") {
+                if !is_pgf_key_value(&list, "/.style=", false) {
                     return false;
                 }
             }
@@ -9849,7 +9849,18 @@ fn is_pgf_style_definition(group: &SyntaxNode, cx: LowerCtx<'_>) -> bool {
     false
 }
 
-fn is_pgf_handler_value(group: &SyntaxNode, suffix: &str) -> bool {
+fn is_pgf_style_code_value(group: &SyntaxNode, cx: LowerCtx<'_>) -> bool {
+    group.kind() == SyntaxKind::GROUP
+        && is_pgf_key_value(group, "code=", true)
+        && group
+            .parent()
+            .is_some_and(|style| is_pgf_style_definition(&style, cx))
+}
+
+/// Check the entry boundaries around a braced value. PGF handler suffixes
+/// permit a (possibly multiword) key before the suffix. A literal key such as
+/// `code` must occupy the entire entry name.
+fn is_pgf_key_value(group: &SyntaxNode, suffix: &str, exact: bool) -> bool {
     let (open, close) = match group.parent().map(|list| list.kind()) {
         Some(SyntaxKind::GROUP) => (SyntaxKind::L_BRACE, SyntaxKind::R_BRACE),
         Some(SyntaxKind::OPTIONAL) => (SyntaxKind::L_BRACKET, SyntaxKind::R_BRACKET),
@@ -9862,30 +9873,37 @@ fn is_pgf_handler_value(group: &SyntaxNode, suffix: &str) -> bool {
     let Some(handler) = before.next().and_then(SyntaxElement::into_token) else {
         return false;
     };
-    let Some(key) = handler.text().strip_suffix(suffix) else {
+    let Some(prefix) = handler.text().strip_suffix(suffix) else {
         return false;
     };
     // A multiword key can span several WORD tokens. Walk back to its entry
     // boundary so text inside the value of another key cannot look like a handler.
-    let starts_entry = key.rsplit_once(',').map_or_else(
-        || {
+    let (starts_entry, key_prefix) = match prefix.rsplit_once(',') {
+        Some((_, entry_prefix)) => (true, entry_prefix),
+        None => (
             before
                 .find(|element| {
-                    !element.as_token().is_some_and(|t| {
-                        t.kind() == SyntaxKind::WORD && !t.text().contains([',', '='])
-                    })
+                    exact
+                        || !element.as_token().is_some_and(|t| {
+                            t.kind() == SyntaxKind::WORD && !t.text().contains([',', '='])
+                        })
                 })
                 .is_some_and(|element| {
                     element.kind() == open
                         || element.as_token().is_some_and(|t| {
                             t.kind() == SyntaxKind::WORD && t.text().ends_with(',')
                         })
-                })
-        },
-        |_| true,
-    );
+                }),
+            prefix,
+        ),
+    };
+    let matches_key = if exact {
+        key_prefix.is_empty()
+    } else {
+        !key_prefix.contains('=')
+    };
     handler.kind() == SyntaxKind::WORD
-        && !key.rsplit(',').next().unwrap_or_default().contains('=')
+        && matches_key
         && starts_entry
         && group
             .siblings_with_tokens(rowan::Direction::Next)
@@ -9899,7 +9917,8 @@ fn is_pgf_handler_value(group: &SyntaxNode, suffix: &str) -> bool {
             })
 }
 
-/// Recognize direct, terminated picture statements in a proven TikZ code group.
+/// Recognize direct picture statements and paired path conditionals in a
+/// proven TikZ code group.
 /// Other code keeps the usual opaque layout. The terminators and delimiters
 /// survive reflow, so the same path boundaries are recovered on the next pass.
 fn lower_tikz_path_group(group: &SyntaxNode, cx: LowerCtx<'_>) -> Option<Ir> {
@@ -9923,20 +9942,6 @@ fn lower_tikz_path_group(group: &SyntaxNode, cx: LowerCtx<'_>) -> Option<Ir> {
     if open.kind() != SyntaxKind::L_BRACE || close.kind() != SyntaxKind::R_BRACE {
         return None;
     }
-    // Bracketed layout replaces edge gaps with line breaks. The opaque flat
-    // candidate preserves padding, so decline when a break would change the
-    // next pass's flat width.
-    fn padded_edge(elements: impl Iterator<Item = SyntaxElement>) -> bool {
-        let mut elements = elements.peekable();
-        let Some(token) = elements.next().and_then(SyntaxElement::into_token) else {
-            return false;
-        };
-        is_collapsible_trivia(token.kind()) && consume_gap(&token, &mut elements).flat() != " "
-    }
-    if padded_edge(middle.iter().cloned()) || padded_edge(middle.iter().rev().cloned()) {
-        return None;
-    }
-
     // The bracketed frame emits a comment glued to the opener itself.
     let mut rest = if middle
         .first()
@@ -9947,7 +9952,8 @@ fn lower_tikz_path_group(group: &SyntaxNode, cx: LowerCtx<'_>) -> Option<Ir> {
         middle
     };
     let mut parts = Vec::new();
-    let mut saw_path = false;
+    let mut saw_statement = false;
+    let mut has_path_conditional = false;
     while !rest.is_empty() {
         let start = rest
             .iter()
@@ -9956,10 +9962,10 @@ fn lower_tikz_path_group(group: &SyntaxNode, cx: LowerCtx<'_>) -> Option<Ir> {
             })
             .count();
         let (gap, tail) = rest.split_at(start);
-        if saw_path && !tail.is_empty() && gap.is_empty() {
+        if saw_statement && !tail.is_empty() && gap.is_empty() {
             return None;
         }
-        if saw_path
+        if saw_statement
             && !tail.is_empty()
             && gap.iter().all(is_collapsible_trivia_element)
             && !gap.iter().any(|e| e.kind() == SyntaxKind::NEWLINE)
@@ -9971,15 +9977,39 @@ fn lower_tikz_path_group(group: &SyntaxNode, cx: LowerCtx<'_>) -> Option<Ir> {
         if tail.is_empty() {
             break;
         }
-        let end = tikz_path_end(tail, cx)?;
-        parts.push(lower_statement_parts(&tail[..end], cx));
-        saw_path = true;
+        let end = if let Some(conditional) = tail[0]
+            .as_node()
+            .filter(|node| node.kind() == SyntaxKind::CONDITIONAL)
+        {
+            parts.push(lower_path_conditional(conditional, cx)?);
+            has_path_conditional = true;
+            1
+        } else {
+            let end = tikz_path_end(tail, cx)?;
+            parts.push(lower_statement_parts(&tail[..end], cx));
+            end
+        };
+        saw_statement = true;
         rest = &tail[end..];
     }
-    if !saw_path {
+    if !saw_statement {
         return None;
     }
-    let flat = lower_opaque_group(group, cx);
+    // Bracketed layout replaces edge gaps with line breaks. Guard the flat
+    // candidate's width across passes. A path conditional forces the bracketed
+    // layout regardless of width, so it can normalize the padding on the first pass.
+    fn padded_edge(elements: impl Iterator<Item = SyntaxElement>) -> bool {
+        let mut elements = elements.peekable();
+        let Some(token) = elements.next().and_then(SyntaxElement::into_token) else {
+            return false;
+        };
+        is_collapsible_trivia(token.kind()) && consume_gap(&token, &mut elements).flat() != " "
+    }
+    if !has_path_conditional
+        && (padded_edge(middle.iter().cloned()) || padded_edge(middle.iter().rev().cloned()))
+    {
+        return None;
+    }
     let broken = lower_bracketed(
         group,
         SyntaxKind::L_BRACE,
@@ -9989,6 +10019,12 @@ fn lower_tikz_path_group(group: &SyntaxNode, cx: LowerCtx<'_>) -> Option<Ir> {
         None,
         Some(Ir::concat(parts)),
     );
+    // The path conditional re-emits the header/body boundaries it reads.
+    // Flattening through the opaque layout would erase those boundaries.
+    if has_path_conditional {
+        return Some(broken);
+    }
+    let flat = lower_opaque_group(group, cx);
     Some(if flat.contains_forced_break() {
         broken
     } else {

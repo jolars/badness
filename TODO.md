@@ -187,6 +187,21 @@ Status: `[ ]` todo · `[~]` in progress · `[x]` done
 
 ## Linter
 
+### Document discovery for CLI lint
+
+- [ ] **Load static includes for reference checks.** With only `main.tex`
+  staged, `badness-lint` can miss a genuine `undefined-ref` that
+  `pre-commit run --all-files` reports in the same file. An omitted
+  `\input{chapter}` leaves the label namespace incomplete even when
+  `chapter.tex` is on disk. Follow literal includes from the selected
+  document to establish its label scope. Use the extra files as context and
+  report findings on the selected files. Test both a valid reference into an
+  omitted chapter and a genuinely missing label.
+- [ ] **Decide how CLI lint finds the root of a selected fragment.** A
+  fragment may belong to several documents. Evaluate explicit root selection
+  and parent discovery before choosing how to check the fragment in each
+  document's label scope.
+
 ### Conditional reasoning for duplicate checks
 
 Extend the shared `ConditionalIndex` used by `duplicate-label` and

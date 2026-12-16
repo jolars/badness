@@ -7155,7 +7155,7 @@ fn lower_aligned_environment(node: &SyntaxNode, cx: LowerCtx<'_>) -> Ir {
     }
 
     let aligns = column_alignments(node, cx).unwrap_or_default();
-    let body = render_alignment_rows(&items, &aligns);
+    let body = render_alignment_rows(&items, &aligns, true);
     Ir::concat([
         leading,
         begin,
@@ -7233,7 +7233,7 @@ fn lower_diagram_command(node: &SyntaxNode, cx: LowerCtx<'_>) -> Option<Ir> {
         Ir::text(head),
         Ir::indent(Ir::concat([
             Ir::hard_line(),
-            render_alignment_rows(&items, &[]),
+            render_alignment_rows(&items, &[], true),
         ])),
         Ir::hard_line(),
         Ir::text("}"),
@@ -7398,7 +7398,7 @@ fn lower_math_environment(node: &SyntaxNode, cx: LowerCtx<'_>) -> Ir {
         match build_alignment_grid(&body_elements, body_cx, true, false, lifted.as_ref()) {
             Some(items) if items.iter().any(|item| matches!(item, GridItem::Row(_))) => {
                 let aligns = column_alignments(node, cx).unwrap_or_default();
-                render_alignment_rows(&items, &aligns)
+                render_alignment_rows(&items, &aligns, is_alignment_env(node, cx))
             }
             // A grid we cannot lay out on aligned rows (a mid-row comment, a blank
             // line, a nested block that is not the last cell of its row): fall back
@@ -7490,7 +7490,10 @@ fn lower_tikzcd_arrow_body(
     let aligns = column_alignments(node, cx).unwrap_or_default();
     let mut parts = Vec::new();
     if !items.is_empty() {
-        parts.extend([render_alignment_rows(&items, &aligns), Ir::hard_line()]);
+        parts.extend([
+            render_alignment_rows(&items, &aligns, is_alignment_env(node, cx)),
+            Ir::hard_line(),
+        ]);
     }
     let mut own_line = false;
     for element in &inline[start..] {
@@ -8385,8 +8388,9 @@ fn column_alignments(env: &SyntaxNode, cx: LowerCtx<'_>) -> Option<Vec<ColAlign>
 /// alignment (`aligns`, empty = all-left), join cells with `" & "`, append the row's
 /// `\\` and any trailing comment, and join all items with [`Ir::hard_line`]. A row is
 /// one [`Ir::text`] (no newline; cells are flat), which the caller indents one step.
-/// Rows terminated by `\\` pad to the full grid width, aligning their terminators;
-/// unterminated rows omit that final padding so they never carry trailing whitespace.
+/// Rows terminated by `\\` pad to the full grid width when some row has multiple
+/// cells or `pad_single_column` is set. Otherwise the terminator follows a single
+/// space. Unterminated rows omit final padding so they never carry trailing whitespace.
 /// [`GridItem::Passthrough`] lines (comments, `\hline`/`\midrule`, ...) are emitted
 /// verbatim between rows and never counted toward column widths.
 ///
@@ -8398,7 +8402,7 @@ fn column_alignments(env: &SyntaxNode, cx: LowerCtx<'_>) -> Option<Vec<ColAlign>
 /// markup exceeds its span it simply overflows that one row - matching how such a row
 /// is written by hand. When the span is instead *wider* than the markup, the cell is
 /// aligned within it per the `\multicolumn`'s own `{spec}`.
-fn render_alignment_rows(items: &[GridItem], aligns: &[ColAlign]) -> Ir {
+fn render_alignment_rows(items: &[GridItem], aligns: &[ColAlign], pad_single_column: bool) -> Ir {
     const SEP: &str = " & ";
 
     // Column width = the max char-count over every *span-1* cell in that column
@@ -8414,8 +8418,10 @@ fn render_alignment_rows(items: &[GridItem], aligns: &[ColAlign]) -> Ir {
             col_widths[c] = width;
         }
     };
+    let mut pad_terminators = pad_single_column;
     for item in items {
         let GridItem::Row(row) = item else { continue };
+        pad_terminators |= row.cells.len() > 1;
         // A standalone caption describes the table rather than its first column.
         if row.cells.len() == 1 && row.cells[0].caption {
             continue;
@@ -8511,7 +8517,7 @@ fn render_alignment_rows(items: &[GridItem], aligns: &[ColAlign]) -> Ir {
         }
         let mut tail = String::new();
         if let Some(line_break) = &row.line_break {
-            if block.is_none() && !caption {
+            if pad_terminators && block.is_none() && !caption {
                 line.push_str(&" ".repeat(grid_width.saturating_sub(line.chars().count())));
             }
             tail.push(' ');

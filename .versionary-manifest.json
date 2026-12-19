@@ -1,23 +1,19 @@
 {
   "manifest-version": 1,
-  "baseline-sha": "df3c88c01b56db8dd29f826aa0275234dfa1c944",
+  "baseline-sha": "a3a31ab8eeeac6161bc2fe0fa264918ecbd4e6bf",
   "release-targets": [
     {
       "path": ".",
-      "version": "1.0.0",
-      "tag": "v1.0.0",
+      "version": "1.0.1",
+      "tag": "v1.0.1",
       "dependencies": [
-        "crates/badness-formatter",
-        "crates/badness-parser"
+        "crates/badness-formatter"
       ]
     },
     {
       "path": "crates/badness-formatter",
-      "version": "0.16.0",
-      "tag": "badness-formatter-v0.16.0",
-      "dependencies": [
-        "crates/badness-parser"
-      ]
+      "version": "0.16.1",
+      "tag": "badness-formatter-v0.16.1"
     },
     {
       "path": "crates/badness-parser",
@@ -26,8 +22,8 @@
     },
     {
       "path": "editors/code",
-      "version": "1.0.0",
-      "tag": "badness-code-v1.0.0",
+      "version": "1.0.1",
+      "tag": "badness-code-v1.0.1",
       "dependencies": [
         "."
       ]
@@ -36,30 +32,21 @@
   "pending-release-targets": [
     {
       "path": ".",
-      "version": "1.0.0",
-      "tag": "v1.0.0",
+      "version": "1.0.1",
+      "tag": "v1.0.1",
       "dependencies": [
-        "crates/badness-formatter",
-        "crates/badness-parser"
+        "crates/badness-formatter"
       ]
     },
     {
       "path": "crates/badness-formatter",
-      "version": "0.16.0",
-      "tag": "badness-formatter-v0.16.0",
-      "dependencies": [
-        "crates/badness-parser"
-      ]
-    },
-    {
-      "path": "crates/badness-parser",
-      "version": "0.16.0",
-      "tag": "badness-parser-v0.16.0"
+      "version": "0.16.1",
+      "tag": "badness-formatter-v0.16.1"
     },
     {
       "path": "editors/code",
-      "version": "1.0.0",
-      "tag": "badness-code-v1.0.0",
+      "version": "1.0.1",
+      "tag": "badness-code-v1.0.1",
       "dependencies": [
         "."
       ]

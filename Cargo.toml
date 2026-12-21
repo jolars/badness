@@ -184,6 +184,6 @@ strip = "symbols"
 [dev-dependencies]
 badness-dev = { path = "crates/badness-dev" }
 insta = "1.47.2"
-jsonschema = { version = "0.66.0", default-features = false }
+jsonschema = { version = "0.67.0", default-features = false }
 similar-asserts = "2.0.0"
 tempfile.workspace = true

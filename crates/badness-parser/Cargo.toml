@@ -51,5 +51,5 @@ tempfile = "3.27.0"
 # dev-dependency is invisible to consumers and to the wasm build, so this does
 # not touch the crate's wasm-clean contract.
 rayon = "1.10.0"
-texlab-parser = { git = "https://github.com/latex-lsp/texlab", package = "parser", rev = "a2645eb6f98752f8807320e8f049b2acc68ede1d" }
-texlab-syntax = { git = "https://github.com/latex-lsp/texlab", package = "syntax", rev = "a2645eb6f98752f8807320e8f049b2acc68ede1d" }
+texlab-parser = { git = "https://github.com/latex-lsp/texlab", package = "parser", rev = "50ac0b2ae366adf2188bbf59a1eece49182974d5" }
+texlab-syntax = { git = "https://github.com/latex-lsp/texlab", package = "syntax", rev = "50ac0b2ae366adf2188bbf59a1eece49182974d5" }

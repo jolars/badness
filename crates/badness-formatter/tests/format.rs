@@ -3972,6 +3972,62 @@ fn inline_lists_preserve_glued_suffixes() {
     }
 }
 
+#[test]
+fn cjk_sentence_boundaries() {
+    for wrap in [
+        WrapMode::Sentence,
+        WrapMode::SentenceWrap,
+        WrapMode::Semantic,
+        WrapMode::SemanticWrap,
+    ] {
+        let style = FormatStyle::default().with_wrap(wrap).with_line_width(120);
+        for (input, expected) in [
+            (
+                "関数 $f$ がある。このとき，$x$ は一意。\n",
+                "関数 $f$ がある。\nこのとき，$x$ は一意。\n",
+            ),
+            (
+                "「そうです。」本当！？ はい。次。\n",
+                "「そうです。」\n本当！？\nはい。\n次。\n",
+            ),
+            (
+                "$甲。乙$ \\verb|甲。乙| % 甲。乙\n",
+                "$甲。乙$ \\verb|甲。乙| % 甲。乙\n",
+            ),
+            (
+                "\\url{甲。乙} \\label{甲。乙}\n",
+                "\\url{甲。乙} \\label{甲。乙}\n",
+            ),
+        ] {
+            assert_eq!(
+                format_with_style(input, style).unwrap(),
+                expected,
+                "{wrap:?}"
+            );
+            assert_format_invariants_with_style(input, style);
+        }
+    }
+}
+
+#[test]
+fn cjk_sentence_breaks_respect_wrap_mode() {
+    let input = "一。alpha beta gamma delta\n";
+    for (wrap, expected) in [
+        (WrapMode::Sentence, "一。\nalpha beta gamma delta\n"),
+        (WrapMode::SentenceWrap, "一。\nalpha beta\ngamma delta\n"),
+        (WrapMode::Reflow, "一。alpha beta\ngamma delta\n"),
+        (WrapMode::Preserve, input),
+    ] {
+        let style = FormatStyle::default().with_wrap(wrap).with_line_width(12);
+        assert_eq!(
+            format_with_style(input, style).unwrap(),
+            expected,
+            "{wrap:?}"
+        );
+        assert_format_invariants_with_style(input, style);
+    }
+}
+
 /// The `sentence`/`semantic` language profile is config-driven: the German profile
 /// keeps `bzw.` from ending a sentence, while the default English profile does not
 /// know it and splits there. User `no-break-abbreviations` merge on top of the

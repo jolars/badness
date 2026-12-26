@@ -33,7 +33,9 @@ use badness_parser::unstable::{ExplToggle, expl_toggle, is_def_prefix_command};
 use super::ir::Ir;
 use super::options::LatexFormatOptions;
 use super::printer::Printer;
-use super::sentence::{ResolvedProfile, SentenceOptions, is_sentence_boundary_text};
+use super::sentence::{
+    ResolvedProfile, SentenceOptions, is_sentence_boundary_text, sentence_fragments,
+};
 use super::style::{
     FormatOptions, FormatStyle, ItemIndent, LineEnding, MathWrap, WrapMode, apply_line_ending,
     detect_line_ending,
@@ -2181,9 +2183,8 @@ enum RunRender<'a> {
 }
 
 /// Split a logical-line run into sentences, optionally filling each to width.
-/// Adjacent atoms within a run are always whitespace-separated (a glued
-/// no-whitespace span is a single atom), so either a space or a width-driven
-/// line break preserves the token boundaries. The boundary detector always
+/// Adjacent atoms are separated by whitespace or a CJK sentence boundary
+/// within a prose word. The latter always forces a break. The detector
 /// sees `has_whitespace_after = true`; the final atom closes the last sentence
 /// regardless.
 fn render_sentences(
@@ -2976,6 +2977,16 @@ fn reflow_elements_checked(
                         after_block_gap,
                     ));
                     prev_was_block = true;
+                } else if token.kind() == SyntaxKind::WORD
+                    && matches!(render, RunRender::Sentences { .. })
+                    && !token.text().is_ascii()
+                {
+                    for (i, fragment) in sentence_fragments(token.text()).enumerate() {
+                        if i > 0 {
+                            b.flush_atom();
+                        }
+                        b.push_atom_piece(Ir::verbatim(fragment), fragment);
+                    }
                 } else {
                     b.push_atom_piece(lower_loose_token(token, cx), token.text());
                 }

@@ -189,6 +189,28 @@ pub fn resolve_owned(
     )
 }
 
+const CJK_TERMINALS: [char; 3] = ['。', '！', '？'];
+const CJK_CLOSERS: [char; 10] = ['」', '』', '）', '】', '〕', '〉', '》', '］', '”', '’'];
+
+/// A single prose WORD can contain several sentences. Keep punctuation
+/// clusters and closing quotes with the sentence they end.
+pub(super) fn sentence_fragments(word: &str) -> impl Iterator<Item = &str> {
+    let mut rest = word;
+    std::iter::from_fn(move || {
+        if rest.is_empty() {
+            return None;
+        }
+        let end = rest.find(CJK_TERMINALS).map_or(rest.len(), |i| {
+            let tail = rest[i..]
+                .trim_start_matches(|ch| CJK_TERMINALS.contains(&ch) || CJK_CLOSERS.contains(&ch));
+            rest.len() - tail.len()
+        });
+        let (fragment, tail) = rest.split_at(end);
+        rest = tail;
+        Some(fragment)
+    })
+}
+
 fn trim_sentence_closing_punctuation(word: &str) -> &str {
     word.trim_end_matches(['"', '\'', ')', ']', '}', '`'])
 }
@@ -297,6 +319,13 @@ fn rule_abbreviation_no_break(
 }
 
 fn rule_terminal_punctuation_break(ctx: &BoundaryContext<'_>) -> BoundaryDecision {
+    if ctx
+        .current_word
+        .trim_end_matches(CJK_CLOSERS)
+        .ends_with(CJK_TERMINALS)
+    {
+        return BoundaryDecision::Break;
+    }
     let trimmed = trim_sentence_closing_punctuation(ctx.current_word);
     let Some(last_char) = trimmed.chars().last() else {
         return BoundaryDecision::NoBreak;

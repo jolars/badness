@@ -361,6 +361,17 @@ fn reparse_once(text: &str, edit: &Edit) -> Option<Reparsed> {
 }
 
 #[test]
+fn moving_the_endinput_line_boundary_requires_a_full_parse() {
+    let source = "\\endinput live words\n\\end{ignored}";
+    let start = source.find("live").unwrap();
+    let edit = Edit {
+        range: start..start + "live ".len(),
+        insert: "\n".to_owned(),
+    };
+    assert!(reparse_once(source, &edit).is_none());
+}
+
+#[test]
 fn horizontal_spacing_splits_and_joins_words_inside_document_prose() {
     let text = concat!(
         "\\begin{document}\r\n",

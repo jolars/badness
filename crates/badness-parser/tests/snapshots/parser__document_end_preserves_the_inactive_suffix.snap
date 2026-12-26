@@ -1,0 +1,31 @@
+---
+source: crates/badness-parser/tests/parser.rs
+expression: "tree(include_str!(\"corpus/input_end.tex\"))"
+---
+ROOT@0..84
+  PARAGRAPH@0..58
+    COMMAND@0..20
+      CONTROL_WORD@0..14 "\\documentclass"
+      GROUP@14..20
+        L_BRACE@14..15 "{"
+        WORD@15..19 "book"
+        R_BRACE@19..20 "}"
+    NEWLINE@20..21 "\n"
+    ENVIRONMENT@21..58
+      BEGIN@21..37
+        CONTROL_WORD@21..27 "\\begin"
+        NAME_GROUP@27..37
+          L_BRACE@27..28 "{"
+          WORD@28..36 "document"
+          R_BRACE@36..37 "}"
+      PARAGRAPH@37..43
+        NEWLINE@37..38 "\n"
+        WORD@38..43 "Hello"
+      NEWLINE@43..44 "\n"
+      END@44..58
+        CONTROL_WORD@44..48 "\\end"
+        NAME_GROUP@48..58
+          L_BRACE@48..49 "{"
+          WORD@49..57 "document"
+          R_BRACE@57..58 "}"
+  INACTIVE@58..84 "\n\nDeadcode\n\\end{document}\n"

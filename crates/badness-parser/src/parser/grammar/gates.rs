@@ -1188,13 +1188,14 @@ impl Parser<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::parser::grammar::Block;
     use crate::parser::lexer::{LexConfig, ParseCtx, lex, lex_with};
 
     fn scan_work(input: &str) -> usize {
         let tokens = lex(input);
         let ctx = ParseCtx::default();
         let mut p = Parser::new(&tokens, &ctx);
-        p.document();
+        p.parse_block(Block::Document);
         p.scan_work.get()
     }
 
@@ -1241,7 +1242,7 @@ mod tests {
             };
             let tokens = lex_with(&input, &ctx, config);
             let mut parser = Parser::new(&tokens, &ctx);
-            parser.document();
+            parser.parse_block(Block::Document);
             parser.scan_work.get()
         };
         let single = work(200);
@@ -1301,7 +1302,7 @@ mod tests {
             ctx.insert_begin_alias(SmolStr::new("bc"), SmolStr::new("center"));
             ctx.insert_end_alias(SmolStr::new("ec"), SmolStr::new("center"));
             let mut p = Parser::new(&tokens, &ctx);
-            p.document();
+            p.parse_block(Block::Document);
             p.scan_work.get()
         };
         let body = |n: usize| format!("{}\\ec\n", "\\bc x\n".repeat(n));

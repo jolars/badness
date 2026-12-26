@@ -9,6 +9,7 @@
 # See AGENTS.md ("measure against, never match").
 
 [deviations]
+input_end.tex = "After the matched top-level `\\end{document}`, Badness preserves the inactive suffix as one token (issue #330). texlab parses the second `\\end{document}` as a command with a group."
 circuitikz_empty_math.tex = "Each bracketed current label contains a separate empty inline math pair (issue #272). LuaLaTeX compiles the document. texlab opens display math at the labels and misparses the intervening path."
 xparse_verbatim_body.tex = "The NewDocumentEnvironment family's final c argument type captures the body verbatim (issue #184). Badness derives that lexer mode from the local definition and keeps the incomplete table example opaque; texlab parses its table and tabular delimiters as live environments. LuaLaTeX accepts the example, confirming Badness's reading."
 alignment_char_constant.tex = "A backtick escaped character that occupies a whole alignment cell (`` `\\X& ``) is data: the alignment template supplies it to `\\char#`. Badness captures that bounded source shape as a char constant, while texlab opens display math at `\\[` and errors on the later `\\]`. Badness is the faithful reading (smoke-test issue #144); the file is also on the parse_oracle exception list."

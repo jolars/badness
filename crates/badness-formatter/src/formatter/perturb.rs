@@ -478,6 +478,7 @@ fn is_excluded_neighbor(kind: SyntaxKind) -> bool {
             | SyntaxKind::GUARD
             | SyntaxKind::VERB
             | SyntaxKind::VERBATIM_BODY
+            | SyntaxKind::INACTIVE
     )
 }
 
@@ -485,7 +486,17 @@ fn node_nontrivia_content(root: &SyntaxNode) -> String {
     root.descendants_with_tokens()
         .filter_map(|el| el.into_token())
         .filter(|t| !is_ignored_trivia(t.kind()))
-        .map(|t| t.text().to_string())
+        .map(|t| {
+            // The opaque suffix includes the file's final trivia, which
+            // the printer normalizes to one line ending.
+            if t.kind() == SyntaxKind::INACTIVE {
+                t.text()
+                    .trim_end_matches([' ', '\t', '\r', '\n'])
+                    .to_owned()
+            } else {
+                t.text().to_string()
+            }
+        })
         .collect()
 }
 

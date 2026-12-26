@@ -3179,3 +3179,67 @@ fn expl3_arity_corpus_file_roundtrips_cleanly() {
 fn xymatrix_literal_setup_attaches_its_body() {
     insta::assert_snapshot!(tree(include_str!("corpus/xymatrix.tex")));
 }
+
+#[test]
+fn document_end_preserves_the_inactive_suffix() {
+    insta::assert_snapshot!(tree(include_str!("corpus/input_end.tex")));
+}
+
+#[test]
+fn input_ends_only_at_live_file_boundaries() {
+    for input in [
+        "\\begin{document}Hello\\end{document}\\end{document}",
+        "\\endinput\n\\end{document}",
+        "\\iffalse\n\n\\endinput\n\\fi\n\\endinput\n\\end{document}",
+        "\\endinput % done\r\n{",
+        "% done\n\\endinput\r{",
+    ] {
+        let parsed = parse(input);
+        assert_eq!(parsed.syntax().to_string(), input);
+        assert!(
+            parsed.errors().is_empty(),
+            "{input:?}: {:?}",
+            parsed.errors()
+        );
+        assert_eq!(
+            parsed.syntax().last_token().unwrap().kind(),
+            SyntaxKind::INACTIVE
+        );
+    }
+
+    for prefix in [
+        r"% \endinput",
+        r"\verb|\endinput|",
+        r"\newcommand{\stop}{\endinput}",
+        r"\let\stop\endinput",
+        r"\iffalse\endinput\fi",
+        "\\iffalse\n\n\\endinput\n\\fi",
+        "\\iffalse\n\n\\begin{document}\\end{document}\n\\fi",
+        r"\StopEventually{\end{document}}",
+        r"\begin{other}x\end{other}",
+        r"\begin{document}x\end{other}",
+        r"\end{document}",
+    ] {
+        let input = format!("{prefix}\n\\end{{stray}}");
+        let parsed = parse(&input);
+        assert_eq!(parsed.syntax().to_string(), input);
+        assert!(
+            parsed
+                .errors()
+                .iter()
+                .any(|e| e.range().start == prefix.len() + 1),
+            "{input:?}"
+        );
+    }
+}
+
+#[test]
+fn dtx_driver_does_not_hide_the_implementation() {
+    let source = "\\begin{document}\\end{document}\n\\endinput\n\\end{stray}";
+    let parsed = parse_with_flavor(
+        source,
+        LexConfig::from(LatexFlavor::Document).with_dtx(true),
+    );
+    assert_eq!(parsed.syntax().to_string(), source);
+    assert_eq!(parsed.errors().len(), 1);
+}

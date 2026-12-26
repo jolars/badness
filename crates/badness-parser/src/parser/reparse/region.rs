@@ -9,6 +9,7 @@
 use rowan::{Direction, GreenNode, GreenToken, NodeOrToken, TextRange};
 
 use crate::parser::core::{SyntaxError, parse_fragment_with_ctx};
+use crate::parser::grammar::ENDINPUT_CMD;
 use crate::parser::lexer::lex_with;
 use crate::syntax::{SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken};
 
@@ -188,7 +189,7 @@ fn reparse_one_paragraph(base: &ReparseBase<'_>, edit: &Edit, new_text: &str) ->
         return None;
     }
 
-    let old = base.text.get(start..end)?;
+    let old = paragraph_source(base.text, start..end)?;
     let local = Edit {
         range: edit.range.start.checked_sub(start)?..edit.range.end.checked_sub(start)?,
         insert: edit.insert.clone(),
@@ -278,7 +279,7 @@ fn reparse_paragraph_seam(base: &ReparseBase<'_>, edit: &Edit, new_text: &str) -
     );
     let start = usize::from(range.start());
     let end = usize::from(range.end());
-    let old = base.text.get(start..end)?;
+    let old = paragraph_source(base.text, start..end)?;
     let local = Edit {
         range: edit.range.start.checked_sub(start)?..edit.range.end.checked_sub(start)?,
         insert: edit.insert.clone(),
@@ -353,6 +354,12 @@ pub(super) fn replaced_errors(
         });
     }
     Some(out)
+}
+
+/// A prose edit can move a physical line ending across live tokens after
+/// `\endinput`. Only the whole-file grammar knows that boundary.
+fn paragraph_source(text: &str, range: std::ops::Range<usize>) -> Option<&str> {
+    text.get(range).filter(|src| !src.contains(ENDINPUT_CMD))
 }
 
 fn only_paragraph(root: &SyntaxNode) -> Option<SyntaxNode> {

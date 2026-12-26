@@ -10,7 +10,7 @@ use rowan::GreenNode;
 use smol_str::SmolStr;
 
 use crate::declarations::ResolvedDeclarations;
-use crate::parser::grammar;
+use crate::parser::grammar::{self, InputEnd};
 #[cfg(any(feature = "unstable", test))]
 use crate::parser::lexer::lex_with_implicit_expl;
 use crate::parser::lexer::{LatexFlavor, LexConfig, ParseCtx, lex_with};
@@ -107,9 +107,25 @@ pub fn parse_with_declarations_resolved(
 
 /// Run the lex -> grammar -> tree-build pipeline once with a fixed scan context.
 fn parse_with(input: &str, ctx: &ParseCtx, config: LexConfig) -> Parse {
-    let tokens = lex_with(input, ctx, config);
-    let (events, errors) = grammar::parse(&tokens, ctx);
-    let green = build_tree(input, &tokens, &events);
+    // A .dtx driver can end before the documentation and implementation.
+    let mut tokens = lex_with(input, ctx, config);
+    let (mut events, mut errors, boundary) = grammar::parse(&tokens, ctx, !config.dtx);
+    let end = match boundary {
+        None => input.len(),
+        Some(InputEnd::Document(offset)) => offset,
+        Some(InputEnd::Line(offset)) => {
+            let rest = &input[offset..];
+            let end = offset + rest.find(['\r', '\n']).unwrap_or(rest.len());
+            if end > offset {
+                // A group or raw capture on the last line must not reach
+                // into the inactive suffix. Parse that bounded input once.
+                tokens = lex_with(&input[..end], ctx, config);
+                (events, errors, _) = grammar::parse(&tokens, ctx, false);
+            }
+            end
+        }
+    };
+    let green = build_tree(input, &tokens, &events, end);
     Parse { green, errors }
 }
 
@@ -126,8 +142,8 @@ pub(crate) fn parse_fragment_with_ctx(
     implicit_expl: bool,
 ) -> Parse {
     let tokens = lex_with_implicit_expl(input, ctx, config, implicit_expl);
-    let (events, errors) = grammar::parse(&tokens, ctx);
-    let green = build_tree(input, &tokens, &events);
+    let (events, errors, _) = grammar::parse(&tokens, ctx, false);
+    let green = build_tree(input, &tokens, &events, input.len());
     Parse { green, errors }
 }
 

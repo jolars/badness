@@ -292,7 +292,7 @@ impl Parser<'_> {
                         }
                         self.command();
                     } else {
-                        self.environment();
+                        self.environment(false);
                     }
                 } else if !self.in_macro_code(self.pos) && self.at_env_end() {
                     // [`Self::at_block_end`] declines to end a math body at a

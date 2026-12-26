@@ -232,6 +232,17 @@ const CLEAN_CASES: &[&str] = &[
 ];
 
 #[test]
+fn inactive_input_stays_verbatim() {
+    for end in [r"\begin{document}Hello\end{document}", r"\endinput"] {
+        let suffix = "\n\n  a     b {\n\\end{document}\n";
+        let input = format!("{end}{suffix}");
+        let output = format(&input).unwrap();
+        assert!(output.ends_with(suffix), "{output:?}");
+        assert_eq!(format(&output).unwrap(), output);
+    }
+}
+
+#[test]
 fn format_invariants_units() {
     for case in CLEAN_CASES {
         // Guard: every listed case must parse cleanly, else it does not belong.

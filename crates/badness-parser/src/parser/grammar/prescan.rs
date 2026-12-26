@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 
 use smol_str::SmolStr;
 
-use super::RIGHT_CMD;
+use super::{ENDINPUT_CMD, RIGHT_CMD};
 use crate::parser::conditional;
 use crate::parser::lexer::{ExplToggle, ParseCtx, Token, definition_name_slots, expl_toggle};
 use crate::syntax::SyntaxKind;
@@ -22,6 +22,7 @@ pub(super) struct PreScan {
     pub(super) starts: Vec<usize>,
     pub(super) expl_toggles: Vec<(usize, bool)>,
     pub(super) doc_margin_lines: Vec<(usize, usize)>,
+    pub(super) end_inputs: HashSet<usize>,
     pub(super) conditional_openers: HashSet<usize>,
     pub(super) def_parameter_dollars: HashSet<usize>,
     pub(super) alias_openers: HashMap<usize, SmolStr>,
@@ -42,6 +43,7 @@ impl PreScan {
         let mut starts = Vec::with_capacity(tokens.len() + 1);
         let mut off = 0;
         let mut expl_toggles = Vec::new();
+        let mut end_inputs = HashSet::new();
         let mut conditional_openers = HashSet::new();
         let mut def_parameter_dollars = HashSet::new();
         let mut alias_openers = HashMap::new();
@@ -202,6 +204,11 @@ impl PreScan {
             if word == Some(conditional::Word::Opens) && !expl_on {
                 conditional_openers.insert(i);
             }
+            // A control word used as an operand (e.g. `\let\stop\endinput`)
+            // is data. The walk checks the remaining structural context.
+            if t.text == ENDINPUT_CMD && word == Some(conditional::Word::Inert) && !expl_on {
+                end_inputs.insert(i);
+            }
             if let Some(toggle) = expl_toggle(&t.text) {
                 expl_toggles.push((i, toggle == ExplToggle::On));
                 expl_on = toggle == ExplToggle::On;
@@ -218,6 +225,7 @@ impl PreScan {
             starts,
             expl_toggles,
             doc_margin_lines,
+            end_inputs,
             conditional_openers,
             def_parameter_dollars,
             alias_openers,

@@ -48,6 +48,7 @@ pub(crate) use facts::is_definition_body_command as reads_definition_body;
 pub(crate) const XYMATRIX_CMD: &str = r"\xymatrix";
 
 pub(crate) const BEGIN_CMD: &str = "\\begin";
+pub(crate) const ENDINPUT_CMD: &str = "\\endinput";
 pub(crate) const END_CMD: &str = "\\end";
 const LEFT_CMD: &str = "\\left";
 const RIGHT_CMD: &str = "\\right";
@@ -58,7 +59,7 @@ pub(crate) fn reserves_command_spelling(name: &str) -> bool {
     let head = format!("\\{name}");
     matches!(
         head.as_str(),
-        BEGIN_CMD | END_CMD | LEFT_CMD | RIGHT_CMD | XYMATRIX_CMD | "\\middle"
+        BEGIN_CMD | END_CMD | ENDINPUT_CMD | LEFT_CMD | RIGHT_CMD | XYMATRIX_CMD | "\\middle"
     ) || super::lexer::reserves_command_spelling(&head)
         || conditional::reserves_command_spelling(name)
         || is_definition_body_command(&head)
@@ -109,8 +110,10 @@ const PARSER_STEP_LIMIT: u32 = 15_000_000;
 /// by blank lines. Differs only in how the region terminates.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Block {
-    /// The whole document; ends at EOF.
+    /// The whole file; ends at an input boundary or EOF.
     Document,
+    /// A fragment or docstrip source; always read through EOF.
+    Fragment,
     /// An environment body; ends at the next `\end` (any name -- the caller
     /// checks the name and decides whether to consume it).
     Environment,
@@ -120,12 +123,37 @@ enum Block {
     Macrocode,
 }
 
-/// Parse a token stream into parser events and a list of syntax errors.
-pub(crate) fn parse(tokens: &[Token], ctx: &ParseCtx) -> (Vec<Event>, Vec<SyntaxError>) {
+/// A surface-level input boundary. TeX finishes the current line after
+/// `\endinput`, whereas a matched document closer takes effect immediately.
+pub(super) enum InputEnd {
+    Document(usize),
+    Line(usize),
+}
+
+pub(super) fn parse(
+    tokens: &[Token],
+    ctx: &ParseCtx,
+    recognize_input_end: bool,
+) -> (Vec<Event>, Vec<SyntaxError>, Option<InputEnd>) {
     let mut p = Parser::new(tokens, ctx);
-    p.document();
+    p.parse_block(if recognize_input_end {
+        Block::Document
+    } else {
+        Block::Fragment
+    });
+    // Preserve the usual root trivia when only whitespace follows.
+    if p.input_end.is_some()
+        && tokens[p.pos..]
+            .iter()
+            .all(|t| matches!(t.kind, SyntaxKind::WHITESPACE | SyntaxKind::NEWLINE))
+    {
+        while !p.at_end() {
+            p.bump();
+        }
+        p.input_end = None;
+    }
     debug_assert_balanced(&p.events);
-    (p.events, p.errors)
+    (p.events, p.errors, p.input_end)
 }
 
 /// Check the entire event stream as well as individual marker completions.
@@ -168,6 +196,12 @@ struct Parser<'t> {
     /// length. Used to give syntax errors byte ranges.
     starts: Vec<usize>,
     pos: usize,
+    /// Candidate `\endinput` positions after excluding control-word operands.
+    end_inputs: std::collections::HashSet<usize>,
+    /// Top-level conditionals that the shape gate left as plain commands.
+    /// A paragraph break can demote a paired `\iffalse ... \fi` (#330).
+    unpaired_conditionals: usize,
+    input_end: Option<InputEnd>,
     events: Vec<Event>,
     errors: Vec<SyntaxError>,
     /// Consecutive-peek budget for the stuck-loop guard ([`Self::step`]).
@@ -396,6 +430,9 @@ impl<'t> Parser<'t> {
             ctx,
             starts: pre.starts,
             pos: 0,
+            end_inputs: pre.end_inputs,
+            unpaired_conditionals: 0,
+            input_end: None,
             events: Vec::new(),
             steps: std::cell::Cell::new(0),
             last_step_pos: std::cell::Cell::new(0),
@@ -725,10 +762,6 @@ impl<'t> Parser<'t> {
 
     // --- grammar -----------------------------------------------------------
 
-    fn document(&mut self) {
-        self.parse_block(Block::Document);
-    }
-
     /// Whether the construct at token `idx` opens a *block* environment -- one
     /// [`parse_block`](Self::parse_block) leaves bare rather than wrapping in a
     /// `PARAGRAPH`. Block-ness is read from the built-in signature DB
@@ -783,7 +816,7 @@ impl<'t> Parser<'t> {
     /// Shared by [`Self::parse_block`] and [`Self::conditional`], which differ
     /// only in what they check *before* calling (a conditional divider is not
     /// documentable) and what they track *after*.
-    fn doc_comment_bind(&mut self, comment_start: usize, construct_pos: usize) {
+    fn doc_comment_bind(&mut self, comment_start: usize, construct_pos: usize, root: bool) {
         while self.pos < comment_start {
             self.bump();
         }
@@ -794,7 +827,7 @@ impl<'t> Parser<'t> {
         }
         self.close(comment);
         let construct_start = self.events.len();
-        self.element();
+        self.element_in(root);
         extend_back(&mut self.events, checkpoint, construct_start);
     }
 
@@ -803,6 +836,7 @@ impl<'t> Parser<'t> {
     /// (and any trailing trivia) sits between paragraphs as direct children of
     /// the enclosing node, not inside a paragraph.
     fn parse_block(&mut self, block: Block) {
+        let root = block == Block::Document;
         let saved_path = std::mem::take(&mut self.in_path_statement);
         loop {
             self.in_path_statement = false;
@@ -865,7 +899,7 @@ impl<'t> Parser<'t> {
                             stmt_checkpoint.get_or_insert(self.events.len());
                         }
                     }
-                    self.doc_comment_bind(comment_start, construct_pos);
+                    self.doc_comment_bind(comment_start, construct_pos, root);
                     nontrivia_count += 1;
                     lone_block_env = nontrivia_count == 1 && starts_block_env;
                     continue;
@@ -888,7 +922,7 @@ impl<'t> Parser<'t> {
                             self.kind() == Some(SyntaxKind::WORD) && self.text().contains(';');
                     }
                 }
-                self.element();
+                self.element_in(root);
                 if terminator && let Some(cp) = stmt_checkpoint.take() {
                     let statement = self.precede(cp, SyntaxKind::STATEMENT);
                     self.close(statement);
@@ -909,7 +943,8 @@ impl<'t> Parser<'t> {
     fn at_block_end(&self, block: Block) -> bool {
         self.at_end()
             || match block {
-                Block::Document => false,
+                Block::Document => self.input_end.is_some(),
+                Block::Fragment => false,
                 Block::Environment => {
                     // An alias environment has no `\end{...}`: its body ends at the
                     // closer the gate located. Checked first because
@@ -980,6 +1015,11 @@ impl<'t> Parser<'t> {
 
     /// One element in text mode. Always consumes at least one token.
     fn element(&mut self) {
+        self.element_in(false);
+    }
+
+    /// Only direct file children can terminate input.
+    fn element_in(&mut self, root: bool) {
         let Some(k) = self.kind() else { return };
         match k {
             k if Self::is_trivia(k) => self.bump(),
@@ -1003,8 +1043,24 @@ impl<'t> Parser<'t> {
                         }
                         self.command();
                     } else {
-                        self.environment();
+                        self.environment(root && self.unpaired_conditionals == 0);
                     }
+                } else if root
+                    && self.unpaired_conditionals == 0
+                    && self.end_inputs.contains(&self.pos)
+                {
+                    let command = self.open(SyntaxKind::COMMAND);
+                    self.bump();
+                    self.close(command);
+                    // A trailing comment and horizontal padding need no
+                    // bounded reparse. Keep them on the active line.
+                    while matches!(
+                        self.kind(),
+                        Some(SyntaxKind::WHITESPACE | SyntaxKind::COMMENT)
+                    ) {
+                        self.bump();
+                    }
+                    self.input_end = Some(InputEnd::Line(self.starts[self.pos]));
                 } else if !self.in_macro_code(self.pos) && self.at_env_end() {
                     // The mirror case: reached inside a group, this `\end`'s
                     // `\begin` is outside it, so it is macro code rather than
@@ -1039,6 +1095,15 @@ impl<'t> Parser<'t> {
                     // no diagnostic ([`Self::conditional_closer`]).
                     self.conditional(closer);
                 } else {
+                    if root {
+                        if self.conditional_openers.contains(&self.pos) {
+                            self.unpaired_conditionals += 1;
+                        } else if self.unpaired_conditionals > 0
+                            && self.conditional_flow_at(self.pos) == Some(conditional::FlowWord::Fi)
+                        {
+                            self.unpaired_conditionals -= 1;
+                        }
+                    }
                     self.command();
                 }
             }
@@ -1603,7 +1668,7 @@ impl<'t> Parser<'t> {
             if let Some((comment_start, construct_pos, _)) = self.binding_run(self.pos)
                 && self.conditional_flow_at(construct_pos).is_none()
             {
-                self.doc_comment_bind(comment_start, construct_pos);
+                self.doc_comment_bind(comment_start, construct_pos, false);
                 continue;
             }
             self.element();
@@ -1624,7 +1689,7 @@ impl<'t> Parser<'t> {
     }
 
     /// `\begin{name} ... \end{name}`, with environment-mismatch recovery.
-    fn environment(&mut self) {
+    fn environment(&mut self, root: bool) {
         let environment = self.open(SyntaxKind::ENVIRONMENT);
 
         let begin_pos = self.pos;
@@ -1696,7 +1761,7 @@ impl<'t> Parser<'t> {
         if name.is_some() {
             self.open_envs.pop();
         }
-        self.finish_environment(&name, opener);
+        self.finish_environment(&name, opener, root);
         self.close(environment);
     }
 
@@ -1778,7 +1843,7 @@ impl<'t> Parser<'t> {
 
     /// Consume the matching `\end`, or recover. `parse_block` / `verbatim_body`
     /// leave the cursor at a `\end` or at EOF.
-    fn finish_environment(&mut self, name: &Option<String>, opener: (usize, usize)) {
+    fn finish_environment(&mut self, name: &Option<String>, opener: (usize, usize), root: bool) {
         match self.kind() {
             None => {
                 self.error_at(
@@ -1809,6 +1874,9 @@ impl<'t> Parser<'t> {
                     self.bump(); // \end
                     self.name_group();
                     self.close(end);
+                    if root && name.as_deref() == Some("document") {
+                        self.input_end = Some(InputEnd::Document(self.starts[self.pos]));
+                    }
                 } else {
                     // Mismatched \end: it belongs to an enclosing environment.
                     // Close this one with a diagnostic and leave the \end for

@@ -146,6 +146,18 @@ mod tests {
     }
 
     #[test]
+    fn input_boundaries_exclude_inactive_commands_from_lint() {
+        for end in [r"\begin{document}\end{document}", r"\endinput"] {
+            let src = format!("\\label{{a}}\n{end}\n\\label{{a}}\\bf x\n");
+            assert!(rules_of(&src).is_empty());
+        }
+        assert_eq!(
+            rules_of("\\endinput {\\bf x}\n{\\bf y}"),
+            vec!["deprecated-command"]
+        );
+    }
+
+    #[test]
     fn collects_both_rule_families() {
         // A duplicate label and a deprecated switch, sorted by position.
         let rules = rules_of("\\label{a}\\label{a}\n{\\bf x}\n");

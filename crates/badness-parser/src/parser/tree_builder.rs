@@ -8,7 +8,7 @@ use crate::syntax::SyntaxKind;
 
 /// Replay `events` against the lexer tokens and source slices to construct a
 /// green tree wrapped in a single `ROOT` node.
-pub(crate) fn build_tree(input: &str, tokens: &[Token], events: &[Event]) -> GreenNode {
+pub(crate) fn build_tree(input: &str, tokens: &[Token], events: &[Event], end: usize) -> GreenNode {
     let mut builder = GreenNodeBuilder::new();
     builder.start_node(SyntaxKind::ROOT.into());
     for event in events {
@@ -23,6 +23,9 @@ pub(crate) fn build_tree(input: &str, tokens: &[Token], events: &[Event]) -> Gre
             }
             Event::Finish => builder.finish_node(),
         }
+    }
+    if end < input.len() {
+        builder.token(SyntaxKind::INACTIVE.into(), &input[end..]);
     }
     builder.finish_node();
     builder.finish()

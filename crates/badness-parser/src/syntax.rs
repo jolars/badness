@@ -34,6 +34,7 @@ pub enum SyntaxKind {
     WORD,           // a run of ordinary text characters
     VERB,           // `\verb|...|` / `\verb*|...|` inline verbatim (a single token)
     VERBATIM_BODY,  // the raw body of a verbatim-like environment (a single token)
+    INACTIVE,       // source after the end of TeX input, preserved as one opaque token
     DOC_MARGIN,     // a `.dtx` documentation line's leading `%` margin (trivia)
     GUARD,          // a `.dtx` docstrip guard `%<...>` (`%<*t>`/`%</t>`/inline) (trivia)
     ERROR,          // lexer fallback; the lexer is total, so this is unused today

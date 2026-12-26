@@ -397,6 +397,10 @@ mod tests {
             "let bracket = if is_big_delimiter_command(self.text()) {",
             ControlSequence,
         ),
+        (
+            "if t.text == ENDINPUT_CMD && word == Some(conditional::Word::Inert) && !expl_on {",
+            ControlSequence,
+        ),
         ("let head = self.text();", ControlSequence),
         (
             "let setup = token.text.strip_prefix('@')?;",

@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.16.1](https://github.com/jolars/badness/compare/badness-formatter-v0.16.0...badness-formatter-v0.16.1) (2026-12-26)
+
+### Bug Fixes
+
+- **formatter:** skip row terminator padding in non-alignment envs ([`8e230c0`](https://github.com/jolars/badness/commit/8e230c0efdd062fdfc75988fca2700ddcf242f0c)), fixes [#318](https://github.com/jolars/badness/issues/318)
+- **formatter:** indent TikZ paths after commented options ([`a0f48b1`](https://github.com/jolars/badness/commit/a0f48b120efa2c70e0298ea472a154bbfc5f3f43)), fixes [#312](https://github.com/jolars/badness/issues/312) and [#278](https://github.com/jolars/badness/issues/278)
+- **formatter:** indent TikZ conditionals in style code values ([`90f2bfb`](https://github.com/jolars/badness/commit/90f2bfb7bc9bf10d171a95faf0004db778b7bbb9)), refs [#312](https://github.com/jolars/badness/issues/312), fixes [#276](https://github.com/jolars/badness/issues/276)
+- **formatter:** indent TikZ conditionals with empty branches ([`b4e03ac`](https://github.com/jolars/badness/commit/b4e03ac25da9d79d12907138e9d7b1fbd431b19f)), refs [#312](https://github.com/jolars/badness/issues/312)
+
+### Dependencies
+
+- updated crates/badness-parser to v0.16.1
+
 ## [0.16.0](https://github.com/jolars/badness/compare/badness-formatter-v0.15.0...badness-formatter-v0.16.0) (2026-12-14)
 
 ### Breaking changes

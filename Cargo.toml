@@ -36,7 +36,7 @@ toml = "1.1.4"
 
 [package]
 name = "badness"
-version = "1.0.0"
+version = "1.0.1"
 edition.workspace = true
 rust-version.workspace = true
 readme = "README.md"
@@ -67,8 +67,8 @@ path = "src/main.rs"
 
 [dependencies]
 annotate-snippets.workspace = true
-badness-formatter = { path = "crates/badness-formatter", version = "0.16.0" }
-badness-parser = { path = "crates/badness-parser", version = "0.16.0", features = [
+badness-formatter = { path = "crates/badness-formatter", version = "0.16.1" }
+badness-parser = { path = "crates/badness-parser", version = "0.16.1", features = [
     "schema",
     "unstable",
 ] }

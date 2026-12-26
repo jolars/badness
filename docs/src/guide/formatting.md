@@ -234,7 +234,7 @@ oracles:
 - **Idempotence**: `format(format(x)) == format(x)`.
 - **Losslessness**: the parsed tree reconstructs the input byte-for-byte, so the
   formatter never loses or corrupts content.
-- **Protected regions**: verbatim-like content (`verbatim`, `lstlisting`,
+- **Protected regions**: verbatim-like content (`verbatim`, `lstlisting`, `lilypond`,
   `\verb`, comments) is never altered. An environment Badness cannot recognize
   as verbatim, such as one defined through macros the scanner cannot follow, can
   be named in [`[environments]`](../reference/configuration.md#environments),

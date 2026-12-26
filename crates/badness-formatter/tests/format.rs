@@ -4585,6 +4585,13 @@ fn user_verbatim_environment_body_is_protected() {
 }
 
 #[test]
+fn lilypond_preserves_score_layout() {
+    let input = include_str!("../../badness-parser/tests/corpus/verbatim_lilypond.tex");
+    assert_eq!(format(input).expect("formats"), input);
+    assert_format_invariants(input);
+}
+
+#[test]
 fn xparse_verbatim_body_is_protected() {
     let input = include_str!("../../badness-parser/tests/corpus/xparse_verbatim_body.tex");
     let formatted = format(input).expect("formats");

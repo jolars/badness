@@ -970,6 +970,11 @@ fn standalone_verb_after_command_is_not_captured() {
 }
 
 #[test]
+fn lilypond_options_then_opaque_body() {
+    insta::assert_snapshot!(tree(include_str!("corpus/verbatim_lilypond.tex")));
+}
+
+#[test]
 fn lstlisting_optional_arg_then_opaque_body() {
     insta::assert_snapshot!(tree(
         "\\begin{lstlisting}[language=Python]\nif x: pass  # $not math$\n\\end{lstlisting}"

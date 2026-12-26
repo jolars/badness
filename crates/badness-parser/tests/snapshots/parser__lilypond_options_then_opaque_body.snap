@@ -1,0 +1,40 @@
+---
+source: crates/badness-parser/tests/parser.rs
+expression: "tree(include_str!(\"corpus/verbatim_lilypond.tex\"))"
+---
+ROOT@0..286
+  ENVIRONMENT@0..172
+    BEGIN@0..16
+      CONTROL_WORD@0..6 "\\begin"
+      NAME_GROUP@6..16
+        L_BRACE@6..7 "{"
+        WORD@7..15 "lilypond"
+        R_BRACE@15..16 "}"
+    VERBATIM_BODY@16..158 "\n  \\score {\n    \\new Staff \\relative c' {\n      \\clef treble\n      \\key c \\major\n      \\time 4/4\n      c4 d e f | g a b c \\bar \"|.\"\n    }\n  }\n"
+    END@158..172
+      CONTROL_WORD@158..162 "\\end"
+      NAME_GROUP@162..172
+        L_BRACE@162..163 "{"
+        WORD@163..171 "lilypond"
+        R_BRACE@171..172 "}"
+  NEWLINE@172..173 "\n"
+  NEWLINE@173..174 "\n"
+  ENVIRONMENT@174..285
+    BEGIN@174..219
+      CONTROL_WORD@174..180 "\\begin"
+      NAME_GROUP@180..190
+        L_BRACE@180..181 "{"
+        WORD@181..189 "lilypond"
+        R_BRACE@189..190 "}"
+      OPTIONAL@190..219
+        L_BRACKET@190..191 "["
+        WORD@191..218 "quote,fragment,staffsize=26"
+        R_BRACKET@218..219 "]"
+    VERBATIM_BODY@219..271 "\n  % Keep this comment with the score.\n  \\clef bass\n"
+    END@271..285
+      CONTROL_WORD@271..275 "\\end"
+      NAME_GROUP@275..285
+        L_BRACE@275..276 "{"
+        WORD@276..284 "lilypond"
+        R_BRACE@284..285 "}"
+  NEWLINE@285..286 "\n"

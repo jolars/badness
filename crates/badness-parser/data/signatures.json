@@ -225,6 +225,10 @@
       { "kind": "opt", "domain": "math" },
       { "kind": "req", "domain": "math" }
     ] },
+    "pqty": { "args": [{ "kind": "req", "domain": "math" }] },
+    "bqty": { "args": [{ "kind": "req", "domain": "math" }] },
+    "Bqty": { "args": [{ "kind": "req", "domain": "math" }] },
+    "vqty": { "args": [{ "kind": "req", "domain": "math" }] },
     "ensuremath": { "args": [{ "kind": "req", "domain": "math" }] },
     "mathrm": { "args": [{ "kind": "req", "domain": "math" }] },
     "mathsf": { "args": [{ "kind": "req", "domain": "math" }] },

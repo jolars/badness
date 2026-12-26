@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.16.1](https://github.com/jolars/badness/compare/badness-parser-v0.16.0...badness-parser-v0.16.1) (2026-12-26)
+
+### Other changes
+
+- **deps:** update texlab crates to 50ac0b2 (#321) ([`9031950`](https://github.com/jolars/badness/commit/90319501fb74cb8cfd76aac5414306395552a349))
+
 ## [0.16.0](https://github.com/jolars/badness/compare/badness-parser-v0.15.0...badness-parser-v0.16.0) (2026-12-14)
 
 ### Breaking changes

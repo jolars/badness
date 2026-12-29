@@ -4,8 +4,10 @@
   "include-commit-authors": true,
   "release-type": "rust",
   "release-reference-comments": "best-effort",
+  "platform-release": false,
   "packages": {
     ".": {
+      "platform-release": true,
       "allow-stable-major": true,
       "exclude-paths": [
         "editors",

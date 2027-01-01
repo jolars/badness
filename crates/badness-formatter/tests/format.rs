@@ -5420,6 +5420,63 @@ fn declared_environment_layout_upholds_every_invariant() {
 }
 
 #[test]
+fn grid_row_break_keeps_glued_comment_and_skip() {
+    for (env, header, align) in [
+        ("align", "", "&"),
+        ("gather", "", ""),
+        ("tabular", "{cc}", "&"),
+    ] {
+        let input = format!(
+            "\\begin{{{env}}}{header}\n[A,B]{align}=AB-BA\\\\% skip\n[-1ex]\n[B,A]{align}=-[A,B].\n\\end{{{env}}}\n"
+        );
+        let output = format(&input).unwrap();
+        assert!(output.contains("\\\\% skip\n  [-1ex]\n"), "{output}");
+        check_format_invariants(&input, FormatStyle::default(), LexConfig::default()).unwrap();
+    }
+    let spaced = "\\begin{align}\nx&=x\\\\ % comment\ny&=y\n\\end{align}\n";
+    assert!(format(spaced).unwrap().contains("\\\\ % comment\n"));
+}
+
+#[test]
+fn math_preserves_tex_token_arguments() {
+    let preamble = "\\def\\point(#1+#2){\\texttt{[#1:#2]}}\n\n";
+    for (body, expected) in [
+        (r"\number`+=43", r"\number`+ = 43"),
+        (r"\char`-+x", r"\char`- + x"),
+        (r"\number`+^2", r"\number`+^2"),
+        (r"x=\ifx++1\else0\fi", r"x = \ifx++1\else0\fi"),
+        (r"\ifx+ +1\else0\fi", r"\ifx+ + 1\else0\fi"),
+        (r"\ifx\foo+1\else0\fi", r"\ifx\foo+1\else0\fi"),
+        (r"\ifcat +-a+b\fi", r"\ifcat +-a + b\fi"),
+        (r"P=\point(1+2)+5", r"P = \point(1+2) + 5"),
+        (r"\point(1 +  2)=x", r"\point(1 +  2) = x"),
+        (r"\point(a_1+b_2)^2+x", r"\point(a_1+b_2)^2 + x"),
+        (r"\sin(1+2)", r"\sin(1 + 2)"),
+    ] {
+        for math_wrap in [MathWrap::Preserve, MathWrap::SingleLine, MathWrap::Break] {
+            let style = FormatStyle::default().with_math_wrap(math_wrap);
+            for (input, expected) in [
+                (
+                    format!("{preamble}${body}$\n"),
+                    format!("{preamble}${expected}$\n"),
+                ),
+                (
+                    format!("{preamble}\\[\n{body}\n\\]\n"),
+                    format!("{preamble}\\[\n  {expected}\n\\]\n"),
+                ),
+            ] {
+                assert_eq!(
+                    format_with_style(&input, style).unwrap(),
+                    expected,
+                    "{input}"
+                );
+                check_format_invariants(&input, style, LexConfig::default()).unwrap();
+            }
+        }
+    }
+}
+
+#[test]
 fn math_relations_stay_tight_to_unsized_openers() {
     let input = r"$I_0\,(=0)$ and $L \; (= N^2)$ and $(<1)$ and $[=0]$";
     let expected = "$I_0\\,(= 0)$ and $L \\; (= N^2)$ and $(< 1)$ and $[= 0]$\n";

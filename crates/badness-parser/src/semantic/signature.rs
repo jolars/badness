@@ -463,6 +463,8 @@ pub(crate) const fn environment(generated: GeneratedEnvironment) -> EnvironmentS
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct SignatureDb {
     commands: HashMap<SmolStr, CommandSig>,
+    /// Literal terminator of the last parameter in a simple TeX `\def`.
+    pub(super) parameter_terminators: HashMap<SmolStr, char>,
     environments: HashMap<SmolStr, EnvironmentSig>,
     /// Environment-local signatures, indexed by command name, then literal
     /// environment name. The JSON groups these by environment; transposing at
@@ -629,6 +631,7 @@ impl SignatureDb {
     /// origin is cleared, since it described the entry being replaced.
     pub fn insert_command(&mut self, name: impl Into<SmolStr>, sig: CommandSig) {
         let name = name.into();
+        self.parameter_terminators.remove(&name);
         self.command_origins.remove(&name);
         self.commands.insert(name, sig);
     }
@@ -673,6 +676,10 @@ impl SignatureDb {
                 .extend(scopes.iter().map(|(env, sig)| (env.clone(), sig.clone())));
         }
         for (name, sig) in &other.commands {
+            self.parameter_terminators.remove(name);
+            if let Some(&terminator) = other.parameter_terminators.get(name) {
+                self.parameter_terminators.insert(name.clone(), terminator);
+            }
             match origin
                 .map(SmolStr::new)
                 .or_else(|| other.command_origins.get(name).cloned())
@@ -769,6 +776,11 @@ impl<'a> Signatures<'a> {
     /// signature ahead of the built-in and CWL tiers.
     pub fn overrides_command(&self, command: &SyntaxNode) -> bool {
         self.user.command_at(command).is_some()
+    }
+
+    /// Literal token ending the final delimited argument of a scanned macro.
+    pub fn parameter_terminator(&self, name: &str) -> Option<char> {
+        self.user.parameter_terminators.get(name).copied()
     }
 
     /// The signature of environment `name`: scanned, then built-in, then CWL. See
@@ -1236,6 +1248,7 @@ fn parse_data(json: &str) -> serde_json::Result<BuiltinData> {
         }
     }
     let signatures = SignatureDb {
+        parameter_terminators: HashMap::new(),
         command_scopes,
         commands,
         environments: raw

@@ -639,6 +639,18 @@ fn scan_def(
         return;
     };
     let (arity, body) = def_params_and_body(&name_node);
+    // A final literal in the same WORD as the parameter digit, as in
+    // \def\point(#1+#2){...}, bounds a call even without brace groups.
+    let terminator = body.as_ref().and_then(|body| {
+        let token = body.prev_sibling_or_token()?.into_token()?;
+        if token.kind() != SyntaxKind::WORD || token.prev_token()?.kind() != SyntaxKind::HASH {
+            return None;
+        }
+        let mut chars = token.text().chars();
+        let digit = chars.next()?.to_digit(10)?;
+        let delimiter = chars.next()?;
+        (digit as usize == arity && chars.next().is_none()).then_some(delimiter)
+    });
     record_body(bodies, &name, body.as_ref());
     record_env_alias(aliases, &name, arity, body.as_ref());
     // Trust gate: same as `scan_newcommand` -- a delegating `\def\section{\secdef ...}`
@@ -650,7 +662,7 @@ fn scan_def(
         return;
     }
     db.insert_command(
-        name,
+        name.clone(),
         CommandSig {
             // `\def` parameters carry no brace/bracket distinction; model them as the same
             // all-mandatory-brace shape scanned `\newcommand`s use. `apply_verbatim_flags`
@@ -668,6 +680,9 @@ fn scan_def(
             block: false,
         },
     );
+    if let Some(terminator) = terminator {
+        db.parameter_terminators.insert(name, terminator);
+    }
 }
 
 /// The `(arity, body)` of a `\def`-style definition, reading its parameter text off the
@@ -1342,6 +1357,18 @@ mod tests {
         let db = db_of("\\def\\foo#1#2{#1#2}\n");
         let sig = db.command("foo").expect("foo defined");
         assert_eq!(arg_kinds(&sig.args), vec![ArgKind::Brace, ArgKind::Brace]);
+    }
+
+    #[test]
+    fn delimited_parameter_survives_merge_until_redefined() {
+        let package = db_of(r"\def\point(#1+#2){#1:#2}");
+        let mut db = SignatureDb::default();
+        db.merge_from(&package, Some("geometry"));
+        assert_eq!(db.parameter_terminators.get("point"), Some(&')'));
+        db.merge_from(&db_of(r"\def\point#1{#1}"), None);
+        assert!(!db.parameter_terminators.contains_key("point"));
+        let local = db_of(r"\def\point(#1+#2){#1:#2}\def\point#1{#1}");
+        assert!(!local.parameter_terminators.contains_key("point"));
     }
 
     #[test]

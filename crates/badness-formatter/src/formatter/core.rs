@@ -7867,6 +7867,21 @@ fn build_alignment_grid_inline(
                 // preceding row's `\\`. Normalize it onto its own passthrough line
                 // (idempotent: on re-parse it reads as an own-line rule).
                 items.push(GridItem::Passthrough(line.text));
+            } else if inline[idx]
+                .as_token()
+                .and_then(SyntaxToken::prev_token)
+                .is_some_and(|token| !is_collapsible_trivia(token.kind()))
+                && let Some(GridItem::Row(row)) = items.last_mut()
+                && let Some(line_break) = &mut row.line_break
+            {
+                // In \\% followed by [length], the comment suppresses the
+                // newline. A space before it can hide the optional argument.
+                line_break.push_str(&line.text);
+                if let Some((argument, next)) = continued_row_argument(&inline, line.next) {
+                    items.push(GridItem::Passthrough(argument));
+                    idx = next;
+                    continue;
+                }
             } else if let Some(GridItem::Row(row)) = items.last_mut() {
                 // A pure comment there trails that row.
                 row.trailing_comment = Some(line.text);
@@ -8065,6 +8080,32 @@ fn leading_grid_label(
         text.push_str(token.text().trim_end());
     }
     Some((text, inline.len() - rest.len()))
+}
+
+/// Keep the optional skip after a commented row break out of the next cell.
+/// A brace group is one element, so a bracket inside it cannot end the skip.
+fn continued_row_argument(inline: &[SyntaxElement], mut start: usize) -> Option<(String, usize)> {
+    while inline.get(start)?.kind() == SyntaxKind::WHITESPACE {
+        start += 1;
+    }
+    if inline[start].kind() != SyntaxKind::L_BRACKET {
+        return None;
+    }
+    let mut argument = String::new();
+    for (index, element) in inline.iter().enumerate().skip(start) {
+        match element.kind() {
+            SyntaxKind::NEWLINE
+            | SyntaxKind::COMMENT
+            | SyntaxKind::AMPERSAND
+            | SyntaxKind::LINE_BREAK => return None,
+            SyntaxKind::R_BRACKET => {
+                argument.push(']');
+                return Some((argument, index + 1));
+            }
+            _ => argument.push_str(&element_source_text(element)),
+        }
+    }
+    None
 }
 
 /// A non-row line recognized at a grid boundary: its rendered text and the index
@@ -11414,12 +11455,94 @@ struct MathSurfaceAtom {
     postfix_left_limit: bool,
 }
 
-/// Treat a size command and its following delimiter as one layout atom. TeX
-/// consumes that delimiter as the command's argument, so no separator belongs
-/// between them. Comments remain barriers and are handled by the caller.
-fn lower_sized_math_atoms(
+/// TeX reads character comparisons and delimited macro arguments before
+/// building the math list. Keep those tokens together, including any spaces
+/// captured by the macro. A WORD can also contain the rest of the formula.
+fn lower_math_token_arguments(
+    head: &SyntaxToken,
+    iter: &mut (impl Iterator<Item = SyntaxElement> + Clone),
+    cx: LowerCtx<'_>,
+    spacing: MathSpacing,
+    surface: &mut Vec<MathSurfaceAtom>,
+) -> Option<()> {
+    let name = head.text().strip_prefix('\\')?;
+    let terminator = cx.signatures.parameter_terminator(name);
+    if terminator.is_none() && !matches!(name, "if" | "ifx" | "ifcat") {
+        return None;
+    }
+
+    let mut rest = iter.clone();
+    let mut text = head.text().to_owned();
+    let mut comparison_tokens = 2;
+    let suffix = loop {
+        let element = rest.next()?;
+        match &element {
+            SyntaxElement::Token(token) if token.kind() == SyntaxKind::WORD => {
+                let word = token.text();
+                let boundary = match terminator {
+                    Some(end) => word.find(end).map(|pos| pos + end.len_utf8()),
+                    None => word
+                        .char_indices()
+                        .nth(comparison_tokens - 1)
+                        .map(|(pos, ch)| pos + ch.len_utf8()),
+                };
+                if let Some(end) = boundary {
+                    text.push_str(&word[..end]);
+                    break Some((element, end));
+                }
+                if terminator.is_none() {
+                    // A lone character before a space must stay glued to the
+                    // comparison. The gap itself is the second operand.
+                    text.push_str(word);
+                    if let Some(next) = rest.clone().next()
+                        && next.kind() == SyntaxKind::SCRIPTED
+                    {
+                        text.push_str(&element_source_text(&next));
+                        rest.next();
+                    }
+                    break None;
+                }
+            }
+            SyntaxElement::Token(token) if is_collapsible_trivia(token.kind()) => {}
+            SyntaxElement::Node(node) if node.kind() == SyntaxKind::COMMAND => {
+                if terminator.is_none() {
+                    if comparison_tokens == 1 || node.children_with_tokens().count() != 1 {
+                        return None;
+                    }
+                    comparison_tokens -= 1;
+                }
+            }
+            SyntaxElement::Node(node) if terminator.is_some() => {
+                // Scripted bases can carry the closing token, as in \point(a_1+b_2)^2.
+                if node.kind() == SyntaxKind::SCRIPTED
+                    && let Some(end) = terminator
+                    && node.first_token()?.text().starts_with(end)
+                {
+                    text.push_str(&node.text().to_string());
+                    break None;
+                }
+            }
+            _ => return None,
+        }
+        text.push_str(&element_source_text(&element));
+    };
+
+    let command = surface.last_mut()?;
+    command.ir = Ir::verbatim(text);
+    command.ends_control_word = false;
+    *iter = rest;
+    if let Some((element, offset)) = suffix {
+        lower_math_word(&element, element.as_token()?, offset, spacing, surface);
+    }
+    Some(())
+}
+
+/// Group commands with the tokens they consume before ordinary math spacing.
+/// This includes size commands and their following delimiters. Comments
+/// remain barriers and are handled by the caller.
+fn lower_math_surface(
     element: SyntaxElement,
-    iter: &mut impl Iterator<Item = SyntaxElement>,
+    iter: &mut (impl Iterator<Item = SyntaxElement> + Clone),
     cx: LowerCtx<'_>,
     spacing: MathSpacing,
     surface: &mut Vec<MathSurfaceAtom>,
@@ -11441,7 +11564,9 @@ fn lower_sized_math_atoms(
             .is_some_and(|suffix| matches!(suffix, "" | "l" | "r" | "m"))
     });
     if !sized {
-        return lower_math_atoms(element, cx, spacing, surface);
+        lower_math_atoms(element, cx, spacing, surface);
+        lower_math_token_arguments(&head, iter, cx, spacing, surface);
+        return;
     }
     let mut next = element.next_sibling_or_token();
     let mut skip = 0;
@@ -11594,9 +11719,19 @@ fn lower_math_atoms(
                 .is_some_and(is_control_word_letter);
             let ends_control_word = nontrivia_edge_token(node.green(), Direction::Prev)
                 .is_some_and(|token| token.kind() == SyntaxKind::CONTROL_WORD.into());
-            let atom = math_atoms(&el)
+            let mut atom = math_atoms(&el)
                 .next()
                 .expect("a structural math element has one semantic atom");
+            // A script can split the character off its backtick prefix.
+            if node.kind() == SyntaxKind::SCRIPTED
+                && node
+                    .prev_sibling_or_token()
+                    .and_then(SyntaxElement::into_token)
+                    .is_some_and(|token| token.text().ends_with("`"))
+            {
+                atom.class = MathClass::Ord;
+                atom.delimiter = None;
+            }
             let break_kind = math_break_kind(&el);
             let control_word_operator =
                 ends_control_word && matches!(atom.class, MathClass::Bin | MathClass::Rel);
@@ -11670,10 +11805,31 @@ fn lower_math_atoms(
         return;
     }
 
+    lower_math_word(&el, token, 0, spacing, surface);
+}
+
+fn lower_math_word(
+    el: &SyntaxElement,
+    token: &SyntaxToken,
+    offset: usize,
+    spacing: MathSpacing,
+    surface: &mut Vec<MathSurfaceAtom>,
+) {
     let token_start = token.text_range().start();
-    for atom in math_atoms(&el) {
+    let mut atoms = math_atoms(el);
+    while let Some(atom) = atoms.next() {
         let start = usize::from(atom.range.start() - token_start);
-        let end = usize::from(atom.range.end() - token_start);
+        if start < offset {
+            continue;
+        }
+        // A backtick introduces a TeX character code. The next character
+        // belongs to the constant even when it would be a math operator.
+        let mut end = usize::from(atom.range.end() - token_start);
+        if &token.text()[start..end] == "`"
+            && let Some(character) = atoms.next()
+        {
+            end = usize::from(character.range.end() - token_start);
+        }
         let text = &token.text()[start..end];
         if let Some(previous) = surface.last_mut() {
             let extends_colon_prefix =
@@ -11839,9 +11995,8 @@ fn collect_math_pieces(elements: &[SyntaxElement], cx: LowerCtx<'_>) -> Option<V
     let mut bracket_depth = 0_i32;
     let mut conditional_at_top_level = false;
     let mut pending_space = false;
-    let mut iter = strip_virtual_dtx_framing(elements.iter().cloned(), cx)
-        .into_iter()
-        .peekable();
+    let elements = strip_virtual_dtx_framing(elements.iter().cloned(), cx);
+    let mut iter = elements.iter().cloned().peekable();
     while let Some(el) = iter.next() {
         match el {
             SyntaxElement::Token(t) if is_collapsible_trivia(t.kind()) => {
@@ -11853,7 +12008,7 @@ fn collect_math_pieces(elements: &[SyntaxElement], cx: LowerCtx<'_>) -> Option<V
             SyntaxElement::Token(t) if t.kind() == SyntaxKind::COMMENT => return None,
             SyntaxElement::Node(n) if n.kind() == SyntaxKind::LINE_BREAK => return None,
             other => {
-                lower_sized_math_atoms(other, &mut iter, cx, MathSpacing::Normal, &mut surface);
+                lower_math_surface(other, &mut iter, cx, MathSpacing::Normal, &mut surface);
                 for atom in surface.drain(..) {
                     let role = math_atom_role(
                         atom.class,
@@ -12220,9 +12375,8 @@ fn lower_math_seq_with_blocks(
     let mut pending_break = false; // a comment forced a hard line break
     let mut pending_newline = false; // a preserved authored line break
     let mut pending_comment_own_line = false; // the next comment must retain its association
-    let mut iter = strip_virtual_dtx_framing(elements, cx)
-        .into_iter()
-        .peekable();
+    let elements = strip_virtual_dtx_framing(elements, cx);
+    let mut iter = elements.iter().cloned().peekable();
     while let Some(el) = iter.next() {
         match el {
             // Tier 2 under `preserve_newlines` ([`MathWrap::Preserve`]) only: that
@@ -12259,7 +12413,7 @@ fn lower_math_seq_with_blocks(
                     &other,
                     SyntaxElement::Node(n) if n.kind() == SyntaxKind::LINE_BREAK
                 );
-                lower_sized_math_atoms(other, &mut iter, cx, spacing, &mut surface);
+                lower_math_surface(other, &mut iter, cx, spacing, &mut surface);
                 for atom in surface.drain(..) {
                     let block_break = break_blocks && blocks.before(&atom);
                     let completes_colon_relation = prev_colon_relation_prefix

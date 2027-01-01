@@ -20,6 +20,12 @@
       "groupName": "Cargo dependencies"
     },
     {
+      "description": "Bump wasm-bindgen in Cargo.toml so Cargo can update js-sys alongside it.",
+      "matchManagers": ["cargo"],
+      "matchPackageNames": ["wasm-bindgen"],
+      "rangeStrategy": "bump"
+    },
+    {
       "description": "Keep the texlab parser and syntax crates on the same revision.",
       "matchManagers": ["cargo"],
       "matchDepNames": ["texlab-parser", "texlab-syntax"],

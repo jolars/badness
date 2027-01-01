@@ -57,7 +57,7 @@ Status: `[ ]` todo · `[~]` in progress · `[x]` done
 
 ## Formatter
 
-- [ ] **Preserve significant whitespace in math**
+- [ ] **Preserve significant whitespace in math and alignment**
   ([#351](https://github.com/jolars/badness/issues/351)). TeX can consume an
   operator as a macro delimiter or primitive operand before building the
   math list. Share a safety check across operator spacing, line breaking,
@@ -76,8 +76,22 @@ Status: `[ ]` todo · `[~]` in progress · `[x]` done
   $\pair1+2\stop$
   ```
 
-  Add these cases and examples involving primitives and glue to
-  `tests/typeset/`. Run `task typeset:check` alongside the formatter invariants.
+  Further cases from the [glue report](https://github.com/jolars/badness/issues/351#issuecomment-8294051984)
+  also affect text mode. Reproduced with the default settings at `72a672e`.
+
+  - In `\begin{tabular}{ll}A\hspace{1cm}&B\end{tabular}`, inserting a
+    space before `&` makes the cell trim that space and retain the explicit
+    glue. The second column moves 1 cm to the right.
+  - Breaking the line at `\end{minipage}\begin{minipage}` or
+    `\end{tabular}B` introduces an interword space. Preserve adjacency
+    when an environment can form an inline box.
+  - In `\begin{tabular}{l}A\ \end{tabular}` and at the end of a file,
+    trimming the space in `\ ` leaves a backslash before a newline.
+    Add regression tests for the `content-change` failure reported by
+    `badness debug format`.
+
+  Add cases to `tests/typeset/` and run `task typeset:check`. Compare PDF
+  word positions too, since extracted text can hide shifts in spacing.
 
 - [ ] **Extend inline-command argument glue to `.dtx` margin prose.** The
   `inline_command_argument_glue` rule deliberately preserves pre-argument trivia

@@ -57,6 +57,28 @@ Status: `[ ]` todo · `[~]` in progress · `[x]` done
 
 ## Formatter
 
+- [ ] **Preserve significant whitespace in math**
+  ([#351](https://github.com/jolars/badness/issues/351)). TeX can consume an
+  operator as a macro delimiter or primitive operand before building the
+  math list. Share a safety check across operator spacing, line breaking,
+  and alignment. When a recognized construct has an uncertain argument
+  boundary, preserve its authored spacing.
+
+  Both examples below still change output after `72a672e`. With `amsmath`,
+  pdfLaTeX prints `[1:2]` for both before formatting and `[1 :2]` and `[1 : 2]`
+  afterward. Both formatted examples are idempotent.
+
+  ```tex
+  \def\point(#1+#2){\texttt{[#1:#2]}}
+  \def\pair#1+#2\stop{\texttt{[#1:#2]}}
+  $\point(1+% comment
+  2)$
+  $\pair1+2\stop$
+  ```
+
+  Add these cases and examples involving primitives and glue to
+  `tests/typeset/`. Run `task typeset:check` alongside the formatter invariants.
+
 - [ ] **Extend inline-command argument glue to `.dtx` margin prose.** The
   `inline_command_argument_glue` rule deliberately preserves pre-argument trivia
   in margin-carrying and virtual documentation streams. Enabling it there adds

@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.16.1](https://github.com/jolars/badness/compare/badness-parser-v0.16.0...badness-parser-v0.16.1) (2027-01-02)
+
+### Bug Fixes
+
+- **formatter:** preserve TeX token arguments in math ([`72a672e`](https://github.com/jolars/badness/commit/72a672e6b37df7e74aa832ecdfd3eeb27ffe1183)), fixes [#351](https://github.com/jolars/badness/issues/351)
+- **formatter:** apply math spacing inside physics delimiters ([`2244605`](https://github.com/jolars/badness/commit/2244605ae588f257b8f59334bdd85d2cf365a791)), fixes [#327](https://github.com/jolars/badness/issues/327)
+- **parser:** treat `lilypond` environment bodies as verbatim ([`3679c51`](https://github.com/jolars/badness/commit/3679c51d707dce1ce4ec2682900a33f4cbf4d882)), fixes [#331](https://github.com/jolars/badness/issues/331)
+- **parser:** ignore inactive source after LaTeX input ends ([`0141861`](https://github.com/jolars/badness/commit/0141861ff1dbe37b12c4d3e6f016c6b5ae925d61)), fixes [#330](https://github.com/jolars/badness/issues/330)
+
 ## [0.16.0](https://github.com/jolars/badness/compare/badness-parser-v0.15.0...badness-parser-v0.16.0) (2026-12-14)
 
 ### Breaking changes

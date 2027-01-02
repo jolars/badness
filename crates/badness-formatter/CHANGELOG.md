@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.17.0](https://github.com/jolars/badness/compare/badness-formatter-v0.16.0...badness-formatter-v0.17.0) (2027-01-02)
+
+### Features
+
+- **formatter:** recognize CJK sentence endings without whitespace ([`e10e775`](https://github.com/jolars/badness/commit/e10e7753dd67a3755b506ee7cf01d75374905878)), closes [#334](https://github.com/jolars/badness/issues/334)
+
+### Bug Fixes
+
+- **formatter:** preserve TeX token arguments in math ([`72a672e`](https://github.com/jolars/badness/commit/72a672e6b37df7e74aa832ecdfd3eeb27ffe1183)), fixes [#351](https://github.com/jolars/badness/issues/351)
+- **formatter:** apply math spacing inside physics delimiters ([`2244605`](https://github.com/jolars/badness/commit/2244605ae588f257b8f59334bdd85d2cf365a791)), fixes [#327](https://github.com/jolars/badness/issues/327)
+- **parser:** treat `lilypond` environment bodies as verbatim ([`3679c51`](https://github.com/jolars/badness/commit/3679c51d707dce1ce4ec2682900a33f4cbf4d882)), fixes [#331](https://github.com/jolars/badness/issues/331)
+- **parser:** ignore inactive source after LaTeX input ends ([`0141861`](https://github.com/jolars/badness/commit/0141861ff1dbe37b12c4d3e6f016c6b5ae925d61)), fixes [#330](https://github.com/jolars/badness/issues/330)
+- **formatter:** skip row terminator padding in non-alignment envs ([`8e230c0`](https://github.com/jolars/badness/commit/8e230c0efdd062fdfc75988fca2700ddcf242f0c)), fixes [#318](https://github.com/jolars/badness/issues/318)
+- **formatter:** indent TikZ paths after commented options ([`a0f48b1`](https://github.com/jolars/badness/commit/a0f48b120efa2c70e0298ea472a154bbfc5f3f43)), fixes [#312](https://github.com/jolars/badness/issues/312) and [#278](https://github.com/jolars/badness/issues/278)
+- **formatter:** indent TikZ conditionals in style code values ([`90f2bfb`](https://github.com/jolars/badness/commit/90f2bfb7bc9bf10d171a95faf0004db778b7bbb9)), refs [#312](https://github.com/jolars/badness/issues/312), fixes [#276](https://github.com/jolars/badness/issues/276)
+- **formatter:** indent TikZ conditionals with empty branches ([`b4e03ac`](https://github.com/jolars/badness/commit/b4e03ac25da9d79d12907138e9d7b1fbd431b19f)), refs [#312](https://github.com/jolars/badness/issues/312)
+
+### Dependencies
+
+- updated crates/badness-parser to v0.16.1
+
 ## [0.16.0](https://github.com/jolars/badness/compare/badness-formatter-v0.15.0...badness-formatter-v0.16.0) (2026-12-14)
 
 ### Breaking changes

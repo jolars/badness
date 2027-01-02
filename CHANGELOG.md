@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.0.1](https://github.com/jolars/badness/compare/v1.0.0...v1.0.1) (2027-01-02)
+
+### Bug Fixes
+
+- **formatter:** preserve TeX token arguments in math ([`72a672e`](https://github.com/jolars/badness/commit/72a672e6b37df7e74aa832ecdfd3eeb27ffe1183)), fixes [#351](https://github.com/jolars/badness/issues/351)
+- **parser:** treat `lilypond` environment bodies as verbatim ([`3679c51`](https://github.com/jolars/badness/commit/3679c51d707dce1ce4ec2682900a33f4cbf4d882)), fixes [#331](https://github.com/jolars/badness/issues/331)
+- **parser:** ignore inactive source after LaTeX input ends ([`0141861`](https://github.com/jolars/badness/commit/0141861ff1dbe37b12c4d3e6f016c6b5ae925d61)), fixes [#330](https://github.com/jolars/badness/issues/330)
+- **deps:** patch Vite security advisory ([`cbf458b`](https://github.com/jolars/badness/commit/cbf458bf238b6a6220ab273ef80a08681ccaca17))
+- **deps:** update rust crate salsa to 0.29.0 (#320) ([`219739d`](https://github.com/jolars/badness/commit/219739de6451fbaf8af153520421cef50a446043))
+- **formatter:** indent TikZ paths after commented options ([`a0f48b1`](https://github.com/jolars/badness/commit/a0f48b120efa2c70e0298ea472a154bbfc5f3f43)), fixes [#312](https://github.com/jolars/badness/issues/312) and [#278](https://github.com/jolars/badness/issues/278)
+
+### Dependencies
+
+- updated crates/badness-formatter to v0.17.0
+- updated crates/badness-parser to v0.16.1
+
 ## [1.0.0](https://github.com/jolars/badness/compare/v0.32.0...v1.0.0) (2026-12-14)
 
 ### Highlights

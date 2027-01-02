@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.0.1](https://github.com/jolars/badness/compare/badness-code-v1.0.0...badness-code-v1.0.1) (2027-01-02)
+
+### Bug Fixes
+
+- **deps:** update dependency adm-zip to ^0.7.0 (#345) ([`af55604`](https://github.com/jolars/badness/commit/af55604620861451b30e0bc8ea0fff29c1a32274))
+
+### Dependencies
+
+- updated badness to v1.0.1
+
 ## [1.0.0](https://github.com/jolars/badness/compare/badness-code-v0.32.0...badness-code-v1.0.0) (2026-12-14)
 
 ### Breaking changes
